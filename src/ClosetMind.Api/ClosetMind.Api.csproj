@@ -3,9 +3,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <UserSecretsId>closetmind-ai-api-local</UserSecretsId>
   </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../ClosetMind.Application/ClosetMind.Application.csproj" />
-    <ProjectReference Include="../ClosetMind.Infrastructure/ClosetMind.Infrastructure.csproj" />
-  </ItemGroup>
 </Project>
