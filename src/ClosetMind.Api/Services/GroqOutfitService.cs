@@ -9,13 +9,13 @@ public sealed class GroqOutfitService(IHttpClientFactory clients, IOptions<GroqO
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public async Task<OutfitSuggestionResponse> SuggestAsync(OutfitSuggestionRequest request, CancellationToken ct)
+    public async Task<OutfitSuggestionResponse> SuggestAsync(OutfitSuggestionRequest request, CancellationToken ct, string? uid = null)
     {
         ct.ThrowIfCancellationRequested();
         if (request.ExcludedOutfits.Count == 30)
             return new([], "session_limit_reached");
         var maxOutfits = Math.Min(3, 30 - request.ExcludedOutfits.Count);
-        var confirmed = preferences.ReadConfirmed(request);
+        var confirmed = preferences.ReadConfirmed(request, uid);
         var items = request.Items.Where(item => item.Category != "unknown" &&
             OutfitPreferenceService.Eligible(item, confirmed.Rules)).ToArray();
         var missing = request.Items.Count(item => item.Category != "unknown" && confirmed.Rules.Any(rule =>

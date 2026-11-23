@@ -2,10 +2,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 
 var tests = new List<(string Name, Func<Task> Run)>
 {
@@ -891,6 +894,8 @@ foreach (var phase in new[] { "queue", "download" })
 
 RecognitionChecks.Add(tests);
 PreferenceChecks.Add(tests);
+PlatformChecks.Add(tests);
+M1bChecks.Add(tests);
 var selected = tests.Where(t => args.Length == 0 || t.Name.Contains(args[0], StringComparison.OrdinalIgnoreCase)).ToList();
 if (selected.Count == 0) throw new Exception("No tests matched");
 var failures = 0;
@@ -992,6 +997,21 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public int TimeoutSeconds { get; init; } = 60;
     public string GroqKey { get; init; } = "fake-groq-key";
     public string FashnToken { get; init; } = "fake-hf-token";
+    public string ModalEndpointUrl { get; init; } = "";
+    public string ModalSecret { get; init; } = "";
+    public string FalApiKey { get; init; } = "";
+    public string CloudinaryCloudName { get; init; } = "";
+    public string CloudinaryApiKey { get; init; } = "";
+    public string CloudinaryApiSecret { get; init; } = "";
+    public bool RequireAuth { get; init; } = false;
+    public string FirebaseProjectId { get; init; } = "closetmind-test";
+    public SecurityKey? SigningKey { get; init; }
+    public string ConfirmationTokenSecret { get; init; } = "test-confirmation-token-secret-at-least-32-bytes!";
+    public int ConfirmationTokenTtlMinutes { get; init; } = 60;
+    public int StandardRateLimit { get; init; } = 1000;
+    public int TryOnRateLimit { get; init; } = 1000;
+    public string[] AllowedOrigins { get; init; } = [];
+    public TimeProvider? Time { get; init; }
     public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Reply { get; set; } =
         (_, _) => Task.FromResult(Samples.GroqResult(["a1", "q1", "g1"]));
 
@@ -999,22 +1019,61 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     {
         builder.UseContentRoot(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/ClosetMind.Api")));
         builder.UseEnvironment("Testing");
-        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        builder.ConfigureAppConfiguration((_, config) =>
         {
-            ["Groq:ApiKey"] = GroqKey,
-            ["Gemini:ApiKey"] = GeminiKey,
-            ["Recognition:TimeoutSeconds"] = RecognitionTimeoutSeconds.ToString(),
-            ["Recognition:ProviderTimeoutSeconds"] = RecognitionProviderTimeoutSeconds.ToString(),
-            ["Fashn:Token"] = FashnToken,
-            ["Groq:TimeoutSeconds"] = TimeoutSeconds.ToString(),
-            ["Fashn:TimeoutSeconds"] = TimeoutSeconds.ToString(),
-            ["Logging:LogLevel:Default"] = "None",
-            ["Logging:LogLevel:Microsoft.AspNetCore"] = "None"
-        }));
+            var settings = new Dictionary<string, string?>
+            {
+                ["Auth:Enabled"] = RequireAuth.ToString(),
+                ["Auth:FirebaseProjectId"] = FirebaseProjectId,
+                ["ConfirmationToken:Secret"] = ConfirmationTokenSecret,
+                ["ConfirmationToken:TtlMinutes"] = ConfirmationTokenTtlMinutes.ToString(),
+                ["RateLimit:StandardPerMinute"] = StandardRateLimit.ToString(),
+                ["RateLimit:TryOnPerMinute"] = TryOnRateLimit.ToString(),
+                ["Groq:ApiKey"] = GroqKey,
+                ["Gemini:ApiKey"] = GeminiKey,
+                ["Recognition:TimeoutSeconds"] = RecognitionTimeoutSeconds.ToString(),
+                ["Recognition:ProviderTimeoutSeconds"] = RecognitionProviderTimeoutSeconds.ToString(),
+                ["Fashn:Token"] = FashnToken,
+                ["Modal:EndpointUrl"] = ModalEndpointUrl,
+                ["Modal:Secret"] = ModalSecret,
+                ["Modal:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["Fal:ApiKey"] = FalApiKey,
+                ["Fal:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["TryOn:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["Cloudinary:CloudName"] = CloudinaryCloudName,
+                ["Cloudinary:ApiKey"] = CloudinaryApiKey,
+                ["Cloudinary:ApiSecret"] = CloudinaryApiSecret,
+                ["Groq:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["Fashn:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["Logging:LogLevel:Default"] = "None",
+                ["Logging:LogLevel:Microsoft.AspNetCore"] = "None"
+            };
+            for (var i = 0; i < AllowedOrigins.Length; i++)
+                settings[$"Cors:AllowedOrigins:{i}"] = AllowedOrigins[i];
+            config.AddInMemoryCollection(settings);
+        });
         builder.ConfigureServices(services =>
         {
+            if (Time is not null) services.AddSingleton(Time);
+            if (RequireAuth && SigningKey is not null)
+            {
+                var issuer = $"https://securetoken.google.com/{FirebaseProjectId}";
+                services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+                {
+                    options.Authority = null;
+                    options.Configuration = new OpenIdConnectConfiguration
+                    {
+                        Issuer = issuer,
+                        SigningKeys = { SigningKey }
+                    };
+                    options.TokenValidationParameters.IssuerSigningKey = SigningKey;
+                });
+            }
             services.AddHttpClient("Groq").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Fashn").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("Modal").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("Fal").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("Cloudinary").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Recognition").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
         });
     }

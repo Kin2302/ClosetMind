@@ -1,23 +1,26 @@
+using System.Buffers.Text;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ClosetMind.Api.Models;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 
 namespace ClosetMind.Api.Services;
 
 public sealed class OutfitPreferenceService(
-    IHttpClientFactory clients, IOptions<GroqOptions> options, IDataProtectionProvider protection)
+    IHttpClientFactory clients,
+    IOptions<GroqOptions> options,
+    IOptions<ConfirmationTokenOptions> tokenOptions,
+    TimeProvider time)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
-    private readonly IDataProtector protector = protection.CreateProtector("ClosetMind.OutfitPreferences.v1");
     private sealed record Interpretation(OutfitRule[] Rules, string SoftPreferences, string[] Unresolved);
+    private sealed record SignedPreferences(ConfirmedOutfitPreferences Data, long Exp, string? Uid);
     private static readonly Dictionary<string, string> Categories = new()
     {
         ["all"] = "Cả bộ", ["top"] = "Áo", ["pants"] = "Quần", ["skirt"] = "Chân váy",
@@ -39,11 +42,11 @@ public sealed class OutfitPreferenceService(
         ["slim"] = "ôm", ["regular"] = "vừa", ["relaxed"] = "rộng thoải mái", ["oversized"] = "oversize"
     };
 
-    public async Task<OutfitPreferenceAnalysis> AnalyzeAsync(OutfitSuggestionRequest request, CancellationToken ct)
+    public async Task<OutfitPreferenceAnalysis> AnalyzeAsync(OutfitSuggestionRequest request, CancellationToken ct, string? uid = null)
     {
         ct.ThrowIfCancellationRequested();
         var preferences = request.Preferences?.Trim() ?? "";
-        if (preferences.Length == 0) return Confirm(request, new([], "", []));
+        if (preferences.Length == 0) return Confirm(request, new([], "", []), uid);
         var settings = options.Value;
         if (string.IsNullOrWhiteSpace(settings.ApiKey)) throw new AiProviderException(503, "Chưa cấu hình Groq:ApiKey trên API.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -136,7 +139,7 @@ public sealed class OutfitPreferenceService(
                 issues.Add("Chưa hiểu rõ nhu cầu. Hãy viết lại điều kiện hoặc sở thích của bạn.");
             token.ThrowIfCancellationRequested();
             if (issues.Count > 0) return new("needs_clarification", [], "", issues.Distinct().ToArray());
-            return Confirm(request, result);
+            return Confirm(request, result, uid);
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
         {
@@ -148,30 +151,57 @@ public sealed class OutfitPreferenceService(
         }
     }
 
-    private OutfitPreferenceAnalysis Confirm(OutfitSuggestionRequest request, Interpretation interpretation)
+    private OutfitPreferenceAnalysis Confirm(OutfitSuggestionRequest request, Interpretation interpretation, string? uid)
     {
+        var key = SigningKey();
         var confirmed = new ConfirmedOutfitPreferences(request.Occasion, request.Preferences?.Trim() ?? "",
             interpretation.Rules.Distinct().ToArray(), interpretation.SoftPreferences);
+        var exp = time.GetUtcNow().AddMinutes(tokenOptions.Value.TtlMinutes).ToUnixTimeSeconds();
+        var payload = Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(new SignedPreferences(confirmed, exp, uid), Json));
+        var signingInput = $"v1.{payload}";
+        var signature = Base64Url.EncodeToString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(signingInput)));
         return new("confirmation_required", confirmed.Rules.Select(Describe).ToArray(), confirmed.SoftPreferences, [],
-            protector.Protect(JsonSerializer.Serialize(confirmed, Json)));
+            $"{signingInput}.{signature}");
     }
 
-    public ConfirmedOutfitPreferences ReadConfirmed(OutfitSuggestionRequest request)
+    public ConfirmedOutfitPreferences ReadConfirmed(OutfitSuggestionRequest request, string? uid = null)
     {
         var preferences = request.Preferences?.Trim() ?? "";
         if (preferences.Length == 0 && string.IsNullOrEmpty(request.ConfirmationToken))
             return new(request.Occasion, "", [], "");
+        if (string.IsNullOrWhiteSpace(request.ConfirmationToken))
+            throw new AiProviderException(409, "Hãy phân tích và xác nhận lại nhu cầu trước khi phối.");
+        var key = SigningKey();
         try
         {
-            var confirmed = JsonSerializer.Deserialize<ConfirmedOutfitPreferences>(protector.Unprotect(request.ConfirmationToken ?? ""), Json);
-            if (confirmed is null || confirmed.Occasion != request.Occasion || confirmed.Preferences != preferences)
+            var parts = request.ConfirmationToken.Split('.');
+            if (parts.Length != 3 || parts[0] != "v1" || parts[1].Length == 0 || parts[2].Length == 0)
                 throw new CryptographicException();
-            return confirmed;
+            var provided = Base64Url.DecodeFromChars(parts[2]);
+            var expected = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"v1.{parts[1]}"));
+            if (!CryptographicOperations.FixedTimeEquals(provided, expected))
+                throw new CryptographicException();
+            var signed = JsonSerializer.Deserialize<SignedPreferences>(Base64Url.DecodeFromChars(parts[1]), Json);
+            if (signed is null || signed.Data is null ||
+                signed.Exp <= time.GetUtcNow().ToUnixTimeSeconds() ||
+                signed.Data.Occasion != request.Occasion ||
+                signed.Data.Preferences != preferences ||
+                !string.Equals(signed.Uid, uid, StringComparison.Ordinal))
+                throw new CryptographicException();
+            return signed.Data;
         }
-        catch (Exception error) when (error is CryptographicException or JsonException or ArgumentException)
+        catch (Exception error) when (error is CryptographicException or JsonException or FormatException or ArgumentException)
         {
             throw new AiProviderException(409, "Hãy phân tích và xác nhận lại nhu cầu trước khi phối.");
         }
+    }
+
+    private byte[] SigningKey()
+    {
+        var bytes = Encoding.UTF8.GetBytes(tokenOptions.Value.Secret);
+        if (bytes.Length < 32)
+            throw new AiProviderException(503, "Chưa cấu hình ConfirmationToken:Secret hợp lệ trên API.");
+        return bytes;
     }
 
     public static bool Applies(OutfitRule rule, OutfitItem item) => rule.Category == "all" || rule.Category == item.Category;

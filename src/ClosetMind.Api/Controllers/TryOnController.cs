@@ -1,12 +1,14 @@
 using ClosetMind.Api.Models;
 using ClosetMind.Api.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ClosetMind.Api.Controllers;
 
 [ApiController]
 [Route("api/try-on")]
-public sealed class TryOnController(FashnTryOnService service) : ControllerBase
+[EnableRateLimiting("ai-tryon")]
+public sealed class TryOnController(TryOnService service) : ControllerBase
 {
     [HttpPost]
     [Consumes("multipart/form-data")]
@@ -17,6 +19,7 @@ public sealed class TryOnController(FashnTryOnService service) : ControllerBase
         var result = await service.TryOnAsync(request, ct);
         ct.ThrowIfCancellationRequested();
         Response.Headers.CacheControl = "no-store";
-        return File(result.Content, result.ContentType);
+        Response.Headers["X-TryOn-Cache"] = result.FromCache ? "HIT" : "MISS";
+        return File(result.Image.Content, result.Image.ContentType);
     }
 }

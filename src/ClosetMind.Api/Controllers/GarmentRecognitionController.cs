@@ -1,11 +1,13 @@
 using ClosetMind.Api.Models;
 using ClosetMind.Api.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ClosetMind.Api.Controllers;
 
 [ApiController]
 [Route("api/garment-recognition")]
+[EnableRateLimiting("ai-standard")]
 public sealed class GarmentRecognitionController(GarmentRecognitionService service) : ControllerBase
 {
     [HttpPost]
