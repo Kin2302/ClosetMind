@@ -10,16 +10,57 @@ public sealed class OutfitSuggestionRequest : IValidatableObject
     [StringLength(500)]
     public string? Preferences { get; init; }
 
+    [StringLength(32768)]
+    public string? ConfirmationToken { get; init; }
+
     [Required, MinLength(1), MaxLength(200)]
     public List<OutfitItem> Items { get; init; } = [];
+
+    [Required, MaxLength(30)]
+    public List<string[]> ExcludedOutfits { get; init; } = [];
 
     public IEnumerable<ValidationResult> Validate(ValidationContext context)
     {
         if (Items is null) yield break;
         if (Items.Any(item => item is null))
+        {
             yield return new("Danh sách chứa món rỗng.", [nameof(Items)]);
-        else if (Items.Select(item => item.ItemId).Distinct(StringComparer.Ordinal).Count() != Items.Count)
+            yield break;
+        }
+        if (Items.Select(item => item.ItemId).Distinct(StringComparer.Ordinal).Count() != Items.Count)
+        {
             yield return new("Mã món phải khác nhau.", [nameof(Items)]);
+            yield break;
+        }
+        if (ExcludedOutfits is null || ExcludedOutfits.Count > 30) yield break;
+
+        var selections = new List<HashSet<string>>();
+        foreach (var ids in ExcludedOutfits)
+        {
+            if (ids is null || ids.Length is < 2 or > 3 ||
+                ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128) ||
+                ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+            {
+                yield return new("Mỗi bộ loại trừ cần 2–3 mã món chính hợp lệ, không lặp, tối đa 128 ký tự/mã.", [nameof(ExcludedOutfits)]);
+                continue;
+            }
+
+            var categories = ids.Select(id => Items.SingleOrDefault(item => item.ItemId == id)?.Category).ToArray();
+            var dress = ids.Length == 2 && categories.Contains("dress") && categories.Contains("shoes");
+            var separates = categories.Contains("top") &&
+                (categories.Contains("pants") || categories.Contains("skirt")) &&
+                (ids.Length == 2 || categories.Contains("shoes"));
+            if (!dress && !separates)
+            {
+                yield return new("Bộ loại trừ phải dùng món trong tủ: Váy liền + Giày hoặc Áo + Quần/Chân váy, có thể thêm Giày.", [nameof(ExcludedOutfits)]);
+                continue;
+            }
+
+            var selection = ids.ToHashSet(StringComparer.Ordinal);
+            if (selections.Any(previous => previous.SetEquals(selection)))
+                yield return new("Các bộ loại trừ phải khác tập món chính.", [nameof(ExcludedOutfits)]);
+            else selections.Add(selection);
+        }
     }
 }
 
@@ -70,4 +111,6 @@ public sealed class OutfitItem : IValidatableObject
     }
 }
 
-public sealed record OutfitSuggestionResponse(string[] ItemIds, string Explanation);
+public sealed record OutfitSuggestion(string[] ItemIds, string Explanation);
+
+public sealed record OutfitSuggestionResponse(OutfitSuggestion[] Outfits, string Status = "ok", string? Notice = null);
