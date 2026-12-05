@@ -3,10 +3,12 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
+COPY src/ClosetMind.Application/ClosetMind.Application.csproj src/ClosetMind.Application/
+COPY src/ClosetMind.Infrastructure/ClosetMind.Infrastructure.csproj src/ClosetMind.Infrastructure/
 COPY src/ClosetMind.Api/ClosetMind.Api.csproj src/ClosetMind.Api/
 RUN dotnet restore src/ClosetMind.Api/ClosetMind.Api.csproj
 
-COPY src/ClosetMind.Api/ src/ClosetMind.Api/
+COPY src/ src/
 RUN dotnet publish src/ClosetMind.Api/ClosetMind.Api.csproj \
     -c Release \
     -o /app/publish \

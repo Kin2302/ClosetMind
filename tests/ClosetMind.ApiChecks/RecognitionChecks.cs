@@ -267,7 +267,9 @@ internal static class RecognitionChecks
         pattern = "solid",
         fit = (string?)null,
         details = new[] { "Cổ tròn" },
-        styleTags = Array.Empty<string>()
+        styleTags = Array.Empty<string>(),
+        formality = "casual",
+        weatherWeight = "light"
     };
 
     internal static HttpResponseMessage GeminiResult(object? draft = null) => new(HttpStatusCode.OK)

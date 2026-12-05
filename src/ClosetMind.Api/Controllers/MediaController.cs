@@ -1,5 +1,8 @@
-using ClosetMind.Api.Models;
-using ClosetMind.Api.Services;
+using ClosetMind.Api.Security;
+using ClosetMind.Application.Abstractions;
+using ClosetMind.Application.Exceptions;
+using ClosetMind.Application.Models;
+using ClosetMind.Application.Options;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
@@ -9,7 +12,7 @@ namespace ClosetMind.Api.Controllers;
 [ApiController]
 [Route("api/media")]
 [EnableRateLimiting("ai-standard")]
-public sealed class MediaController(CloudinaryMediaService media, IOptions<AuthOptions> auth) : ControllerBase
+public sealed class MediaController(IMediaStorageService media, IOptions<AuthOptions> auth) : ControllerBase
 {
     [HttpPost("upload-signature")]
     [RequestSizeLimit(16 * 1024)]

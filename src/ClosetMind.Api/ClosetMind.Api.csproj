@@ -8,4 +8,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ClosetMind.Application/ClosetMind.Application.csproj" />
+    <ProjectReference Include="../ClosetMind.Infrastructure/ClosetMind.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Update="FashionPlaybook.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

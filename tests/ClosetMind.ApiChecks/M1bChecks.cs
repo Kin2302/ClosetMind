@@ -171,16 +171,32 @@ internal static class M1bChecks
             var publicId = body.GetProperty("publicId").GetString()!;
             var timestamp = body.GetProperty("timestamp").GetInt64();
             var allowedFormats = body.GetProperty("allowedFormats").GetString()!;
+            var transformation = body.GetProperty("transformation").GetString()!;
             var signature = body.GetProperty("signature").GetString()!;
 
             Expect(folder == "closetmind/user-42/garments", $"Wrong folder: {folder}");
             Expect(body.GetProperty("fullPublicId").GetString() == $"{folder}/{publicId}", "Wrong fullPublicId");
             Expect(body.GetProperty("uploadUrl").GetString() == "https://api.cloudinary.com/v1_1/demo-cloud/image/upload", "Wrong uploadUrl");
             Expect(timestamp == clock.GetUtcNow().ToUnixTimeSeconds(), "Wrong timestamp");
+            Expect(transformation == "c_limit,w_1600,h_1600,q_auto:good", $"Wrong transformation: {transformation}");
 
-            var canonical = $"allowed_formats={allowedFormats}&folder={folder}&public_id={publicId}&timestamp={timestamp}cloud-secret-xyz";
+            var canonical = $"allowed_formats={allowedFormats}&folder={folder}&public_id={publicId}&timestamp={timestamp}&transformation={transformation}cloud-secret-xyz";
             var expectedSig = Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(canonical)));
             Expect(signature == expectedSig, "Cloudinary SHA-1 signature mismatch");
+
+            using var presetApp = new ApiFactory
+            {
+                Time = clock,
+                CloudinaryCloudName = "demo-cloud",
+                CloudinaryApiKey = "cloud-key",
+                CloudinaryApiSecret = "cloud-secret-xyz",
+                CloudinaryUploadPreset = "closetmind_signed"
+            };
+            using var presetClient = presetApp.CreateClient();
+            using var presetResp = await presetClient.PostAsJsonAsync("/api/media/upload-signature", new { purpose = "garments" });
+            Expect(presetResp.StatusCode == HttpStatusCode.OK, "Preset signature failed");
+            var presetBody = await presetResp.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(presetBody.GetProperty("uploadPreset").GetString() == "closetmind_signed", "Missing uploadPreset");
         }));
 
         tests.Add(("media upload-signature rejects personal photo purpose and missing config", async () =>

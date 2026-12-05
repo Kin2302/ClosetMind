@@ -269,7 +269,7 @@ tests.Add(("suggestion accepts an explicit empty history for a new request", asy
 
 tests.Add(("suggestion validates history before returning session limit", async () =>
 {
-    using var app = new ApiFactory { GroqKey = "" };
+    using var app = new ApiFactory { GroqKey = "", GeminiKey = "" };
     app.Reply = (_, _) => throw new Exception("Invalid capped request reached Groq");
     var request = Samples.OutfitWithHistory(30);
     request["excludedOutfits"]![29]![0] = "invented";
@@ -318,7 +318,12 @@ foreach (var (failure, expected, expectedCalls) in new[]
 {
     tests.Add(($"suggestion preserves provider errors with history: {failure}", async () =>
     {
-        using var app = new ApiFactory { TimeoutSeconds = 1, GroqKey = failure == "missing key" ? "" : "fake-groq-key" };
+        using var app = new ApiFactory
+        {
+            TimeoutSeconds = 1,
+            GroqKey = failure == "missing key" ? "" : "fake-groq-key",
+            GeminiKey = ""
+        };
         var calls = 0;
         app.Reply = async (_, ct) =>
         {
@@ -773,6 +778,7 @@ foreach (var invalid in new[] { "category", "photo-type", "missing-person", "emp
         form.Add(new ByteArrayContent(image), "garmentImage", "garment.png");
         form.Add(new StringContent(invalid == "category" ? "shoes" : "tops"), "category");
         form.Add(new StringContent(invalid == "photo-type" ? "unknown" : "flat-lay"), "garmentPhotoType");
+        form.Add(new StringContent("true"), "consentConfirmed");
         using var response = await client.PostAsync("/api/try-on", form);
         Check((int)response.StatusCode == (invalid == "large-image" ? 413 : 400), $"Unexpected status {response.StatusCode}");
     }
@@ -818,7 +824,7 @@ foreach (var endpoint in new[] { "outfit-suggestions", "try-on" })
 {
     tests.Add(($"{endpoint} reports missing key without sending data", async () =>
     {
-        using var app = new ApiFactory { GroqKey = "", FashnToken = "" };
+        using var app = new ApiFactory { GroqKey = "", GeminiKey = "", FashnToken = "" };
         app.Reply = (_, _) => throw new Exception("Missing-key request reached provider");
         using var client = app.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(Samples.Outfit()) };
@@ -858,7 +864,7 @@ foreach (var endpoint in new[] { "outfit-suggestions", "try-on" })
     tests.Add(($"{endpoint} ends on deadline without resubmitting inference", async () =>
     {
         var calls = 0;
-        using var app = new ApiFactory { TimeoutSeconds = 1 };
+        using var app = new ApiFactory { TimeoutSeconds = 1, GeminiKey = "" };
         app.Reply = async (_, ct) => { calls++; await Task.Delay(Timeout.Infinite, ct); throw new Exception("Unreachable"); };
         using var client = app.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(Samples.Outfit()) };
@@ -896,6 +902,10 @@ RecognitionChecks.Add(tests);
 PreferenceChecks.Add(tests);
 PlatformChecks.Add(tests);
 M1bChecks.Add(tests);
+M2aChecks.Add(tests);
+M2bChecks.Add(tests);
+OutfitTryOnChecks.Add(tests);
+LlmFallbackChecks.Add(tests);
 var selected = tests.Where(t => args.Length == 0 || t.Name.Contains(args[0], StringComparison.OrdinalIgnoreCase)).ToList();
 if (selected.Count == 0) throw new Exception("No tests matched");
 var failures = 0;
@@ -933,6 +943,7 @@ internal static class Samples
         form.Add(new ByteArrayContent(Png), "garmentImage", "garment.png");
         form.Add(new StringContent(category), "category");
         form.Add(new StringContent("flat-lay"), "garmentPhotoType");
+        form.Add(new StringContent("true"), "consentConfirmed");
         return form;
     }
 
@@ -995,14 +1006,18 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public int RecognitionTimeoutSeconds { get; init; } = 110;
     public int RecognitionProviderTimeoutSeconds { get; init; } = 55;
     public int TimeoutSeconds { get; init; } = 60;
+    public int WeatherTimeoutSeconds { get; init; } = 8;
     public string GroqKey { get; init; } = "fake-groq-key";
     public string FashnToken { get; init; } = "fake-hf-token";
     public string ModalEndpointUrl { get; init; } = "";
     public string ModalSecret { get; init; } = "";
+    public string OmniTryEndpointUrl { get; init; } = "";
+    public string OmniTrySecret { get; init; } = "";
     public string FalApiKey { get; init; } = "";
     public string CloudinaryCloudName { get; init; } = "";
     public string CloudinaryApiKey { get; init; } = "";
     public string CloudinaryApiSecret { get; init; } = "";
+    public string CloudinaryUploadPreset { get; init; } = "";
     public bool RequireAuth { get; init; } = false;
     public string FirebaseProjectId { get; init; } = "closetmind-test";
     public SecurityKey? SigningKey { get; init; }
@@ -1010,6 +1025,9 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public int ConfirmationTokenTtlMinutes { get; init; } = 60;
     public int StandardRateLimit { get; init; } = 1000;
     public int TryOnRateLimit { get; init; } = 1000;
+    public int StandardDailyPerUser { get; init; } = 10000;
+    public int TryOnDailyPerUser { get; init; } = 10000;
+    public int TryOnDailyGlobal { get; init; } = 10000;
     public string[] AllowedOrigins { get; init; } = [];
     public TimeProvider? Time { get; init; }
     public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Reply { get; set; } =
@@ -1029,6 +1047,9 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 ["ConfirmationToken:TtlMinutes"] = ConfirmationTokenTtlMinutes.ToString(),
                 ["RateLimit:StandardPerMinute"] = StandardRateLimit.ToString(),
                 ["RateLimit:TryOnPerMinute"] = TryOnRateLimit.ToString(),
+                ["RateLimit:StandardDailyPerUser"] = StandardDailyPerUser.ToString(),
+                ["RateLimit:TryOnDailyPerUser"] = TryOnDailyPerUser.ToString(),
+                ["RateLimit:TryOnDailyGlobal"] = TryOnDailyGlobal.ToString(),
                 ["Groq:ApiKey"] = GroqKey,
                 ["Gemini:ApiKey"] = GeminiKey,
                 ["Recognition:TimeoutSeconds"] = RecognitionTimeoutSeconds.ToString(),
@@ -1037,13 +1058,20 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 ["Modal:EndpointUrl"] = ModalEndpointUrl,
                 ["Modal:Secret"] = ModalSecret,
                 ["Modal:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["OmniTry:EndpointUrl"] = OmniTryEndpointUrl,
+                ["OmniTry:Secret"] = OmniTrySecret,
+                ["OmniTry:TimeoutSeconds"] = TimeoutSeconds.ToString(),
                 ["Fal:ApiKey"] = FalApiKey,
                 ["Fal:TimeoutSeconds"] = TimeoutSeconds.ToString(),
                 ["TryOn:TimeoutSeconds"] = TimeoutSeconds.ToString(),
                 ["Cloudinary:CloudName"] = CloudinaryCloudName,
                 ["Cloudinary:ApiKey"] = CloudinaryApiKey,
                 ["Cloudinary:ApiSecret"] = CloudinaryApiSecret,
+                ["Cloudinary:UploadPreset"] = CloudinaryUploadPreset,
                 ["Groq:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["Gemini:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["Llm:TimeoutSeconds"] = TimeoutSeconds.ToString(),
+                ["Weather:TimeoutSeconds"] = WeatherTimeoutSeconds.ToString(),
                 ["Fashn:TimeoutSeconds"] = TimeoutSeconds.ToString(),
                 ["Logging:LogLevel:Default"] = "None",
                 ["Logging:LogLevel:Microsoft.AspNetCore"] = "None"
@@ -1070,11 +1098,14 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 });
             }
             services.AddHttpClient("Groq").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("Gemini").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Fashn").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Modal").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("OmniTry").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Fal").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Cloudinary").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Recognition").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("OpenMeteo").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
         });
     }
 

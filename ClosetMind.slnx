@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="src/ClosetMind.Application/ClosetMind.Application.csproj" />
+  <Project Path="src/ClosetMind.Infrastructure/ClosetMind.Infrastructure.csproj" />
   <Project Path="src/ClosetMind.Api/ClosetMind.Api.csproj" />
   <Project Path="tests/ClosetMind.ApiChecks/ClosetMind.ApiChecks.csproj" />
 </Solution>

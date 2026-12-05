@@ -18,3 +18,7 @@ AGENTS.md
 .idea/
 .vscode/
 **/Properties/launchSettings.json
+apps/closetmind_app/android/key.properties
+apps/closetmind_app/android/app/google-services.json
+*.jks
+*.keystore

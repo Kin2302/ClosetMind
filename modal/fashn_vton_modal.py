@@ -18,13 +18,21 @@ from __future__ import annotations
 import hmac
 import io
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import modal
 
 APP_NAME = "closetmind-fashn-vton"
+REPO_DIR = Path("/opt/fashn-vton-1.5")
 WEIGHTS_DIR = Path("/weights/fashn-vton-1.5")
+HF_CACHE_DIR = Path("/weights/hf_cache")
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_DIMENSION = 4096
+MAX_IMAGE_PIXELS = 16_000_000
+MAX_INFERENCE_DIMENSION = 2048
+FASHN_REPO_COMMIT = "7c0f10af3f91ad4048fe9729c470a13ef905d25a"
 ALLOWED_CATEGORIES = {"tops", "bottoms", "one-pieces"}
 ALLOWED_PHOTO_TYPES = {"model", "flat-lay"}
 
@@ -36,20 +44,24 @@ image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("git", "libgl1", "libglib2.0-0")
     .pip_install(
-        "fastapi[standard]>=0.115.0",
-        "python-multipart>=0.0.12",
-        "pillow>=10.4.0",
-        "torch>=2.4.0",
-        "torchvision>=0.19.0",
-        "huggingface_hub>=0.25.0",
-        "git+https://github.com/fashn-AI/fashn-vton-1.5.git",
+        "fastapi[standard]>=0.115.0,<1.0",
+        "python-multipart>=0.0.12,<1.0",
+        "pillow>=10.4.0,<12.0",
+        "torch>=2.4.0,<3.0",
+        "torchvision>=0.19.0,<1.0",
+        "huggingface_hub>=0.25.0,<1.0",
     )
+    .run_commands(
+        f"mkdir -p {REPO_DIR} && git -C {REPO_DIR} init && git -C {REPO_DIR} remote add origin https://github.com/fashn-AI/fashn-vton-1.5.git && git -C {REPO_DIR} fetch --depth 1 origin {FASHN_REPO_COMMIT} && git -C {REPO_DIR} checkout FETCH_HEAD && pip install --no-cache-dir -e {REPO_DIR}"
+    )
+    .env({"HF_HOME": str(HF_CACHE_DIR)})
 )
 
 
 @app.cls(
     image=image,
     gpu="L4",
+    max_containers=1,
     scaledown_window=90,
     timeout=180,
     volumes={"/weights": weights_volume},
@@ -59,24 +71,36 @@ class FashnVtonService:
     @modal.enter()
     def load_model(self) -> None:
         from fashn_vton import TryOnPipeline
-        from huggingface_hub import snapshot_download
 
-        if not (WEIGHTS_DIR / "model.safetensors").exists():
-            WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
-            snapshot_download(
-                repo_id="fashn-ai/fashn-vton-1.5",
-                local_dir=str(WEIGHTS_DIR),
-                local_dir_use_symlinks=False,
+        HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
+
+        required_files = [
+            WEIGHTS_DIR / "model.safetensors",
+            WEIGHTS_DIR / "dwpose" / "yolox_l.onnx",
+            WEIGHTS_DIR / "dwpose" / "dw-ll_ucoco_384.onnx",
+        ]
+        volume_dirty = False
+        if not all(path.exists() for path in required_files):
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_DIR / "scripts" / "download_weights.py"),
+                    "--weights-dir",
+                    str(WEIGHTS_DIR),
+                ],
+                check=True,
             )
+            volume_dirty = True
+
+        hf_was_empty = not any(HF_CACHE_DIR.iterdir())
+        self.pipeline = TryOnPipeline(weights_dir=str(WEIGHTS_DIR))
+        if volume_dirty or hf_was_empty:
             weights_volume.commit()
 
-        self.pipeline = TryOnPipeline(weights_dir=str(WEIGHTS_DIR))
-
-    @modal.fastapi_endpoint(method="POST")
-    async def try_on(self, request):
+    @staticmethod
+    def _verify_bearer(request) -> None:
         from fastapi import HTTPException
-        from fastapi.responses import Response
-        from PIL import Image
 
         expected_secret = os.environ.get("TRYON_API_SECRET", "")
         auth_header = request.headers.get("authorization", "")
@@ -86,31 +110,58 @@ class FashnVtonService:
         if not hmac.compare_digest(provided_secret, expected_secret):
             raise HTTPException(status_code=401, detail="Unauthorized")
 
+    @staticmethod
+    async def _read_image(upload, field_name: str):
+        from fastapi import HTTPException
+        from PIL import Image
+
+        if upload is None:
+            raise HTTPException(status_code=400, detail=f"Missing {field_name}")
+        raw = await upload.read(MAX_IMAGE_BYTES + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail=f"Empty {field_name}")
+        if len(raw) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Image exceeds 8 MB limit")
+        Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+        try:
+            with Image.open(io.BytesIO(raw)) as opened:
+                if (
+                    opened.width <= 0
+                    or opened.height <= 0
+                    or opened.width > MAX_IMAGE_DIMENSION
+                    or opened.height > MAX_IMAGE_DIMENSION
+                    or opened.width * opened.height > MAX_IMAGE_PIXELS
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Image dimensions exceed 4096px or 16 MP limit",
+                    )
+                img = opened.convert("RGB")
+            img.thumbnail((MAX_INFERENCE_DIMENSION, MAX_INFERENCE_DIMENSION))
+            return img
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid image format") from exc
+
+    @modal.fastapi_endpoint(method="POST")
+    async def try_on(self, request):
+        from fastapi import HTTPException
+        from fastapi.responses import Response
+
+        self._verify_bearer(request)
+
         form = await request.form()
-        person_file = form.get("person_image")
-        garment_file = form.get("garment_image")
         category = str(form.get("category", "")).strip()
         garment_photo_type = str(form.get("garment_photo_type", "model")).strip()
 
-        if person_file is None or garment_file is None:
-            raise HTTPException(status_code=400, detail="Missing input images")
         if category not in ALLOWED_CATEGORIES:
             raise HTTPException(status_code=400, detail="Invalid category")
         if garment_photo_type not in ALLOWED_PHOTO_TYPES:
             raise HTTPException(status_code=400, detail="Invalid garment_photo_type")
 
-        person_bytes = await person_file.read(MAX_IMAGE_BYTES + 1)
-        garment_bytes = await garment_file.read(MAX_IMAGE_BYTES + 1)
-        if not person_bytes or not garment_bytes:
-            raise HTTPException(status_code=400, detail="Empty image")
-        if len(person_bytes) > MAX_IMAGE_BYTES or len(garment_bytes) > MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=413, detail="Image exceeds 8 MB limit")
-
-        try:
-            person_img = Image.open(io.BytesIO(person_bytes)).convert("RGB")
-            garment_img = Image.open(io.BytesIO(garment_bytes)).convert("RGB")
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Invalid image format") from exc
+        person_img = await self._read_image(form.get("person_image"), "person_image")
+        garment_img = await self._read_image(form.get("garment_image"), "garment_image")
 
         result = self.pipeline(
             person_image=person_img,
@@ -124,6 +175,67 @@ class FashnVtonService:
         output_image = result.images[0]
         buffer = io.BytesIO()
         output_image.save(buffer, format="PNG")
+        return Response(
+            content=buffer.getvalue(),
+            media_type="image/png",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @modal.fastapi_endpoint(method="POST")
+    async def try_on_chain(self, request):
+        """Chained 1-to-2 garment try-on inside a single L4 container."""
+        from fastapi import HTTPException
+        from fastapi.responses import Response
+
+        self._verify_bearer(request)
+
+        form = await request.form()
+        category_1 = str(form.get("category_1", "")).strip()
+        photo_type_1 = str(form.get("garment_photo_type_1", "flat-lay")).strip()
+        if category_1 not in ALLOWED_CATEGORIES:
+            raise HTTPException(status_code=400, detail="Invalid category_1")
+        if photo_type_1 not in ALLOWED_PHOTO_TYPES:
+            raise HTTPException(status_code=400, detail="Invalid garment_photo_type_1")
+
+        person_img = await self._read_image(form.get("person_image"), "person_image")
+        garment_1 = await self._read_image(form.get("garment_1"), "garment_1")
+
+        garment_2_upload = form.get("garment_2")
+        garment_2 = None
+        category_2 = ""
+        photo_type_2 = "flat-lay"
+        if garment_2_upload is not None:
+            category_2 = str(form.get("category_2", "")).strip()
+            photo_type_2 = str(form.get("garment_photo_type_2", "flat-lay")).strip()
+            if category_2 not in ALLOWED_CATEGORIES:
+                raise HTTPException(status_code=400, detail="Invalid category_2")
+            if photo_type_2 not in ALLOWED_PHOTO_TYPES:
+                raise HTTPException(status_code=400, detail="Invalid garment_photo_type_2")
+            garment_2 = await self._read_image(garment_2_upload, "garment_2")
+
+        current_person = self.pipeline(
+            person_image=person_img,
+            garment_image=garment_1,
+            category=category_1,
+            garment_photo_type=photo_type_1,
+            num_timesteps=30,
+            guidance_scale=1.5,
+            seed=42,
+        ).images[0]
+
+        if garment_2 is not None:
+            current_person = self.pipeline(
+                person_image=current_person,
+                garment_image=garment_2,
+                category=category_2,
+                garment_photo_type=photo_type_2,
+                num_timesteps=30,
+                guidance_scale=1.5,
+                seed=42,
+            ).images[0]
+
+        buffer = io.BytesIO()
+        current_person.save(buffer, format="PNG")
         return Response(
             content=buffer.getvalue(),
             media_type="image/png",

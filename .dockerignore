@@ -18,5 +18,6 @@ docs/
 .codex/
 modal/
 tests/
+apps/
 AGENTS.md
 README.md

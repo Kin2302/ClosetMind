@@ -1,4 +1,4 @@
-using ClosetMind.Api.Models;
+using ClosetMind.Application.Models;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -66,7 +66,7 @@ internal static class PreferenceChecks
 
         foreach (var (name, rule, expected) in new[]
         {
-            ("exclude whole outfit color", new ClosetMind.Api.Models.OutfitRule("exclude", "all", "colors", "brown"), "no_matching_outfits"),
+            ("exclude whole outfit color", new OutfitRule("exclude", "all", "colors", "brown"), "no_matching_outfits"),
             ("require top color across selected outfit", new OutfitRule("require", "top", "colors", "white"), "no_matching_outfits"),
             ("exclude pattern", new OutfitRule("exclude", "top", "pattern", "graphic"), "no_matching_outfits"),
             ("ban every patterned item, not merely require a solid item", new OutfitRule("exclude", "all", "pattern", "patterned"), "no_matching_outfits"),
@@ -127,7 +127,7 @@ internal static class PreferenceChecks
         {
             tests.Add(($"preferences safely handle analysis {failure} without retry", async () =>
             {
-                using var app = new ApiFactory();
+                using var app = new ApiFactory { GeminiKey = "" };
                 var calls = 0;
                 app.Reply = (_, _) =>
                 {
@@ -213,7 +213,7 @@ internal static class PreferenceChecks
         }
     })!;
 
-    private static async Task Confirm(ApiFactory app, HttpClient client, JsonNode request, params ClosetMind.Api.Models.OutfitRule[] rules)
+    private static async Task Confirm(ApiFactory app, HttpClient client, JsonNode request, params OutfitRule[] rules)
     {
         app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new { rules, softPreferences = "", unresolved = Array.Empty<string>() }));
         using var response = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", request);

@@ -1,0 +1,174 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace ClosetMind.Application.Models;
+
+public sealed class OutfitSuggestionRequest : IValidatableObject
+{
+    [Required, RegularExpression("^(study|work|casual)$")]
+    public string Occasion { get; init; } = "";
+
+    [StringLength(500)]
+    public string? Preferences { get; init; }
+
+    [StringLength(32768)]
+    public string? ConfirmationToken { get; init; }
+
+    [RegularExpression("^(auto|minimalist|smart_casual|korean_soft|streetwear|old_money)$")]
+    public string? StylePreset { get; init; }
+
+    public StyleMemory? StyleMemory { get; init; }
+
+    [Required, MinLength(1), MaxLength(200)]
+    public List<OutfitItem> Items { get; init; } = [];
+
+    [Required, MaxLength(30)]
+    public List<string[]> ExcludedOutfits { get; init; } = [];
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext context)
+    {
+        if (Items is null) yield break;
+        if (Items.Any(item => item is null))
+        {
+            yield return new("Danh sách chứa món rỗng.", [nameof(Items)]);
+            yield break;
+        }
+        if (Items.Select(item => item.ItemId).Distinct(StringComparer.Ordinal).Count() != Items.Count)
+        {
+            yield return new("Mã món phải khác nhau.", [nameof(Items)]);
+            yield break;
+        }
+        if (ExcludedOutfits is null || ExcludedOutfits.Count > 30) yield break;
+
+        var selections = new List<HashSet<string>>();
+        foreach (var ids in ExcludedOutfits)
+        {
+            if (ids is null || ids.Length is < 2 or > 3 ||
+                ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128) ||
+                ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+            {
+                yield return new("Mỗi bộ loại trừ cần 2–3 mã món chính hợp lệ, không lặp, tối đa 128 ký tự/mã.", [nameof(ExcludedOutfits)]);
+                continue;
+            }
+
+            var categories = ids.Select(id => Items.SingleOrDefault(item => item.ItemId == id)?.Category).ToArray();
+            var dress = ids.Length == 2 && categories.Contains("dress") && categories.Contains("shoes");
+            var separates = categories.Contains("top") &&
+                (categories.Contains("pants") || categories.Contains("skirt")) &&
+                (ids.Length == 2 || categories.Contains("shoes"));
+            if (!dress && !separates)
+            {
+                yield return new("Bộ loại trừ phải dùng món trong tủ: Váy liền + Giày hoặc Áo + Quần/Chân váy, có thể thêm Giày.", [nameof(ExcludedOutfits)]);
+                continue;
+            }
+
+            var selection = ids.ToHashSet(StringComparer.Ordinal);
+            if (selections.Any(previous => previous.SetEquals(selection)))
+                yield return new("Các bộ loại trừ phải khác tập món chính.", [nameof(ExcludedOutfits)]);
+            else selections.Add(selection);
+        }
+    }
+}
+
+// Tên trường và mã danh mục khớp WardrobeCatalog của app Flutter.
+public sealed class OutfitItem : IValidatableObject
+{
+    [Required, StringLength(128)]
+    public string ItemId { get; init; } = "";
+
+    [Required, StringLength(120)]
+    public string Name { get; init; } = "";
+
+    [Required, RegularExpression("^(top|pants|skirt|dress|shoes|outerwear|accessory|unknown)$")]
+    public string Category { get; init; } = "";
+
+    [StringLength(60)]
+    public string? Subcategory { get; init; }
+
+    [Required, MaxLength(5)]
+    public List<string> Colors { get; init; } = [];
+
+    [RegularExpression("^(solid|striped|plaid|polka_dot|floral|graphic|other)$")]
+    public string? Pattern { get; init; }
+
+    [RegularExpression("^(slim|regular|relaxed|oversized)$")]
+    public string? Fit { get; init; }
+
+    [RegularExpression("^(casual|smart_casual|formal)$")]
+    public string? Formality { get; init; }
+
+    [RegularExpression("^(light|medium|heavy)$")]
+    public string? WeatherWeight { get; init; }
+
+    [Required, MaxLength(6)]
+    public List<string> Details { get; init; } = [];
+
+    [Required, MaxLength(5)]
+    public List<string> StyleTags { get; init; } = [];
+
+    [Required, MaxLength(3)]
+    public List<string> Occasions { get; init; } = [];
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext context)
+    {
+        string[] colors = ["black", "white", "gray", "beige", "brown", "red", "orange", "yellow", "green", "blue", "purple", "pink", "other"];
+        if (Colors is not null && Colors.Any(color => !colors.Contains(color)))
+            yield return new("Mã màu không hợp lệ.", [nameof(Colors)]);
+        if (Occasions is not null && Occasions.Any(value => value is not ("study" or "work" or "casual")))
+            yield return new("Mã dịp mặc không hợp lệ.", [nameof(Occasions)]);
+        if (Details is not null && Details.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 60))
+            yield return new("Chi tiết cần có nội dung, tối đa 60 ký tự.", [nameof(Details)]);
+        if (StyleTags is not null && StyleTags.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 40))
+            yield return new("Phong cách cần có nội dung, tối đa 40 ký tự.", [nameof(StyleTags)]);
+    }
+}
+
+public sealed class StyleMemory : IValidatableObject
+{
+    private static readonly string[] ColorCodes =
+    [
+        "black", "white", "gray", "beige", "brown", "red", "orange",
+        "yellow", "green", "blue", "purple", "pink", "other"
+    ];
+
+    [MaxLength(10)]
+    public List<string[]> LikedOutfits { get; init; } = [];
+
+    [MaxLength(10)]
+    public List<string> PreferredStyleTags { get; init; } = [];
+
+    [MaxLength(5)]
+    public List<string> PreferredColors { get; init; } = [];
+
+    [MaxLength(20)]
+    public List<string> AvoidedItemIds { get; init; } = [];
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext context)
+    {
+        if (LikedOutfits is not null)
+        {
+            foreach (var ids in LikedOutfits)
+            {
+                if (ids is null || ids.Length is < 2 or > 6 ||
+                    ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128) ||
+                    ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+                {
+                    yield return new("Mỗi bộ đã thích cần 2–6 mã món hợp lệ, không lặp, tối đa 128 ký tự/mã.", [nameof(LikedOutfits)]);
+                    break;
+                }
+            }
+        }
+
+        if (PreferredStyleTags is not null && PreferredStyleTags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Length > 40))
+            yield return new("Phong cách ưa thích cần có nội dung, tối đa 40 ký tự.", [nameof(PreferredStyleTags)]);
+
+        if (PreferredColors is not null && PreferredColors.Any(color => !ColorCodes.Contains(color)))
+            yield return new("Mã màu ưa thích không hợp lệ.", [nameof(PreferredColors)]);
+
+        if (AvoidedItemIds is not null && AvoidedItemIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128))
+            yield return new("Mã món hạn chế cần hợp lệ, tối đa 128 ký tự.", [nameof(AvoidedItemIds)]);
+    }
+}
+
+public sealed record OutfitSuggestion(string[] ItemIds, string Explanation, string[] StyleBadges);
+
+public sealed record OutfitSuggestionResponse(OutfitSuggestion[] Outfits, string Status = "ok", string? Notice = null);

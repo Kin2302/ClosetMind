@@ -1,0 +1,97 @@
+import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
+import 'package:closetmind_app/domain/models/garment_item.dart';
+import 'package:closetmind_app/domain/models/wardrobe_catalog.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('GarmentItem contract', () {
+    test('toBackendOutfitItemJson matches .NET 10 OutfitItem schema', () {
+      final now = DateTime(2026, 11, 23);
+      final item = GarmentItem(
+        id: 'item-1',
+        name: 'Áo sơ mi màu be',
+        category: 'top',
+        subcategory: 'Áo sơ mi',
+        colors: const ['beige'],
+        pattern: 'solid',
+        fit: 'relaxed',
+        formality: 'smart_casual',
+        weatherWeight: 'light',
+        details: const ['Cổ bẻ'],
+        styleTags: const ['tối giản'],
+        occasions: const ['work', 'casual'],
+        price: 650000,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final json = item.toBackendOutfitItemJson();
+
+      expect(json['itemId'], 'item-1');
+      expect(json['name'], 'Áo sơ mi màu be');
+      expect(json['category'], 'top');
+      expect(json['formality'], 'smart_casual');
+      expect(json['weatherWeight'], 'light');
+      expect(json['colors'], ['beige']);
+      expect(json['occasions'], ['work', 'casual']);
+      // Firestore-only fields must not leak into the .NET 10 OutfitItem payload.
+      expect(json.containsKey('price'), isFalse);
+      expect(json.containsKey('isSample'), isFalse);
+    });
+
+    test('fromMap parses ISO strings and optional nulls backward-compatibly', () {
+      final parsed = GarmentItem.fromMap('legacy-1', {
+        'name': 'Quần jeans xanh',
+        'category': 'pants',
+        'colors': ['blue'],
+        'details': <String>[],
+        'styleTags': <String>[],
+        'occasions': ['casual'],
+        'createdAt': '2026-11-01T10:00:00Z',
+        'updatedAt': '2026-11-02T10:00:00Z',
+      });
+
+      expect(parsed.id, 'legacy-1');
+      expect(parsed.formality, isNull);
+      expect(parsed.weatherWeight, isNull);
+      expect(parsed.price, isNull);
+      expect(parsed.wearCount, 0);
+      expect(parsed.isFavorite, isFalse);
+    });
+
+    test('sample wardrobe seed has 14 valid items covering core categories', () {
+      final samples = buildSampleGarments();
+      expect(samples.length, 14);
+      expect(samples.every((e) => e.isSample), isTrue);
+      expect(samples.every((e) => e.localAssetPath != null), isTrue);
+      expect(samples.map((e) => e.id).toSet().length, 14);
+      expect(samples.any((e) => e.category == 'top'), isTrue);
+      expect(samples.any((e) => e.category == 'pants'), isTrue);
+      expect(samples.any((e) => e.category == 'skirt'), isTrue);
+      expect(samples.any((e) => e.category == 'dress'), isTrue);
+      expect(samples.any((e) => e.category == 'outerwear'), isTrue);
+      expect(samples.any((e) => e.category == 'shoes'), isTrue);
+    });
+
+    test('WardrobeCatalog formats VND and relative last worn dates', () {
+      final ref = DateTime(2026, 11, 23, 12);
+      expect(WardrobeCatalog.formatVnd(650000), '650.000 ₫');
+      expect(WardrobeCatalog.formatLastWorn(null, now: ref), 'Chưa mặc lần nào');
+      expect(WardrobeCatalog.formatLastWorn(ref, now: ref), 'Mặc hôm nay');
+      expect(
+        WardrobeCatalog.formatLastWorn(
+          ref.subtract(const Duration(days: 1)),
+          now: ref,
+        ),
+        'Mặc hôm qua',
+      );
+      expect(
+        WardrobeCatalog.formatLastWorn(
+          ref.subtract(const Duration(days: 5)),
+          now: ref,
+        ),
+        'Mặc 5 ngày trước',
+      );
+    });
+  });
+}

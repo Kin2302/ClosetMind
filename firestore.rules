@@ -1,0 +1,839 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — ClosetMind v2 (apps/closetmind_app)
+// ===============================================================
+//
+// Collection: users/{uid}/garments/{garmentId}
+// Access: Owner-only (request.auth.uid == uid)
+// Queries:
+//   - orderBy('createdAt', descending: true)
+//   - where('isSample', isEqualTo: true)
+// Fields:
+//   - name: string (required, 1..120 chars)
+//   - category: string (required, 1..40 chars)
+//   - subcategory: string | null (optional, <= 60 chars)
+//   - colors: list (required, <= 10 items)
+//   - pattern: string | null (optional, <= 40 chars)
+//   - fit: string | null (optional, <= 40 chars)
+//   - formality: string | null (optional, <= 40 chars)
+//   - weatherWeight: string | null (optional, <= 40 chars)
+//   - details: list (required, <= 20 items)
+//   - styleTags: list (required, <= 20 items)
+//   - occasions: list (required, <= 20 items)
+//   - imageUrl: string | null (optional, http(s) URL, <= 1000 chars)
+//   - imagePublicId: string | null (optional, <= 200 chars)
+//   - localAssetPath: string | null (optional, <= 200 chars)
+//   - isFavorite: bool (required)
+//   - isSample: bool (required, immutable for non-sample garments)
+//   - wearCount: int (required, 0..100000; supports FieldValue.increment(1))
+//   - lastWornAt: timestamp | null (optional)
+//   - price: int | null (optional, 0..1000000000)
+//   - createdAt: timestamp (required, immutable for non-sample garments)
+//   - updatedAt: timestamp (required)
+//
+// Document: users/{uid}/preferences/styleMemory
+// Access: Owner-only (request.auth.uid == uid)
+// Fields:
+//   - stylePreset: string (required, enum of 6 Fashion Playbook presets)
+//   - cityId: string (required, enum of supported cities or 'none')
+//   - likedOutfits: list of { ids: list (1..6) } (required, <= 10 items)
+//   - preferredColors: list of color codes (required, <= 5 items)
+//   - preferredStyleTags: list (required, <= 10 items)
+//   - avoidedItemIds: list (required, <= 20 items)
+//   - updatedAt: timestamp (required)
+//
+// Document: users/{uid}/weeklyPlans/current
+// Access: Owner-only (request.auth.uid == uid)
+// Fields:
+//   - days: list of WeeklyDayPlan maps (required, 1..7 items)
+//   - notice: string | null (optional, <= 500 chars)
+//   - createdAt: string (required, ISO 8601 date string, 10..64 chars)
+//   - updatedAt: timestamp (required)
+//
+// Collection: fittingRooms/{roomCode}
+// Document ID: ^[A-HJ-NP-Z2-9]{6}$ (6 uppercase alphanumeric chars, excluding 0/O/1/I/L)
+// Access:
+//   - get: any authenticated user with valid roomCode
+//   - list: host only (resource.data.hostUid == request.auth.uid)
+//   - create: authenticated user creating own room with status == 'open'
+//   - update: host (full valid update) or open-room member (boardItems + updatedAt only)
+//   - delete: host only
+// Fields:
+//   - roomCode: string (required, == roomCode, immutable)
+//   - hostUid: string (required, == request.auth.uid on create, immutable)
+//   - hostName: string (required, 1..60 chars)
+//   - title: string (required, 1..80 chars)
+//   - allowGuestContribute: bool (required)
+//   - status: string (required, 'open' | 'closed'; 'open' on create)
+//   - boardItems: list of BoardItemSnapshot maps (required, <= 10 scratchpad items; optional posX/posY/scale/zIndex)
+//   - tryOnPreview: TryOnResultMap | null (required)
+//   - tryOnCache: list of TryOnResultMap (required, <= 5 items)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Subcollections under fittingRooms/{roomCode}:
+//   - members/{uid}: room presence & role ('host' | 'guest')
+//   - rackItems/{entryId}: shared garment snapshots contributed to the room rack
+//   - looks/{lookId}: collaborative outfit looks with per-look items (<= 6), optional frameX/frameY coordinates & try-on preview
+//   - votes/{voteId}: member reaction ('heart' | 'fire') per lookId + uid
+//   - comments/{commentId}: immutable room chat comments (create/read/delete, optional lookId for per-frame scoping)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalNullableString(data, field, maxLen) {
+      return !(field in data) || data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 1000 &&
+        url.matches('^https?://.*');
+    }
+
+    function isOptionalNullableUrl(data, field) {
+      return !(field in data) || data[field] == null || isValidUrl(data[field]);
+    }
+
+    function isOptionalNullableTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isOptionalNullableIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null ||
+        (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalNullableNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null ||
+        ((data[field] is int || data[field] is float) &&
+         data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function isValidIsoDateTime(val) {
+      return val is string &&
+        val.size() >= 10 &&
+        val.size() <= 64 &&
+        val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}.*$');
+    }
+
+    function isValidDateKey(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidRoomCode(roomCode) {
+      return roomCode is string &&
+        roomCode.size() == 6 &&
+        roomCode.matches('^[A-HJ-NP-Z2-9]{6}$');
+    }
+
+    function roomExistsAndOpen(roomCode) {
+      return isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        exists(/databases/$(database)/documents/fittingRooms/$(roomCode)) &&
+        get(/databases/$(database)/documents/fittingRooms/$(roomCode)).data.status == 'open';
+    }
+
+    function isRoomHost(roomCode) {
+      return isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        exists(/databases/$(database)/documents/fittingRooms/$(roomCode)) &&
+        get(/databases/$(database)/documents/fittingRooms/$(roomCode)).data.hostUid == request.auth.uid;
+    }
+
+    function roomOpenAfter(roomCode) {
+      return isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        existsAfter(/databases/$(database)/documents/fittingRooms/$(roomCode)) &&
+        getAfter(/databases/$(database)/documents/fittingRooms/$(roomCode)).data.status == 'open';
+    }
+
+    function isRoomHostAfter(roomCode) {
+      return isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        existsAfter(/databases/$(database)/documents/fittingRooms/$(roomCode)) &&
+        getAfter(/databases/$(database)/documents/fittingRooms/$(roomCode)).data.hostUid == request.auth.uid;
+    }
+
+    function isRoomMember(roomCode) {
+      return isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        exists(/databases/$(database)/documents/fittingRooms/$(roomCode)/members/$(request.auth.uid));
+    }
+
+    function isRoomMemberAfter(roomCode) {
+      return isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        existsAfter(/databases/$(database)/documents/fittingRooms/$(roomCode)/members/$(request.auth.uid));
+    }
+
+    function roomAllowsGuestContribute(roomCode) {
+      return isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        exists(/databases/$(database)/documents/fittingRooms/$(roomCode)) &&
+        get(/databases/$(database)/documents/fittingRooms/$(roomCode)).data.allowGuestContribute == true;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidGarment(data) {
+      return hasOnlyAllowedFields(data, [
+          'name',
+          'category',
+          'subcategory',
+          'colors',
+          'pattern',
+          'fit',
+          'formality',
+          'weatherWeight',
+          'details',
+          'styleTags',
+          'occasions',
+          'imageUrl',
+          'imagePublicId',
+          'localAssetPath',
+          'isFavorite',
+          'isSample',
+          'wearCount',
+          'lastWornAt',
+          'price',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'name',
+          'category',
+          'colors',
+          'details',
+          'styleTags',
+          'occasions',
+          'isFavorite',
+          'isSample',
+          'wearCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.category, 1, 40) &&
+        isOptionalNullableString(data, 'subcategory', 60) &&
+        isValidList(data.colors, 10) &&
+        isOptionalNullableString(data, 'pattern', 40) &&
+        isOptionalNullableString(data, 'fit', 40) &&
+        isOptionalNullableString(data, 'formality', 40) &&
+        isOptionalNullableString(data, 'weatherWeight', 40) &&
+        isValidList(data.details, 20) &&
+        isValidList(data.styleTags, 20) &&
+        isValidList(data.occasions, 20) &&
+        isOptionalNullableUrl(data, 'imageUrl') &&
+        isOptionalNullableString(data, 'imagePublicId', 200) &&
+        isOptionalNullableString(data, 'localAssetPath', 200) &&
+        data.isFavorite is bool &&
+        data.isSample is bool &&
+        data.wearCount is int && data.wearCount >= 0 && data.wearCount <= 100000 &&
+        isOptionalNullableTimestamp(data, 'lastWornAt') &&
+        isOptionalNullableIntRange(data, 'price', 0, 1000000000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isGarmentImmutablePreserved() {
+      // Non-sample garments must preserve createdAt and isSample on update.
+      // Re-seeding sample garments (where both before & after are isSample == true)
+      // is permitted to overwrite sample timestamps cleanly.
+      return (resource.data.isSample == true && request.resource.data.isSample == true) ||
+        (request.resource.data.isSample == resource.data.isSample &&
+         request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    function isValidOutfitRef(entry) {
+      return entry is map &&
+        entry.keys().hasOnly(['ids']) &&
+        entry.keys().hasAll(['ids']) &&
+        entry.ids is list &&
+        entry.ids.size() >= 1 &&
+        entry.ids.size() <= 6;
+    }
+
+    function isValidLikedOutfits(listVal) {
+      return listVal is list &&
+        listVal.size() <= 10 &&
+        (listVal.size() <= 0 || isValidOutfitRef(listVal[0])) &&
+        (listVal.size() <= 1 || isValidOutfitRef(listVal[1])) &&
+        (listVal.size() <= 2 || isValidOutfitRef(listVal[2])) &&
+        (listVal.size() <= 3 || isValidOutfitRef(listVal[3])) &&
+        (listVal.size() <= 4 || isValidOutfitRef(listVal[4])) &&
+        (listVal.size() <= 5 || isValidOutfitRef(listVal[5])) &&
+        (listVal.size() <= 6 || isValidOutfitRef(listVal[6])) &&
+        (listVal.size() <= 7 || isValidOutfitRef(listVal[7])) &&
+        (listVal.size() <= 8 || isValidOutfitRef(listVal[8])) &&
+        (listVal.size() <= 9 || isValidOutfitRef(listVal[9]));
+    }
+
+    function isValidStyleMemory(data) {
+      let validPresets = [
+        'auto', 'minimalist', 'smart_casual',
+        'korean_soft', 'streetwear', 'old_money'
+      ];
+      let validCities = [
+        'none', 'hcm', 'hanoi', 'danang', 'dalat',
+        'cantho', 'haiphong', 'hue', 'nhatrang'
+      ];
+      let validColors = [
+        'black', 'white', 'gray', 'beige', 'brown', 'red',
+        'orange', 'yellow', 'green', 'blue', 'purple', 'pink'
+      ];
+      return hasOnlyAllowedFields(data, [
+          'stylePreset',
+          'cityId',
+          'likedOutfits',
+          'preferredColors',
+          'preferredStyleTags',
+          'avoidedItemIds',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'stylePreset',
+          'cityId',
+          'likedOutfits',
+          'preferredColors',
+          'preferredStyleTags',
+          'avoidedItemIds',
+          'updatedAt'
+        ]) &&
+        data.stylePreset is string && data.stylePreset in validPresets &&
+        data.cityId is string && data.cityId in validCities &&
+        isValidLikedOutfits(data.likedOutfits) &&
+        isValidList(data.preferredColors, 5) &&
+        data.preferredColors.hasOnly(validColors) &&
+        isValidList(data.preferredStyleTags, 10) &&
+        isValidList(data.avoidedItemIds, 20) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWeeklyDay(day) {
+      return day is map &&
+        day.keys().hasAll(['date', 'occasion', 'itemIds']) &&
+        day.date is string &&
+        day.occasion is string &&
+        day.itemIds is list &&
+        day.itemIds.size() <= 10;
+    }
+
+    function isValidWeeklyDays(days) {
+      return days is list &&
+        days.size() >= 1 &&
+        days.size() <= 7 &&
+        isValidWeeklyDay(days[0]) &&
+        (days.size() <= 1 || isValidWeeklyDay(days[1])) &&
+        (days.size() <= 2 || isValidWeeklyDay(days[2])) &&
+        (days.size() <= 3 || isValidWeeklyDay(days[3])) &&
+        (days.size() <= 4 || isValidWeeklyDay(days[4])) &&
+        (days.size() <= 5 || isValidWeeklyDay(days[5])) &&
+        (days.size() <= 6 || isValidWeeklyDay(days[6]));
+    }
+
+    function isValidWeeklyPlan(data) {
+      return data.keys().hasOnly([
+          'days',
+          'notice',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'days',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidWeeklyDays(data.days) &&
+        (data.get('notice', null) == null || (data.notice is string && data.notice.size() <= 1000)) &&
+        data.createdAt is string &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBoardItemSnapshot(item) {
+      return item is map &&
+        hasOnlyAllowedFields(item, [
+          'entryId',
+          'garmentId',
+          'ownerUid',
+          'ownerName',
+          'name',
+          'category',
+          'colors',
+          'imageUrl',
+          'localAssetPath',
+          'posX',
+          'posY',
+          'scale',
+          'zIndex'
+        ]) &&
+        hasRequiredFields(item, [
+          'entryId',
+          'garmentId',
+          'ownerUid',
+          'ownerName',
+          'name',
+          'category',
+          'colors'
+        ]) &&
+        isValidString(item.entryId, 1, 160) &&
+        isValidString(item.garmentId, 1, 120) &&
+        isValidString(item.ownerUid, 1, 128) &&
+        isValidString(item.ownerName, 1, 60) &&
+        isValidString(item.name, 1, 120) &&
+        isValidString(item.category, 1, 40) &&
+        isValidList(item.colors, 10) &&
+        isOptionalNullableUrl(item, 'imageUrl') &&
+        isOptionalNullableString(item, 'localAssetPath', 200) &&
+        isOptionalNullableNumberRange(item, 'posX', 0, 2400) &&
+        isOptionalNullableNumberRange(item, 'posY', 0, 1800) &&
+        isOptionalNullableNumberRange(item, 'scale', 0.4, 2.0) &&
+        isOptionalNullableIntRange(item, 'zIndex', 0, 100);
+    }
+
+    function isValidLookItems(items) {
+      return items is list &&
+        items.size() <= 6 &&
+        (items.size() <= 0 || isValidBoardItemSnapshot(items[0])) &&
+        (items.size() <= 1 || isValidBoardItemSnapshot(items[1])) &&
+        (items.size() <= 2 || isValidBoardItemSnapshot(items[2])) &&
+        (items.size() <= 3 || isValidBoardItemSnapshot(items[3])) &&
+        (items.size() <= 4 || isValidBoardItemSnapshot(items[4])) &&
+        (items.size() <= 5 || isValidBoardItemSnapshot(items[5]));
+    }
+
+    function isValidScratchpadItems(items) {
+      return items is list &&
+        items.size() <= 10 &&
+        (items.size() <= 0 || isValidBoardItemSnapshot(items[0])) &&
+        (items.size() <= 1 || isValidBoardItemSnapshot(items[1])) &&
+        (items.size() <= 2 || isValidBoardItemSnapshot(items[2])) &&
+        (items.size() <= 3 || isValidBoardItemSnapshot(items[3])) &&
+        (items.size() <= 4 || isValidBoardItemSnapshot(items[4])) &&
+        (items.size() <= 5 || isValidBoardItemSnapshot(items[5])) &&
+        (items.size() <= 6 || isValidBoardItemSnapshot(items[6])) &&
+        (items.size() <= 7 || isValidBoardItemSnapshot(items[7])) &&
+        (items.size() <= 8 || isValidBoardItemSnapshot(items[8])) &&
+        (items.size() <= 9 || isValidBoardItemSnapshot(items[9]));
+    }
+
+    function isValidTryOnResultMap(entry, hostUid) {
+      return entry is map &&
+        entry.keys().hasOnly([
+          'cacheKey',
+          'garmentEntryId',
+          'garmentName',
+          'personMode',
+          'modelPresetId',
+          'resultImageUrl',
+          'resultPublicId',
+          'createdByUid',
+          'createdAt'
+        ]) &&
+        entry.keys().hasAll([
+          'cacheKey',
+          'garmentEntryId',
+          'garmentName',
+          'personMode',
+          'resultImageUrl',
+          'createdByUid',
+          'createdAt'
+        ]) &&
+        entry.cacheKey is string && entry.cacheKey.matches('^[\\s\\S]{1,200}$') &&
+        entry.garmentEntryId is string && entry.garmentEntryId.matches('^[\\s\\S]{1,300}$') &&
+        entry.garmentName is string && entry.garmentName.matches('^[\\s\\S]{1,160}$') &&
+        entry.personMode is string &&
+        entry.personMode in ['standardModel', 'personalPhoto'] &&
+        (entry.get('modelPresetId', null) == null ||
+          (entry.modelPresetId is string && entry.modelPresetId.size() <= 40)) &&
+        entry.resultImageUrl is string && entry.resultImageUrl.matches('^https?://.{1,992}$') &&
+        (entry.get('resultPublicId', null) == null ||
+          (entry.resultPublicId is string && entry.resultPublicId.size() <= 256)) &&
+        entry.createdByUid is string &&
+        entry.createdByUid == hostUid &&
+        entry.createdAt is timestamp;
+    }
+
+    function isValidTryOnCache(cache, hostUid) {
+      return cache is list &&
+        cache.size() <= 5 &&
+        (cache.size() <= 0 || isValidTryOnResultMap(cache[0], hostUid)) &&
+        (cache.size() <= 1 || isValidTryOnResultMap(cache[1], hostUid)) &&
+        (cache.size() <= 2 || isValidTryOnResultMap(cache[2], hostUid)) &&
+        (cache.size() <= 3 || isValidTryOnResultMap(cache[3], hostUid)) &&
+        (cache.size() <= 4 || isValidTryOnResultMap(cache[4], hostUid));
+    }
+
+    function isValidFittingRoom(data, roomCode) {
+      return data.keys().hasOnly([
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'title',
+          'allowGuestContribute',
+          'status',
+          'boardItems',
+          'tryOnPreview',
+          'tryOnCache',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'title',
+          'allowGuestContribute',
+          'status',
+          'boardItems',
+          'tryOnPreview',
+          'tryOnCache',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.roomCode is string &&
+        data.roomCode == roomCode &&
+        data.hostUid is string && data.hostUid.matches('^[\\s\\S]{1,128}$') &&
+        data.hostName is string && data.hostName.matches('^[\\s\\S]{1,60}$') &&
+        data.title is string && data.title.matches('^[\\s\\S]{1,80}$') &&
+        data.allowGuestContribute is bool &&
+        data.status is string &&
+        data.status in ['open', 'closed'] &&
+        isValidScratchpadItems(data.boardItems) &&
+        (data.tryOnPreview == null || isValidTryOnResultMap(data.tryOnPreview, data.hostUid)) &&
+        isValidTryOnCache(data.tryOnCache, data.hostUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, uid) {
+      return hasOnlyAllowedFields(data, [
+          'uid',
+          'displayName',
+          'photoUrl',
+          'role',
+          'joinedAt',
+          'lastActiveAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'uid',
+          'displayName',
+          'role',
+          'joinedAt',
+          'lastActiveAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == uid &&
+        isValidString(data.displayName, 1, 60) &&
+        isOptionalNullableUrl(data, 'photoUrl') &&
+        data.role is string &&
+        data.role in ['host', 'guest'] &&
+        data.joinedAt is timestamp &&
+        data.lastActiveAt is timestamp;
+    }
+
+    function isValidRackItem(data, entryId) {
+      return hasOnlyAllowedFields(data, [
+          'entryId',
+          'garmentId',
+          'ownerUid',
+          'ownerName',
+          'name',
+          'category',
+          'colors',
+          'imageUrl',
+          'localAssetPath',
+          'addedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'entryId',
+          'garmentId',
+          'ownerUid',
+          'ownerName',
+          'name',
+          'category',
+          'colors',
+          'addedAt'
+        ]) &&
+        isValidString(data.entryId, 1, 160) &&
+        data.entryId == entryId &&
+        isValidString(data.garmentId, 1, 120) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidString(data.ownerName, 1, 60) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.category, 1, 40) &&
+        isValidList(data.colors, 10) &&
+        isOptionalNullableUrl(data, 'imageUrl') &&
+        isOptionalNullableString(data, 'localAssetPath', 200) &&
+        data.addedAt is timestamp;
+    }
+
+    function isValidLook(data, lookId, hostUid) {
+      return data.keys().hasOnly([
+          'id',
+          'title',
+          'authorUid',
+          'authorName',
+          'items',
+          'frameX',
+          'frameY',
+          'tryOnPreview',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'id',
+          'title',
+          'authorUid',
+          'authorName',
+          'items',
+          'tryOnPreview',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is string &&
+        data.id == lookId &&
+        data.id.matches('^[\\s\\S]{1,60}$') &&
+        data.title is string && data.title.matches('^[\\s\\S]{1,40}$') &&
+        data.authorUid is string && data.authorUid.matches('^[\\s\\S]{1,128}$') &&
+        data.authorName is string && data.authorName.matches('^[\\s\\S]{1,60}$') &&
+        isValidLookItems(data.items) &&
+        (data.get('frameX', null) == null || (data.frameX is number && data.frameX >= 0 && data.frameX <= 2400)) &&
+        (data.get('frameY', null) == null || (data.frameY is number && data.frameY >= 0 && data.frameY <= 1800)) &&
+        (data.tryOnPreview == null || isValidTryOnResultMap(data.tryOnPreview, hostUid)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVote(data, voteId) {
+      return hasOnlyAllowedFields(data, [
+          'lookId',
+          'uid',
+          'displayName',
+          'reaction',
+          'boardSignature',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'lookId',
+          'uid',
+          'displayName',
+          'reaction',
+          'boardSignature',
+          'updatedAt'
+        ]) &&
+        isValidString(data.lookId, 1, 60) &&
+        data.uid is string &&
+        data.uid == request.auth.uid &&
+        isValidString(data.displayName, 1, 60) &&
+        data.reaction is string &&
+        data.reaction in ['heart', 'fire'] &&
+        isValidString(data.boardSignature, 0, 600) &&
+        data.updatedAt is timestamp &&
+        voteId == data.lookId + '_' + data.uid;
+    }
+
+    function isValidComment(data) {
+      return hasOnlyAllowedFields(data, [
+          'authorUid',
+          'authorName',
+          'text',
+          'lookId',
+          'createdAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'authorUid',
+          'authorName',
+          'text',
+          'createdAt'
+        ]) &&
+        isValidString(data.authorUid, 1, 128) &&
+        isValidString(data.authorName, 1, 60) &&
+        isValidString(data.text, 1, 200) &&
+        isOptionalNullableString(data, 'lookId', 60) &&
+        data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid}/garments/{garmentId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidGarment(request.resource.data);
+      allow update: if isOwner(uid) &&
+        isValidGarment(request.resource.data) &&
+        isGarmentImmutablePreserved();
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/preferences/styleMemory {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidStyleMemory(request.resource.data);
+      allow update: if isOwner(uid) && isValidStyleMemory(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/weeklyPlans/current {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidWeeklyPlan(request.resource.data);
+      allow update: if isOwner(uid) && isValidWeeklyPlan(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    match /fittingRooms/{roomCode} {
+      allow get: if isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        (resource.data.hostUid == request.auth.uid || isRoomMember(roomCode));
+      allow list: if isAuthenticated() && resource.data.hostUid == request.auth.uid;
+      allow create: if isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        request.resource.data.hostUid == request.auth.uid &&
+        request.resource.data.roomCode == roomCode &&
+        request.resource.data.status == 'open' &&
+        isValidFittingRoom(request.resource.data, roomCode);
+      allow update: if isAuthenticated() &&
+        isValidRoomCode(roomCode) &&
+        isValidFittingRoom(request.resource.data, roomCode) &&
+        request.resource.data.roomCode == resource.data.roomCode &&
+        request.resource.data.hostUid == resource.data.hostUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        ((resource.data.hostUid == request.auth.uid) ||
+         (resource.data.status == 'open' &&
+          isRoomMember(roomCode) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['boardItems', 'updatedAt'])));
+      allow delete: if isAuthenticated() && resource.data.hostUid == request.auth.uid;
+
+      match /members/{uid} {
+        allow get: if isOwner(uid) || isRoomMember(roomCode) || isRoomHost(roomCode);
+        allow list: if isRoomMember(roomCode) || isRoomHost(roomCode);
+        allow create: if isOwner(uid) &&
+          roomOpenAfter(roomCode) &&
+          isValidMember(request.resource.data, uid) &&
+          ((request.resource.data.role == 'host' && isRoomHostAfter(roomCode)) ||
+           (request.resource.data.role == 'guest' && !isRoomHostAfter(roomCode)));
+        allow update: if isOwner(uid) &&
+          roomExistsAndOpen(roomCode) &&
+          isValidMember(request.resource.data, uid) &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.joinedAt == resource.data.joinedAt;
+        allow delete: if isOwner(uid) || isRoomHost(roomCode);
+      }
+
+      match /rackItems/{entryId} {
+        allow read: if isRoomMember(roomCode) || isRoomHost(roomCode);
+        allow create: if roomExistsAndOpen(roomCode) &&
+          isRoomMember(roomCode) &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          (isRoomHost(roomCode) || roomAllowsGuestContribute(roomCode)) &&
+          isValidRackItem(request.resource.data, entryId);
+        allow update: if roomExistsAndOpen(roomCode) &&
+          isRoomMember(roomCode) &&
+          request.resource.data.ownerUid == resource.data.ownerUid &&
+          resource.data.ownerUid == request.auth.uid &&
+          (isRoomHost(roomCode) || roomAllowsGuestContribute(roomCode)) &&
+          isValidRackItem(request.resource.data, entryId);
+        allow delete: if isRoomHost(roomCode) ||
+          (isRoomMember(roomCode) && resource.data.ownerUid == request.auth.uid);
+      }
+
+      match /looks/{lookId} {
+        allow read: if isRoomMember(roomCode) || isRoomHost(roomCode);
+        allow create: if isAuthenticated() &&
+          roomOpenAfter(roomCode) &&
+          (isRoomMemberAfter(roomCode) || isRoomHostAfter(roomCode)) &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.tryOnPreview == null &&
+          isValidLook(
+            request.resource.data,
+            lookId,
+            getAfter(/databases/$(database)/documents/fittingRooms/$(roomCode)).data.hostUid
+          );
+        allow update: if isAuthenticated() &&
+          roomExistsAndOpen(roomCode) &&
+          isRoomMember(roomCode) &&
+          isValidLook(
+            request.resource.data,
+            lookId,
+            get(/databases/$(database)/documents/fittingRooms/$(roomCode)).data.hostUid
+          ) &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (isRoomHost(roomCode) ||
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'frameX', 'frameY', 'updatedAt']));
+        allow delete: if isRoomHost(roomCode) ||
+          (roomExistsAndOpen(roomCode) &&
+           isRoomMember(roomCode) &&
+           resource.data.authorUid == request.auth.uid);
+      }
+
+      match /votes/{voteId} {
+        allow read: if isRoomMember(roomCode) || isRoomHost(roomCode);
+        allow create, update: if isAuthenticated() &&
+          roomExistsAndOpen(roomCode) &&
+          isRoomMember(roomCode) &&
+          isValidVote(request.resource.data, voteId) &&
+          exists(/databases/$(database)/documents/fittingRooms/$(roomCode)/looks/$(request.resource.data.lookId));
+        allow delete: if isRoomHost(roomCode) ||
+          (isAuthenticated() && resource.data.uid == request.auth.uid);
+      }
+
+      match /comments/{commentId} {
+        allow read: if isRoomMember(roomCode) || isRoomHost(roomCode);
+        allow create: if roomExistsAndOpen(roomCode) &&
+          isRoomMember(roomCode) &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.createdAt == request.time &&
+          isValidComment(request.resource.data);
+        allow update: if false;
+        allow delete: if isRoomHost(roomCode) ||
+          (isAuthenticated() && resource.data.authorUid == request.auth.uid);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny — Block all other paths
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

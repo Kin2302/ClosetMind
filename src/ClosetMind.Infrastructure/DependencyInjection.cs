@@ -1,0 +1,113 @@
+using ClosetMind.Application.Abstractions;
+using ClosetMind.Application.Options;
+using ClosetMind.Infrastructure.Llm;
+using ClosetMind.Infrastructure.Media;
+using ClosetMind.Infrastructure.Recognition;
+using ClosetMind.Infrastructure.TryOn;
+using ClosetMind.Infrastructure.Weather;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace ClosetMind.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddClosetMindInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        services.AddOptions<GroqOptions>().BindConfiguration("Groq")
+            .Validate(value => value.TimeoutSeconds is >= 1 and <= 300, "Groq timeout must be 1–300 seconds.")
+            .Validate(value => !string.IsNullOrWhiteSpace(value.Model), "Groq model is required.")
+            .ValidateOnStart();
+
+        services.AddOptions<GeminiOptions>().BindConfiguration("Gemini")
+            .Validate(value => value.TimeoutSeconds is >= 1 and <= 300, "Gemini timeout must be 1–300 seconds.")
+            .Validate(value => !string.IsNullOrWhiteSpace(value.Model), "Gemini model is required.")
+            .ValidateOnStart();
+
+        services.AddOptions<LlmOptions>().BindConfiguration("Llm")
+            .Validate(value => value.TimeoutSeconds is >= 1 and <= 300, "Llm timeout must be 1–300 seconds.")
+            .Validate(value => value.ProviderOrder.Length > 0 && value.ProviderOrder.All(p => p is "groq" or "gemini"), "Llm provider order contains unsupported provider.")
+            .ValidateOnStart();
+
+        services.AddOptions<WeatherOptions>().BindConfiguration("Weather")
+            .Validate(v => v.CacheTtlMinutes is >= 1 and <= 180, "Weather:CacheTtlMinutes must be 1–180.")
+            .Validate(v => v.TimeoutSeconds is >= 1 and <= 30, "Weather:TimeoutSeconds must be 1–30.")
+            .ValidateOnStart();
+
+        services.AddOptions<RecognitionOptions>().BindConfiguration("Recognition")
+            .Validate(value => value.TimeoutSeconds is >= 1 and <= 110, "Recognition timeout must be 1–110 seconds.")
+            .Validate(value => value.ProviderTimeoutSeconds is >= 1 and <= 55, "Recognition provider timeout must be 1–55 seconds.")
+            .Validate(value => !string.IsNullOrWhiteSpace(value.GroqModel), "Recognition Groq model is required.")
+            .ValidateOnStart();
+
+        services.AddOptions<FashnOptions>().BindConfiguration("Fashn")
+            .Validate(value => value.TimeoutSeconds is >= 1 and <= 300, "Fashn timeout must be 1–300 seconds.")
+            .ValidateOnStart();
+
+        services.AddOptions<TryOnOptions>().BindConfiguration("TryOn")
+            .Validate(v => v.TimeoutSeconds is >= 1 and <= 300, "TryOn timeout must be 1–300 seconds.")
+            .Validate(v => v.CacheTtlMinutes is >= 1 and <= 1440, "TryOn cache TTL must be 1–1440 minutes.")
+            .Validate(v => v.CacheSizeLimitMb is >= 8 and <= 512, "TryOn cache size limit must be 8–512 MB.")
+            .Validate(v => v.ProviderOrder.Length > 0 && v.ProviderOrder.All(p => p is "modal" or "fal" or "huggingface"), "TryOn provider order contains unsupported provider.")
+            .ValidateOnStart();
+
+        services.AddOptions<ModalTryOnOptions>().BindConfiguration("Modal")
+            .Validate(v => v.TimeoutSeconds is >= 1 and <= 300, "Modal timeout must be 1–300 seconds.")
+            .Validate(v => string.IsNullOrEmpty(v.EndpointUrl) || IsValidHttpsUrl(v.EndpointUrl), "Modal:EndpointUrl must be a valid HTTPS URL.")
+            .ValidateOnStart();
+
+        services.AddOptions<FalTryOnOptions>().BindConfiguration("Fal")
+            .Validate(v => v.TimeoutSeconds is >= 1 and <= 300, "Fal timeout must be 1–300 seconds.")
+            .Validate(v => string.IsNullOrEmpty(v.EndpointUrl) || IsValidHttpsUrl(v.EndpointUrl), "Fal:EndpointUrl must be a valid HTTPS URL.")
+            .ValidateOnStart();
+
+        services.AddOptions<OmniTryOptions>().BindConfiguration("OmniTry")
+            .Validate(v => v.TimeoutSeconds is >= 1 and <= 300, "OmniTry timeout must be 1–300 seconds.")
+            .Validate(v => string.IsNullOrEmpty(v.EndpointUrl) || IsValidHttpsUrl(v.EndpointUrl), "OmniTry:EndpointUrl must be a valid HTTPS URL.")
+            .ValidateOnStart();
+
+        services.AddOptions<CloudinaryOptions>().BindConfiguration("Cloudinary")
+            .Validate(v => v.MaxUploadBytes is >= 65536 and <= 20 * 1024 * 1024, "Cloudinary:MaxUploadBytes must be 64 KB – 20 MB.")
+            .ValidateOnStart();
+
+        services.AddMemoryCache();
+        services.AddOptions<MemoryCacheOptions>()
+            .Configure<IOptions<TryOnOptions>>((cacheOpts, tryOnOpts) =>
+                cacheOpts.SizeLimit = (long)tryOnOpts.Value.CacheSizeLimitMb * 1024 * 1024);
+
+        foreach (var name in new[] { "Groq", "Gemini", "OpenMeteo", "Recognition", "Fashn", "Modal", "Fal", "OmniTry" })
+        {
+            services.AddHttpClient(name, client => client.Timeout = Timeout.InfiniteTimeSpan)
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        }
+
+        services.AddHttpClient("Cloudinary", client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+
+        services.AddTransient<ILlmChatProvider, GroqLlmChatProvider>();
+        services.AddTransient<ILlmChatProvider, GeminiLlmChatProvider>();
+        services.AddTransient<ILlmChatOrchestrator, FallbackLlmChatOrchestrator>();
+
+        services.AddTransient<IGarmentVisionProvider, GeminiGarmentVisionProvider>();
+        services.AddTransient<IGarmentVisionProvider, GroqGarmentVisionProvider>();
+
+        services.AddTransient<ITryOnProvider, ModalTryOnProvider>();
+        services.AddTransient<ITryOnProvider, FalTryOnProvider>();
+        services.AddTransient<ITryOnProvider, HuggingFaceTryOnProvider>();
+        services.AddTransient<IOmniTryProvider, OmniTryProvider>();
+
+        services.AddTransient<IWeatherProvider, OpenMeteoWeatherProvider>();
+        services.AddTransient<IMediaStorageService, CloudinaryMediaService>();
+
+        return services;
+    }
+
+    private static bool IsValidHttpsUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        uri.Scheme == "https" &&
+        string.IsNullOrEmpty(uri.UserInfo);
+}

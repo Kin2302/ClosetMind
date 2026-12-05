@@ -1,0 +1,35 @@
+{
+  "version": "2026.11",
+  "coreRules": {
+    "color": "Use neutral colors (black, white, gray, beige, brown) as the base with at most 1-2 accent colors. Prefer monochrome, analogous, or clean high-contrast palettes; avoid combining more than 3 bright or saturated colors.",
+    "proportion": "Balance silhouette proportions: pair oversized or relaxed tops with slim or regular bottoms (or vice versa), except when the selected stylePreset is streetwear.",
+    "pattern": "Keep at most 1 prominent patterned item (striped, plaid, polka_dot, floral, graphic) per outfit; prefer solid pieces for the remaining items.",
+    "formalityAndWeather": "Align item formality (casual, smart_casual, formal) with the occasion and keep pieces cohesive in dressiness. Respect weatherWeight (light, medium, heavy) and optional outerwear without clashing heavy and ultra-light layers unless needed."
+  },
+  "stylePresets": {
+    "auto": {
+      "labelVi": "Tự động theo tủ",
+      "summary": "Chọn hướng phối hài hòa nhất với dịp mặc và các món sẵn có trong tủ."
+    },
+    "minimalist": {
+      "labelVi": "Tối giản",
+      "summary": "Ưu tiên gam trung tính (black, white, gray, beige, brown), họa tiết trơn (solid), phom gọn sạch (slim/regular), hạn chế phụ kiện rườm rà."
+    },
+    "smart_casual": {
+      "labelVi": "Thanh lịch linh hoạt",
+      "summary": "Cân bằng giữa chỉn chu và thoải mái: ưu tiên formality smart_casual hoặc kết hợp món formal gọn với món casual sạch sẽ, bảng màu trung tính hoặc trầm."
+    },
+    "korean_soft": {
+      "labelVi": "Hàn Quốc nhẹ nhàng",
+      "summary": "Ưu tiên bảng màu sáng dịu (white, beige, gray, blue, pink, brown), phom relaxed/oversized cân bằng cùng phần dưới gọn, layering nhẹ bằng outerwear."
+    },
+    "streetwear": {
+      "labelVi": "Đường phố năng động",
+      "summary": "Cho phép phom relaxed/oversized đồng bộ, điểm nhấn graphic hoặc tương phản màu rõ nét, ưu tiên formality casual cùng giày và phụ kiện cá tính."
+    },
+    "old_money": {
+      "labelVi": "Cổ điển tinh tế",
+      "summary": "Ưu tiên bảng màu kinh điển (white, beige, brown, black, blue, green), họa tiết solid hoặc kẻ sọc tinh gọn, phom regular/slim chỉn chu và formality smart_casual hoặc formal."
+    }
+  }
+}

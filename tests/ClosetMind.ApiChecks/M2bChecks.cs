@@ -1,0 +1,405 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+internal static class M2bChecks
+{
+    public static void Add(List<(string Name, Func<Task> Run)> tests)
+    {
+        tests.Add(("m2b weekly generates 3-day plan with Open-Meteo weather and caches nearby requests", async () =>
+        {
+            using var app = new ApiFactory();
+            var weatherCalls = 0;
+            var groqCalls = 0;
+            app.Reply = async (message, ct) =>
+            {
+                if (message.RequestUri!.Host == "api.open-meteo.com")
+                {
+                    weatherCalls++;
+                    return OpenMeteoResult();
+                }
+                groqCalls++;
+                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
+                var days = input.RootElement.GetProperty("days");
+                Expect(days.GetArrayLength() == 3, "Expected 3 days sent to Groq");
+                Expect(days[1].GetProperty("weather").GetProperty("conditionCode").GetString() == "rain", "Weather did not reach Groq prompt");
+                Expect(input.RootElement.GetProperty("stylePreset").GetString() == "smart_casual", "Missing stylePreset");
+                return Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ trắng đen gọn gàng cho thứ Hai trời quang.", styleBadges = new[] { "Tông trung tính" } },
+                        new { date = "2026-11-24", itemIds = new[] { "a2", "q2", "g1", "c1" }, explanation = "Áo xanh phối quần be thêm áo khoác cho ngày mưa.", styleBadges = new[] { "Hợp trời mưa" } },
+                        new { date = "2026-11-25", itemIds = new[] { "a3", "q3", "g1" }, explanation = "Áo xám phối quần đen cho thứ Tư nhiều mây.", styleBadges = new[] { "Tối giản" } }
+                    }
+                });
+            };
+
+            using var client = app.CreateClient();
+            var req1 = WeeklyRequest(withLocation: true);
+            using var res1 = await client.PostAsJsonAsync("/api/weekly-outfits", req1);
+            Expect(res1.StatusCode == HttpStatusCode.OK, $"Expected 200, got {res1.StatusCode}: {await res1.Content.ReadAsStringAsync()}");
+            var body1 = await res1.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(body1.GetProperty("status").GetString() == "ok" && body1.GetProperty("notice").ValueKind == JsonValueKind.Null, "Unexpected notice on clean plan");
+            var outDays = body1.GetProperty("days");
+            Expect(outDays.GetArrayLength() == 3, "Expected 3 days in response");
+            Expect(outDays[0].GetProperty("weather").GetProperty("conditionVi").GetString() == "Trời quang", "Wrong WMO mapping for day 1");
+            Expect(outDays[1].GetProperty("weather").GetProperty("conditionCode").GetString() == "rain", "Wrong WMO mapping for day 2");
+            // Reusing shoes (g1) across adjacent days must NOT count as a primary garment repeat.
+            Expect(!outDays[0].GetProperty("hasAdjacentRepeat").GetBoolean() &&
+                !outDays[1].GetProperty("hasAdjacentRepeat").GetBoolean() &&
+                !outDays[2].GetProperty("hasAdjacentRepeat").GetBoolean(), "Shoes reuse was wrongly flagged as primary repeat");
+
+            // Nearby coordinates round to the same 0.01° key and must hit IMemoryCache.
+            var req2 = WeeklyRequest(withLocation: true);
+            req2["location"]!["latitude"] = 10.774;
+            req2["location"]!["longitude"] = 106.701;
+            using var res2 = await client.PostAsJsonAsync("/api/weekly-outfits", req2);
+            Expect(res2.StatusCode == HttpStatusCode.OK, "Cached weather request failed");
+            Expect(weatherCalls == 1 && groqCalls == 2, $"Weather cache missed (weatherCalls={weatherCalls}, groqCalls={groqCalls})");
+        }));
+
+        foreach (var failure in new[] { "503", "timeout", "bad-json" })
+        {
+            tests.Add(($"m2b weekly degrades gracefully when Open-Meteo fails: {failure}", async () =>
+            {
+                using var app = new ApiFactory { WeatherTimeoutSeconds = 1 };
+                app.Reply = async (message, ct) =>
+                {
+                    if (message.RequestUri!.Host == "api.open-meteo.com")
+                    {
+                        if (failure == "timeout") await Task.Delay(Timeout.Infinite, ct);
+                        if (failure == "503") return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("PRIVATE_OPENMETEO_ERROR") };
+                        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{bad-json") };
+                    }
+                    return Samples.GroqContent(new
+                    {
+                        days = new[]
+                        {
+                            new { date = "2026-11-23", itemIds = new[] { "a1", "q1" }, explanation = "Bộ 1.", styleBadges = Array.Empty<string>() },
+                            new { date = "2026-11-24", itemIds = new[] { "a2", "q2" }, explanation = "Bộ 2.", styleBadges = Array.Empty<string>() },
+                            new { date = "2026-11-25", itemIds = new[] { "a3", "q3" }, explanation = "Bộ 3.", styleBadges = Array.Empty<string>() }
+                        }
+                    });
+                };
+
+                using var client = app.CreateClient();
+                using var response = await client.PostAsJsonAsync("/api/weekly-outfits", WeeklyRequest(withLocation: true));
+                var text = await response.Content.ReadAsStringAsync();
+                Expect(response.StatusCode == HttpStatusCode.OK, $"Weather failure broke weekly plan: {text}");
+                Expect(!text.Contains("PRIVATE_OPENMETEO_ERROR"), "Leaked Open-Meteo error body");
+                using var body = JsonDocument.Parse(text);
+                Expect(body.RootElement.GetProperty("days")[0].GetProperty("weather").ValueKind == JsonValueKind.Null, "Expected null weather");
+                Expect(body.RootElement.GetProperty("notice").GetString()!.Contains("thời tiết"), "Missing weather degrade notice");
+            }));
+        }
+
+        tests.Add(("m2b weekly resolves adjacent primary repeat via safe same-occasion swap without breaking explanations", async () =>
+        {
+            using var app = new ApiFactory();
+            app.Reply = (message, _) =>
+            {
+                Expect(message.RequestUri!.Host == "api.groq.com", "Open-Meteo should not be called without location");
+                // Day 1 & Day 2 both use a1; Day 3 uses a2+q3. All 3 days are occasion=work with no weather.
+                // Swapping Day 2 and Day 3 eliminates the adjacent repeat cleanly!
+                return Task.FromResult(Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "a1", "q1" }, explanation = "Bộ a1-q1.", styleBadges = new[] { "Tông trung tính" } },
+                        new { date = "2026-11-24", itemIds = new[] { "a1", "q2" }, explanation = "Bộ a1-q2.", styleBadges = new[] { "Tông sáng" } },
+                        new { date = "2026-11-25", itemIds = new[] { "a2", "q3" }, explanation = "Bộ a2-q3.", styleBadges = new[] { "Tối giản" } }
+                    }
+                }));
+            };
+
+            var req = WeeklyRequest(withLocation: false);
+            foreach (var day in (JsonArray)req["days"]!) day!["occasion"] = "work";
+
+            using var client = app.CreateClient();
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", req);
+            Expect(response.StatusCode == HttpStatusCode.OK, "Weekly swap post-check failed");
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var days = body.GetProperty("days");
+            Expect(!days[0].GetProperty("hasAdjacentRepeat").GetBoolean() &&
+                !days[1].GetProperty("hasAdjacentRepeat").GetBoolean() &&
+                !days[2].GetProperty("hasAdjacentRepeat").GetBoolean(), "Adjacent repeat was not resolved by safe swap");
+            Expect(days[1].GetProperty("itemIds")[0].GetString() == "a2" &&
+                days[1].GetProperty("explanation").GetString() == "Bộ a2-q3.", "Explanation became mismatched after swap");
+            Expect(days[2].GetProperty("itemIds")[0].GetString() == "a1" &&
+                days[2].GetProperty("explanation").GetString() == "Bộ a1-q2.", "Day 3 outfit/explanation mismatch");
+        }));
+
+        tests.Add(("m2b weekly flags unavoidable adjacent repeat with transparent notice on small wardrobe", async () =>
+        {
+            using var app = new ApiFactory();
+            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+            {
+                days = new[]
+                {
+                    new { date = "2026-11-23", itemIds = new[] { "a1", "q1" }, explanation = "Bộ 1.", styleBadges = Array.Empty<string>() },
+                    new { date = "2026-11-24", itemIds = new[] { "a1", "q1" }, explanation = "Bộ 2.", styleBadges = Array.Empty<string>() },
+                    new { date = "2026-11-25", itemIds = new[] { "a1", "q1" }, explanation = "Bộ 3.", styleBadges = Array.Empty<string>() }
+                }
+            }));
+
+            var req = WeeklyRequest(withLocation: false);
+            req["items"] = JsonSerializer.SerializeToNode(new[]
+            {
+                new { itemId = "a1", name = "Áo trắng", category = "top", colors = new[] { "white" } },
+                new { itemId = "q1", name = "Quần đen", category = "pants", colors = new[] { "black" } }
+            });
+            using var client = app.CreateClient();
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", req);
+            Expect(response.StatusCode == HttpStatusCode.OK, "Small wardrobe weekly failed");
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var days = body.GetProperty("days");
+            Expect(!days[0].GetProperty("hasAdjacentRepeat").GetBoolean() &&
+                days[1].GetProperty("hasAdjacentRepeat").GetBoolean() &&
+                days[2].GetProperty("hasAdjacentRepeat").GetBoolean(), "Repeat flags not set");
+            Expect(body.GetProperty("notice").GetString()!.Contains("món chính"), "Missing adjacent repeat notice");
+        }));
+
+        tests.Add(("m2b swap-day excludes current outfit, avoids adjacent primary items, and attaches weather", async () =>
+        {
+            using var app = new ApiFactory();
+            app.Reply = async (message, ct) =>
+            {
+                if (message.RequestUri!.Host == "api.open-meteo.com") return OpenMeteoResult();
+                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
+                var adj = input.RootElement.GetProperty("adjacentDayPrimaryItemIds").EnumerateArray().Select(x => x.GetString()).ToArray();
+                Expect(adj.Contains("a2") && adj.Contains("q2") && !adj.Contains("g1"), "Adjacent primary items wrongly included shoes or missed primary items");
+                return Samples.GroqContent(new
+                {
+                    candidates = new[]
+                    {
+                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Trùng bộ hiện tại.", styleBadges = Array.Empty<string>() },
+                        new { itemIds = new[] { "a2", "q1", "g1" }, explanation = "Trùng áo ngày liền trước.", styleBadges = new[] { "Tông sáng" } },
+                        new { itemIds = new[] { "a3", "q3", "g1" }, explanation = "Bộ mới hoàn toàn không trùng ngày liền kề.", styleBadges = new[] { "Tông trung tính", "Hợp trời mưa" } }
+                    }
+                });
+            };
+
+            using var client = app.CreateClient();
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits/swap-day", SwapRequest());
+            Expect(response.StatusCode == HttpStatusCode.OK, $"Swap-day failed: {await response.Content.ReadAsStringAsync()}");
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var day = body.GetProperty("day");
+            Expect(body.GetProperty("status").GetString() == "ok" && !day.GetProperty("hasAdjacentRepeat").GetBoolean(), "Expected clean non-repeating swap");
+            Expect(day.GetProperty("itemIds").EnumerateArray().Select(x => x.GetString()).SequenceEqual(["a3", "q3", "g1"]), "Did not pick non-repeating candidate");
+            Expect(day.GetProperty("weather").GetProperty("conditionCode").GetString() == "rain", "Missing target day weather");
+        }));
+
+        tests.Add(("m2b swap-day falls back with hasAdjacentRepeat when all new candidates repeat adjacent days and handles no_new_outfits", async () =>
+        {
+            using var app = new ApiFactory();
+            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+            {
+                candidates = new[]
+                {
+                    new { itemIds = new[] { "a2", "q1", "g1" }, explanation = "Bộ mới nhưng dùng lại áo ngày trước.", styleBadges = new[] { "Tông sáng" } }
+                }
+            }));
+
+            var req = SwapRequest();
+            req["location"] = null;
+            using var client = app.CreateClient();
+            using var res1 = await client.PostAsJsonAsync("/api/weekly-outfits/swap-day", req);
+            var body1 = await res1.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(res1.StatusCode == HttpStatusCode.OK &&
+                body1.GetProperty("day").GetProperty("hasAdjacentRepeat").GetBoolean() &&
+                body1.GetProperty("notice").GetString()!.Contains("món chính"), "Fallback repeat flag/notice missing");
+
+            // Exhausted case returns no_new_outfits cleanly.
+            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new { candidates = Array.Empty<object>() }));
+            using var res2 = await client.PostAsJsonAsync("/api/weekly-outfits/swap-day", req);
+            var body2 = await res2.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(res2.StatusCode == HttpStatusCode.OK &&
+                body2.GetProperty("status").GetString() == "no_new_outfits" &&
+                body2.GetProperty("day").ValueKind == JsonValueKind.Null, "Expected no_new_outfits");
+        }));
+
+        foreach (var invalid in new[] { "too-few-days", "too-many-days", "unsorted-dates", "wide-span", "bad-latitude", "bad-preset" })
+        {
+            tests.Add(($"m2b weekly rejects invalid input before providers: {invalid}", async () =>
+            {
+                using var app = new ApiFactory();
+                app.Reply = (_, _) => throw new Exception("Invalid weekly request reached provider");
+                var req = WeeklyRequest(withLocation: true);
+                switch (invalid)
+                {
+                    case "too-few-days": ((JsonArray)req["days"]!).RemoveAt(2); break;
+                    case "too-many-days":
+                        for (var d = 26; d <= 30; d++)
+                            ((JsonArray)req["days"]!).Add(JsonSerializer.SerializeToNode(new { date = $"2026-11-{d}", occasion = "casual" }));
+                        break;
+                    case "unsorted-dates": req["days"]![1]!["date"] = "2026-11-23"; break;
+                    case "wide-span": req["days"]![2]!["date"] = "2026-12-20"; break;
+                    case "bad-latitude": req["location"]!["latitude"] = 95.0; break;
+                    case "bad-preset": req["stylePreset"] = "punk"; break;
+                }
+                using var client = app.CreateClient();
+                using var response = await client.PostAsJsonAsync("/api/weekly-outfits", req);
+                Expect(response.StatusCode == HttpStatusCode.BadRequest, $"Expected 400 for {invalid}, got {response.StatusCode}");
+            }));
+        }
+
+        tests.Add(("m2b weekly and swap-day enforce auth, incomplete wardrobe 422, and safe Groq 502/429 errors", async () =>
+        {
+            // Auth required when enabled
+            using (var authApp = new ApiFactory { RequireAuth = true })
+            {
+                authApp.Reply = (_, _) => throw new Exception("Unauthenticated request reached provider");
+                using var authClient = authApp.CreateClient();
+                using var r1 = await authClient.PostAsJsonAsync("/api/weekly-outfits", WeeklyRequest(withLocation: false));
+                using var r2 = await authClient.PostAsJsonAsync("/api/weekly-outfits/swap-day", SwapRequest());
+                Expect(r1.StatusCode == HttpStatusCode.Unauthorized && r2.StatusCode == HttpStatusCode.Unauthorized, "Weekly endpoints bypassed auth");
+            }
+
+            // Incomplete wardrobe 422 before calling providers
+            using (var app = new ApiFactory())
+            {
+                app.Reply = (_, _) => throw new Exception("Incomplete wardrobe reached provider");
+                var req = WeeklyRequest(withLocation: true);
+                req["items"] = JsonSerializer.SerializeToNode(new[] { new { itemId = "a1", name = "Chỉ có áo", category = "top" } });
+                using var client = app.CreateClient();
+                using var r = await client.PostAsJsonAsync("/api/weekly-outfits", req);
+                Expect(r.StatusCode == HttpStatusCode.UnprocessableEntity, $"Expected 422, got {r.StatusCode}");
+            }
+
+            // Missing day from Groq -> 502
+            using (var app = new ApiFactory())
+            {
+                app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "a1", "q1" }, explanation = "Thiếu 2 ngày.", styleBadges = Array.Empty<string>() }
+                    }
+                }));
+                using var client = app.CreateClient();
+                using var r = await client.PostAsJsonAsync("/api/weekly-outfits", WeeklyRequest(withLocation: false));
+                Expect(r.StatusCode == HttpStatusCode.BadGateway, $"Expected 502 for incomplete weekly result, got {r.StatusCode}");
+            }
+        }));
+
+        tests.Add(("m2b & outfit suggestion prompts enforce Vietnamese-only enum translation", async () =>
+        {
+            var prompts = new List<string>();
+            using var app = new ApiFactory();
+            app.Reply = async (request, _) =>
+            {
+                if (request.RequestUri!.Host == "api.open-meteo.com")
+                    return OpenMeteoResult();
+                if (request.RequestUri.Host != "api.groq.com")
+                    throw new Exception($"Unexpected host: {request.RequestUri.Host}");
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+                var sys = body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString() ?? "";
+                prompts.Add(sys);
+                if (sys.Contains("weekly_swap_day") || sys.Contains("replacing ONE day's outfit"))
+                {
+                    return Samples.GroqContent(new
+                    {
+                        candidates = new[]
+                        {
+                            new { itemIds = new[] { "a2", "q2" }, explanation = "Bộ phom suông gọn gàng.", styleBadges = new[] { "Tông trung tính" } }
+                        }
+                    });
+                }
+                if (sys.Contains("weekly wardrobe stylist"))
+                {
+                    return Samples.GroqContent(new
+                    {
+                        days = new[]
+                        {
+                            new { date = "2026-11-23", itemIds = new[] { "a1", "q1" }, explanation = "Bộ 1.", styleBadges = new[] { "Tối giản" } },
+                            new { date = "2026-11-24", itemIds = new[] { "a2", "q2" }, explanation = "Bộ 2.", styleBadges = new[] { "Tối giản" } },
+                            new { date = "2026-11-25", itemIds = new[] { "a3", "q3" }, explanation = "Bộ 3.", styleBadges = new[] { "Tối giản" } }
+                        }
+                    });
+                }
+                return Samples.GroqContent(new
+                {
+                    outfits = new[]
+                    {
+                        new { itemIds = new[] { "a1", "q1" }, explanation = "Bộ phom suông thường ngày.", styleBadges = new[] { "Tối giản" } }
+                    }
+                });
+            };
+
+            using var client = app.CreateClient();
+            using var rSuggest = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            using var rWeekly = await client.PostAsJsonAsync("/api/weekly-outfits", WeeklyRequest(withLocation: false));
+            using var rSwap = await client.PostAsJsonAsync("/api/weekly-outfits/swap-day", SwapRequest());
+
+            Expect(rSuggest.StatusCode == HttpStatusCode.OK && rWeekly.StatusCode == HttpStatusCode.OK && rSwap.StatusCode == HttpStatusCode.OK,
+                $"Prompt check endpoints did not return 200: suggest={rSuggest.StatusCode}, weekly={rWeekly.StatusCode}, swap={rSwap.StatusCode}");
+            Expect(prompts.Count == 3, $"Expected 3 Groq calls, got {prompts.Count}");
+            foreach (var p in prompts)
+            {
+                Expect(p.Contains("phom suông") && p.Contains("kẻ caro") && p.Contains("thường ngày"),
+                    "Groq system prompt missing Vietnamese enum translation instructions");
+            }
+        }));
+    }
+
+    private static HttpResponseMessage OpenMeteoResult() => new(HttpStatusCode.OK)
+    {
+        Content = JsonContent.Create(new
+        {
+            daily = new
+            {
+                time = new[] { "2026-11-23", "2026-11-24", "2026-11-25" },
+                weather_code = new[] { 0, 61, 3 },
+                temperature_2m_min = new[] { 23.4, 22.1, 24.0 },
+                temperature_2m_max = new[] { 31.8, 28.5, 30.2 },
+                precipitation_probability_max = new[] { 10, 85, 25 }
+            }
+        })
+    };
+
+    private static JsonNode WeeklyRequest(bool withLocation) => JsonSerializer.SerializeToNode(new
+    {
+        days = new[]
+        {
+            new { date = "2026-11-23", occasion = "work", note = (string?)"Họp đầu tuần" },
+            new { date = "2026-11-24", occasion = "study", note = (string?)null },
+            new { date = "2026-11-25", occasion = "casual", note = (string?)null }
+        },
+        location = withLocation ? new { latitude = 10.771, longitude = 106.704 } : null,
+        stylePreset = "smart_casual",
+        items = Wardrobe()
+    })!;
+
+    private static JsonNode SwapRequest() => JsonSerializer.SerializeToNode(new
+    {
+        targetDay = new { date = "2026-11-24", occasion = "study", note = (string?)null },
+        location = new { latitude = 10.771, longitude = 106.704 },
+        stylePreset = "smart_casual",
+        currentItemIds = new[] { "a1", "q1", "g1" },
+        excludedOutfits = Array.Empty<string[]>(),
+        previousDayItemIds = new[] { "a2", "q2", "g1" },
+        nextDayItemIds = Array.Empty<string>(),
+        items = Wardrobe()
+    })!;
+
+    private static object[] Wardrobe() =>
+    [
+        new { itemId = "a1", name = "Áo trắng", category = "top", colors = new[] { "white" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "a2", name = "Áo xanh", category = "top", colors = new[] { "blue" }, formality = "casual", weatherWeight = "light" },
+        new { itemId = "a3", name = "Áo xám", category = "top", colors = new[] { "gray" }, formality = "smart_casual", weatherWeight = "medium" },
+        new { itemId = "q1", name = "Quần đen", category = "pants", colors = new[] { "black" }, formality = "smart_casual", weatherWeight = "medium" },
+        new { itemId = "q2", name = "Quần be", category = "pants", colors = new[] { "beige" }, formality = "casual", weatherWeight = "light" },
+        new { itemId = "q3", name = "Quần xám", category = "pants", colors = new[] { "gray" }, formality = "smart_casual", weatherWeight = "medium" },
+        new { itemId = "g1", name = "Giày trắng", category = "shoes", colors = new[] { "white" } },
+        new { itemId = "c1", name = "Áo khoác mỏng", category = "outerwear", colors = new[] { "beige" }, weatherWeight = "light" }
+    ];
+
+    private static void Expect(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+}
