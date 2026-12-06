@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -6,6 +7,7 @@ using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
 using ClosetMind.Application.Options;
+using ClosetMind.Application.Services;
 using Microsoft.Extensions.Options;
 
 namespace ClosetMind.Infrastructure.Media;
@@ -13,7 +15,8 @@ namespace ClosetMind.Infrastructure.Media;
 public sealed partial class CloudinaryMediaService(
     IHttpClientFactory clients,
     IOptions<CloudinaryOptions> options,
-    TimeProvider time) : IMediaStorageService
+    TimeProvider time,
+    SystemTelemetryTracker telemetry) : IMediaStorageService
 {
     private const string AllowedFormats = "jpg,jpeg,png,webp";
 
@@ -25,6 +28,7 @@ public sealed partial class CloudinaryMediaService(
 
     public UploadSignatureResponse CreateUploadSignature(UploadSignatureRequest request, string uid)
     {
+        var start = Stopwatch.GetTimestamp();
         var settings = RequireConfigured();
         var cleanUid = ValidateUid(uid);
         var folder = $"closetmind/{cleanUid}/{request.Purpose}";
@@ -50,6 +54,7 @@ public sealed partial class CloudinaryMediaService(
             signParams["upload_preset"] = uploadPreset;
 
         var signature = Sign(signParams, settings.ApiSecret);
+        telemetry.RecordProviderAttempt("media:cloudinary", true, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
 
         return new UploadSignatureResponse(
             CloudName: settings.CloudName,
@@ -88,30 +93,41 @@ public sealed partial class CloudinaryMediaService(
             ["timestamp"] = timestamp.ToString()
         }, settings.ApiSecret);
 
-        using var client = clients.CreateClient("Cloudinary");
-        using var body = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["public_id"] = publicId,
-            ["timestamp"] = timestamp.ToString(),
-            ["invalidate"] = "true",
-            ["api_key"] = settings.ApiKey,
-            ["signature"] = signature
-        });
-        using var response = await client.PostAsync(
-            $"https://api.cloudinary.com/v1_1/{settings.CloudName}/image/destroy", body, ct);
-        AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
-
+        var start = Stopwatch.GetTimestamp();
         try
         {
+            using var client = clients.CreateClient("Cloudinary");
+            using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["public_id"] = publicId,
+                ["timestamp"] = timestamp.ToString(),
+                ["invalidate"] = "true",
+                ["api_key"] = settings.ApiKey,
+                ["signature"] = signature
+            });
+            using var response = await client.PostAsync(
+                $"https://api.cloudinary.com/v1_1/{settings.CloudName}/image/destroy", body, ct);
+            AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
+
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             var status = doc.RootElement.GetProperty("result").GetString() ?? "";
             if (status is not ("ok" or "not found"))
                 throw new AiProviderException(502, "Không xóa được ảnh trên máy chủ lưu trữ. Vui lòng thử lại.");
+            telemetry.RecordProviderAttempt("media:cloudinary", true, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             return new DeleteMediaResponse(Deleted: status == "ok", Status: status);
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            throw new AiProviderException(502, "Phản hồi xóa ảnh không hợp lệ. Vui lòng thử lại.");
+            var mapped = new AiProviderException(502, "Phản hồi xóa ảnh không hợp lệ. Vui lòng thử lại.");
+            if (!ct.IsCancellationRequested)
+                telemetry.RecordProviderAttempt("media:cloudinary", false, Stopwatch.GetElapsedTime(start).TotalMilliseconds, mapped.StatusCode);
+            throw mapped;
+        }
+        catch (Exception error)
+        {
+            if (!ct.IsCancellationRequested)
+                telemetry.RecordProviderAttempt("media:cloudinary", false, Stopwatch.GetElapsedTime(start).TotalMilliseconds, SystemTelemetryTracker.ExtractSafeStatusCode(error));
+            throw;
         }
     }
 

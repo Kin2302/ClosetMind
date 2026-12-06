@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
@@ -11,7 +12,8 @@ public sealed class TryOnService(
     IEnumerable<ITryOnProvider> providers,
     IMemoryCache cache,
     IOptions<TryOnOptions> options,
-    UsageQuotaGuard quota)
+    UsageQuotaGuard quota,
+    SystemTelemetryTracker telemetry)
 {
     public async Task<TryOnResult> TryOnAsync(TryOnCommand command, CancellationToken ct, string? uid = null)
     {
@@ -37,12 +39,16 @@ public sealed class TryOnService(
 
         var cacheKey = TryOnImageHelper.ComputeCacheKey(input);
         if (cache.TryGetValue<GeneratedImage>(cacheKey, out var cached) && cached is not null)
+        {
+            telemetry.RecordCapabilityOutcome("tryOn", true, 0, cacheHit: true);
             return new TryOnResult(cached, FromCache: true, Provider: "cache");
+        }
 
         quota.ConsumeTryOn(uid, 1);
 
         using var overallDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         overallDeadline.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
+        var totalStart = Stopwatch.GetTimestamp();
 
         for (var i = 0; i < ordered.Count; i++)
         {
@@ -50,10 +56,13 @@ public sealed class TryOnService(
             var hasNext = i < ordered.Count - 1;
             using var providerDeadline = CancellationTokenSource.CreateLinkedTokenSource(overallDeadline.Token);
             providerDeadline.CancelAfter(TimeSpan.FromSeconds(provider.TimeoutSeconds));
+            var attemptStart = Stopwatch.GetTimestamp();
             try
             {
                 var image = await provider.GenerateAsync(input, providerDeadline.Token);
                 overallDeadline.Token.ThrowIfCancellationRequested();
+                telemetry.RecordProviderAttempt($"tryon:{provider.Name}", true, Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds);
+                telemetry.RecordCapabilityOutcome("tryOn", true, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, cacheHit: false, usedFallback: i > 0);
                 cache.Set(cacheKey, image, new MemoryCacheEntryOptions
                 {
                     AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(settings.CacheTtlMinutes),
@@ -61,12 +70,32 @@ public sealed class TryOnService(
                 });
                 return new TryOnResult(image, FromCache: false, Provider: provider.Name);
             }
-            catch (Exception error) when (hasNext && !ct.IsCancellationRequested && !overallDeadline.IsCancellationRequested && IsTransient(error))
+            catch (Exception error)
             {
-                continue;
+                if (!ct.IsCancellationRequested)
+                {
+                    telemetry.RecordProviderAttempt(
+                        $"tryon:{provider.Name}",
+                        false,
+                        Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds,
+                        SystemTelemetryTracker.ExtractSafeStatusCode(error));
+                }
+
+                if (hasNext && !ct.IsCancellationRequested && !overallDeadline.IsCancellationRequested && IsTransient(error))
+                {
+                    continue;
+                }
+
+                if (!ct.IsCancellationRequested)
+                {
+                    telemetry.RecordCapabilityOutcome("tryOn", false, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, cacheHit: false, usedFallback: i > 0);
+                }
+                throw;
             }
         }
 
+        if (!ct.IsCancellationRequested)
+            telemetry.RecordCapabilityOutcome("tryOn", false, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, cacheHit: false, usedFallback: ordered.Count > 1);
         throw new AiProviderException(503, "Dịch vụ thử đồ hiện không khả dụng. Vui lòng thử lại sau.");
     }
 

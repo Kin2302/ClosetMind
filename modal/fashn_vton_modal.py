@@ -52,9 +52,9 @@ image = (
         "huggingface_hub>=0.25.0,<1.0",
     )
     .run_commands(
-        f"mkdir -p {REPO_DIR} && git -C {REPO_DIR} init && git -C {REPO_DIR} remote add origin https://github.com/fashn-AI/fashn-vton-1.5.git && git -C {REPO_DIR} fetch --depth 1 origin {FASHN_REPO_COMMIT} && git -C {REPO_DIR} checkout FETCH_HEAD && pip install --no-cache-dir -e {REPO_DIR}"
+        f"mkdir -p {REPO_DIR.as_posix()} && git -C {REPO_DIR.as_posix()} init && git -C {REPO_DIR.as_posix()} remote add origin https://github.com/fashn-AI/fashn-vton-1.5.git && git -C {REPO_DIR.as_posix()} fetch --depth 1 origin {FASHN_REPO_COMMIT} && git -C {REPO_DIR.as_posix()} checkout FETCH_HEAD && pip install --no-cache-dir -e {REPO_DIR.as_posix()}"
     )
-    .env({"HF_HOME": str(HF_CACHE_DIR)})
+    .env({"HF_HOME": HF_CACHE_DIR.as_posix()})
 )
 
 

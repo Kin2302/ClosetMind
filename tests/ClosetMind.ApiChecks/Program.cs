@@ -906,6 +906,7 @@ M2aChecks.Add(tests);
 M2bChecks.Add(tests);
 OutfitTryOnChecks.Add(tests);
 LlmFallbackChecks.Add(tests);
+AdminChecks.Add(tests);
 var selected = tests.Where(t => args.Length == 0 || t.Name.Contains(args[0], StringComparison.OrdinalIgnoreCase)).ToList();
 if (selected.Count == 0) throw new Exception("No tests matched");
 var failures = 0;
@@ -1025,9 +1026,12 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public int ConfirmationTokenTtlMinutes { get; init; } = 60;
     public int StandardRateLimit { get; init; } = 1000;
     public int TryOnRateLimit { get; init; } = 1000;
+    public int AdminRateLimit { get; init; } = 1000;
     public int StandardDailyPerUser { get; init; } = 10000;
     public int TryOnDailyPerUser { get; init; } = 10000;
     public int TryOnDailyGlobal { get; init; } = 10000;
+    public string[] AdminAllowedEmails { get; init; } = [];
+    public string[] AdminAllowedUids { get; init; } = [];
     public string[] AllowedOrigins { get; init; } = [];
     public TimeProvider? Time { get; init; }
     public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Reply { get; set; } =
@@ -1047,6 +1051,7 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 ["ConfirmationToken:TtlMinutes"] = ConfirmationTokenTtlMinutes.ToString(),
                 ["RateLimit:StandardPerMinute"] = StandardRateLimit.ToString(),
                 ["RateLimit:TryOnPerMinute"] = TryOnRateLimit.ToString(),
+                ["RateLimit:AdminPerMinute"] = AdminRateLimit.ToString(),
                 ["RateLimit:StandardDailyPerUser"] = StandardDailyPerUser.ToString(),
                 ["RateLimit:TryOnDailyPerUser"] = TryOnDailyPerUser.ToString(),
                 ["RateLimit:TryOnDailyGlobal"] = TryOnDailyGlobal.ToString(),
@@ -1078,6 +1083,10 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
             };
             for (var i = 0; i < AllowedOrigins.Length; i++)
                 settings[$"Cors:AllowedOrigins:{i}"] = AllowedOrigins[i];
+            for (var i = 0; i < AdminAllowedEmails.Length; i++)
+                settings[$"Admin:AllowedEmails:{i}"] = AdminAllowedEmails[i];
+            for (var i = 0; i < AdminAllowedUids.Length; i++)
+                settings[$"Admin:AllowedUids:{i}"] = AdminAllowedUids[i];
             config.AddInMemoryCollection(settings);
         });
         builder.ConfigureServices(services =>

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
@@ -8,7 +9,8 @@ namespace ClosetMind.Application.Services;
 
 public sealed class GarmentRecognitionService(
     IEnumerable<IGarmentVisionProvider> providers,
-    IOptions<RecognitionOptions> recognition)
+    IOptions<RecognitionOptions> recognition,
+    SystemTelemetryTracker telemetry)
 {
     private const int MaxImageBytes = 5 * 1024 * 1024;
 
@@ -32,40 +34,81 @@ public sealed class GarmentRecognitionService(
         if (primary is null || fallback is null)
             throw new AiProviderException(503, "Chưa đăng ký đủ provider nhận diện ảnh.");
 
+        var totalStart = Stopwatch.GetTimestamp();
+        var primaryStart = Stopwatch.GetTimestamp();
         try
         {
-            return await RunAttemptAsync(primary, base64, mime, token);
+            var result = await RunAttemptAsync(primary, base64, mime, token);
+            telemetry.RecordProviderAttempt($"vision:{primary.Name}", true, Stopwatch.GetElapsedTime(primaryStart).TotalMilliseconds);
+            telemetry.RecordCapabilityOutcome("recognition", true, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: false);
+            return result;
         }
-        catch (AiProviderException error) when (error.IsTransient && !ct.IsCancellationRequested && !token.IsCancellationRequested)
+        catch (Exception error) when (!ct.IsCancellationRequested && !token.IsCancellationRequested && IsTransientFallbackTrigger(error))
         {
+            telemetry.RecordProviderAttempt(
+                $"vision:{primary.Name}",
+                false,
+                Stopwatch.GetElapsedTime(primaryStart).TotalMilliseconds,
+                SystemTelemetryTracker.ExtractSafeStatusCode(error));
         }
-        catch (HttpRequestException) when (!ct.IsCancellationRequested && !token.IsCancellationRequested)
+        catch (Exception error)
         {
-        }
-        catch (IOException) when (!ct.IsCancellationRequested && !token.IsCancellationRequested)
-        {
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !token.IsCancellationRequested)
-        {
+            if (!ct.IsCancellationRequested)
+            {
+                telemetry.RecordProviderAttempt(
+                    $"vision:{primary.Name}",
+                    false,
+                    Stopwatch.GetElapsedTime(primaryStart).TotalMilliseconds,
+                    SystemTelemetryTracker.ExtractSafeStatusCode(error));
+                telemetry.RecordCapabilityOutcome("recognition", false, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: false);
+            }
+            throw;
         }
 
         // Tối đa một lần chuyển; lỗi cấu hình/JSON/từ chối không đi qua đây.
         token.ThrowIfCancellationRequested();
+        var fallbackStart = Stopwatch.GetTimestamp();
         try
         {
-            return await RunAttemptAsync(fallback, base64, mime, token);
+            var result = await RunAttemptAsync(fallback, base64, mime, token);
+            telemetry.RecordProviderAttempt($"vision:{fallback.Name}", true, Stopwatch.GetElapsedTime(fallbackStart).TotalMilliseconds);
+            telemetry.RecordCapabilityOutcome("recognition", true, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: true);
+            return result;
         }
-        catch (AiProviderException error) when (error.IsTransient)
+        catch (Exception error)
         {
-            throw new AiProviderException(error.StatusCode, error.StatusCode == 429
-                ? "Dịch vụ AI đang giới hạn lượt dùng. Bạn có thể nhập tay hoặc thử lại sau."
-                : "Dịch vụ AI chưa sẵn sàng. Bạn có thể nhập tay hoặc thử lại sau.");
-        }
-        catch (IOException)
-        {
-            throw new AiProviderException(502, "Mất kết nối khi đọc kết quả AI. Bạn có thể nhập tay hoặc thử lại.");
+            if (!ct.IsCancellationRequested)
+            {
+                telemetry.RecordProviderAttempt(
+                    $"vision:{fallback.Name}",
+                    false,
+                    Stopwatch.GetElapsedTime(fallbackStart).TotalMilliseconds,
+                    SystemTelemetryTracker.ExtractSafeStatusCode(error));
+                telemetry.RecordCapabilityOutcome("recognition", false, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: true);
+            }
+
+            if (error is AiProviderException providerError && providerError.IsTransient)
+            {
+                throw new AiProviderException(providerError.StatusCode, providerError.StatusCode == 429
+                    ? "Dịch vụ AI đang giới hạn lượt dùng. Bạn có thể nhập tay hoặc thử lại sau."
+                    : "Dịch vụ AI chưa sẵn sàng. Bạn có thể nhập tay hoặc thử lại sau.");
+            }
+            if (error is IOException)
+            {
+                throw new AiProviderException(502, "Mất kết nối khi đọc kết quả AI. Bạn có thể nhập tay hoặc thử lại.");
+            }
+            throw;
         }
     }
+
+    private static bool IsTransientFallbackTrigger(Exception error) => error switch
+    {
+        AiProviderException provider => provider.IsTransient,
+        HttpRequestException => true,
+        IOException => true,
+        OperationCanceledException => true,
+        _ => false
+    };
 
     private async Task<GarmentRecognitionResult> RunAttemptAsync(
         IGarmentVisionProvider provider,

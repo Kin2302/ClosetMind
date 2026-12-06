@@ -17,6 +17,7 @@ docs/
 .agents/
 .codex/
 modal/
+scripts/
 tests/
 apps/
 AGENTS.md

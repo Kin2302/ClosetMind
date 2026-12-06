@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
@@ -12,7 +13,8 @@ public sealed class OutfitTryOnOrchestrator(
     IOmniTryProvider omniTryProvider,
     IMemoryCache cache,
     IOptions<TryOnOptions> options,
-    UsageQuotaGuard quota)
+    UsageQuotaGuard quota,
+    SystemTelemetryTracker telemetry)
 {
     private static readonly Dictionary<string, int> StageOrder = new(StringComparer.Ordinal)
     {
@@ -48,6 +50,7 @@ public sealed class OutfitTryOnOrchestrator(
                 var cacheKey = TryOnImageHelper.ComputeCacheKey(input, prefix: "omni:");
                 if (cache.TryGetValue<GeneratedImage>(cacheKey, out var cached) && cached is not null)
                 {
+                    telemetry.RecordCapabilityOutcome("tryOn", true, 0, cacheHit: true);
                     currentImage = cached;
                     executedStages.Add(item.Category);
                     hits++;
@@ -66,11 +69,15 @@ public sealed class OutfitTryOnOrchestrator(
 
                 using var stageDeadline = CancellationTokenSource.CreateLinkedTokenSource(overallDeadline.Token);
                 stageDeadline.CancelAfter(TimeSpan.FromSeconds(omniTryProvider.TimeoutSeconds));
+                var attemptStart = Stopwatch.GetTimestamp();
                 try
                 {
                     quota.ConsumeTryOn(uid, 1);
                     var generated = await omniTryProvider.GenerateAsync(input, stageDeadline.Token);
                     overallDeadline.Token.ThrowIfCancellationRequested();
+                    var elapsedMs = Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds;
+                    telemetry.RecordProviderAttempt("tryon:omnitry", true, elapsedMs);
+                    telemetry.RecordCapabilityOutcome("tryOn", true, elapsedMs, cacheHit: false);
                     cache.Set(cacheKey, generated, new MemoryCacheEntryOptions
                     {
                         AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(options.Value.CacheTtlMinutes),
@@ -80,10 +87,25 @@ public sealed class OutfitTryOnOrchestrator(
                     executedStages.Add(item.Category);
                     misses++;
                 }
-                catch (Exception error) when (clothingSucceeded && !ct.IsCancellationRequested && !overallDeadline.IsCancellationRequested && IsAccessorySkippable(error))
+                catch (Exception error)
                 {
-                    partialReason = "accessories-skipped";
-                    break;
+                    if (!ct.IsCancellationRequested)
+                    {
+                        var elapsedMs = Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds;
+                        telemetry.RecordProviderAttempt(
+                            "tryon:omnitry",
+                            false,
+                            elapsedMs,
+                            SystemTelemetryTracker.ExtractSafeStatusCode(error));
+                        telemetry.RecordCapabilityOutcome("tryOn", false, elapsedMs, cacheHit: false);
+                    }
+
+                    if (clothingSucceeded && !ct.IsCancellationRequested && !overallDeadline.IsCancellationRequested && IsAccessorySkippable(error))
+                    {
+                        partialReason = "accessories-skipped";
+                        break;
+                    }
+                    throw;
                 }
             }
             else

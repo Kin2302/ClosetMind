@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Models;
 using ClosetMind.Application.Options;
+using ClosetMind.Application.Services;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
@@ -12,7 +14,8 @@ public sealed class OpenMeteoWeatherProvider(
     IHttpClientFactory clients,
     IMemoryCache cache,
     IOptions<WeatherOptions> options,
-    TimeProvider time) : IWeatherProvider
+    TimeProvider time,
+    SystemTelemetryTracker telemetry) : IWeatherProvider
 {
     private const int MaxResponseBytes = 64 * 1024;
     private static readonly IReadOnlyDictionary<DateOnly, DailyWeatherSummary> Empty =
@@ -34,7 +37,10 @@ public sealed class OpenMeteoWeatherProvider(
         var cacheKey = $"openmeteo:daily:{latText}:{lonText}:{dayBucket}";
 
         if (cache.TryGetValue<IReadOnlyDictionary<DateOnly, DailyWeatherSummary>>(cacheKey, out var cached) && cached is not null)
+        {
+            telemetry.RecordCapabilityOutcome("weather", true, 0, cacheHit: true);
             return new(cached, Unavailable: false);
+        }
 
         var url = $"https://api.open-meteo.com/v1/forecast?latitude={latText}&longitude={lonText}" +
                   "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=14";
@@ -42,22 +48,42 @@ public sealed class OpenMeteoWeatherProvider(
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(options.Value.TimeoutSeconds));
         var token = deadline.Token;
+        var start = Stopwatch.GetTimestamp();
 
         try
         {
             using var client = clients.CreateClient("OpenMeteo");
             using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
             if (!response.IsSuccessStatusCode)
+            {
+                var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, (int)response.StatusCode);
+                telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
                 return new(Empty, Unavailable: true);
+            }
 
             await using var stream = await response.Content.ReadAsStreamAsync(token);
             var bytes = await ReadLimitedAsync(stream, MaxResponseBytes, token);
             if (bytes is null)
+            {
+                var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, 502);
+                telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
                 return new(Empty, Unavailable: true);
+            }
 
             var parsed = ParseForecast(bytes);
             if (parsed.Count == 0)
+            {
+                var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, 502);
+                telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
                 return new(Empty, Unavailable: true);
+            }
+
+            var successMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            telemetry.RecordProviderAttempt("weather:open-meteo", true, successMs);
+            telemetry.RecordCapabilityOutcome("weather", true, successMs, cacheHit: false);
 
             cache.Set<IReadOnlyDictionary<DateOnly, DailyWeatherSummary>>(cacheKey, parsed, new MemoryCacheEntryOptions
             {
@@ -72,6 +98,9 @@ public sealed class OpenMeteoWeatherProvider(
         }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or JsonException or FormatException or KeyNotFoundException or InvalidOperationException)
         {
+            var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, SystemTelemetryTracker.ExtractSafeStatusCode(error));
+            telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
             return new(Empty, Unavailable: true);
         }
     }

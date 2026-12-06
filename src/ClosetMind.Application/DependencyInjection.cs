@@ -10,6 +10,7 @@ public static class DependencyInjection
         params string[] playbookCandidatePaths)
     {
         services.AddSingleton(_ => new FashionPlaybookStore(playbookCandidatePaths));
+        services.AddSingleton<SystemTelemetryTracker>();
         services.AddSingleton<UsageQuotaGuard>();
         services.AddTransient<OutfitPreferenceService>();
         services.AddTransient<OutfitSuggestionService>();

@@ -1,13 +1,16 @@
+using System.Diagnostics;
 using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Options;
+using ClosetMind.Application.Services;
 using Microsoft.Extensions.Options;
 
 namespace ClosetMind.Infrastructure.Llm;
 
 public sealed class FallbackLlmChatOrchestrator(
     IEnumerable<ILlmChatProvider> providers,
-    IOptions<LlmOptions> options) : ILlmChatOrchestrator
+    IOptions<LlmOptions> options,
+    SystemTelemetryTracker telemetry) : ILlmChatOrchestrator
 {
     public async Task<string> CompleteJsonAsync(LlmJsonRequest request, CancellationToken ct)
     {
@@ -25,6 +28,7 @@ public sealed class FallbackLlmChatOrchestrator(
 
         using var overallDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         overallDeadline.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
+        var totalStart = Stopwatch.GetTimestamp();
 
         for (var i = 0; i < ordered.Count; i++)
         {
@@ -32,20 +36,44 @@ public sealed class FallbackLlmChatOrchestrator(
             var hasNext = i < ordered.Count - 1;
             using var providerDeadline = CancellationTokenSource.CreateLinkedTokenSource(overallDeadline.Token);
             providerDeadline.CancelAfter(TimeSpan.FromSeconds(provider.TimeoutSeconds));
+            var attemptStart = Stopwatch.GetTimestamp();
 
             try
             {
-                return await provider.CompleteJsonAsync(request, providerDeadline.Token);
+                var result = await provider.CompleteJsonAsync(request, providerDeadline.Token);
+                telemetry.RecordProviderAttempt($"llm:{provider.Name}", true, Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds);
+                telemetry.RecordCapabilityOutcome("llm", true, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: i > 0);
+                return result;
             }
-            catch (Exception error) when (hasNext &&
-                                          !ct.IsCancellationRequested &&
-                                          !overallDeadline.IsCancellationRequested &&
-                                          IsTransient(error))
+            catch (Exception error)
             {
-                continue;
+                if (!ct.IsCancellationRequested)
+                {
+                    telemetry.RecordProviderAttempt(
+                        $"llm:{provider.Name}",
+                        false,
+                        Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds,
+                        SystemTelemetryTracker.ExtractSafeStatusCode(error));
+                }
+
+                if (hasNext &&
+                    !ct.IsCancellationRequested &&
+                    !overallDeadline.IsCancellationRequested &&
+                    IsTransient(error))
+                {
+                    continue;
+                }
+
+                if (!ct.IsCancellationRequested)
+                {
+                    telemetry.RecordCapabilityOutcome("llm", false, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: i > 0);
+                }
+                throw;
             }
         }
 
+        if (!ct.IsCancellationRequested)
+            telemetry.RecordCapabilityOutcome("llm", false, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: ordered.Count > 1);
         throw new AiProviderException(503, "Dịch vụ AI chưa sẵn sàng. Vui lòng thử lại sau.");
     }
 
