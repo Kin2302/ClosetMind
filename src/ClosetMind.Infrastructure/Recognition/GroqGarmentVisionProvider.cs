@@ -7,6 +7,7 @@ using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
 using ClosetMind.Application.Options;
 using ClosetMind.Application.Services;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace ClosetMind.Infrastructure.Recognition;
@@ -14,7 +15,8 @@ namespace ClosetMind.Infrastructure.Recognition;
 public sealed class GroqGarmentVisionProvider(
     IHttpClientFactory clients,
     IOptions<GroqOptions> groq,
-    IOptions<RecognitionOptions> recognition) : IGarmentVisionProvider
+    IOptions<RecognitionOptions> recognition,
+    ILogger<GroqGarmentVisionProvider> logger) : IGarmentVisionProvider
 {
     private const int MaxResponseBytes = 64 * 1024;
 
@@ -50,13 +52,17 @@ public sealed class GroqGarmentVisionProvider(
                 type = "json_schema",
                 json_schema = new { name = "garment", strict = true, schema = GarmentRecognitionResult.Schema() }
             },
-            max_completion_tokens = 2048,
+            max_completion_tokens = recognition.Value.GroqMaxCompletionTokens,
             reasoning_effort = "none"
         });
 
         using var client = clients.CreateClient("Recognition");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         ct.ThrowIfCancellationRequested();
+        if (!response.IsSuccessStatusCode)
+        {
+            logger.LogWarning("Garment vision provider {Provider} ({Model}) returned HTTP {StatusCode}.", Name, model, (int)response.StatusCode);
+        }
         if (response.StatusCode == HttpStatusCode.TooManyRequests ||
             response.StatusCode is HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
                 or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)

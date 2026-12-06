@@ -29,10 +29,16 @@ public sealed class GarmentRecognitionService(
         var base64 = Convert.ToBase64String(bytes);
 
         var byName = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
-        var primary = byName.GetValueOrDefault("gemini");
-        var fallback = byName.GetValueOrDefault("groq");
-        if (primary is null || fallback is null)
+        var ordered = recognition.Value.ProviderOrder
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(byName.ContainsKey)
+            .Select(name => byName[name])
+            .ToList();
+        if (ordered.Count == 0)
             throw new AiProviderException(503, "Chưa đăng ký đủ provider nhận diện ảnh.");
+
+        var primary = ordered[0];
+        var fallback = ordered.Count > 1 ? ordered[1] : null;
 
         var totalStart = Stopwatch.GetTimestamp();
         var primaryStart = Stopwatch.GetTimestamp();
@@ -43,7 +49,7 @@ public sealed class GarmentRecognitionService(
             telemetry.RecordCapabilityOutcome("recognition", true, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: false);
             return result;
         }
-        catch (Exception error) when (!ct.IsCancellationRequested && !token.IsCancellationRequested && IsTransientFallbackTrigger(error))
+        catch (Exception error) when (fallback is not null && !ct.IsCancellationRequested && !token.IsCancellationRequested && IsTransientFallbackTrigger(error))
         {
             telemetry.RecordProviderAttempt(
                 $"vision:{primary.Name}",
@@ -70,7 +76,7 @@ public sealed class GarmentRecognitionService(
         var fallbackStart = Stopwatch.GetTimestamp();
         try
         {
-            var result = await RunAttemptAsync(fallback, base64, mime, token);
+            var result = await RunAttemptAsync(fallback!, base64, mime, token);
             telemetry.RecordProviderAttempt($"vision:{fallback.Name}", true, Stopwatch.GetElapsedTime(fallbackStart).TotalMilliseconds);
             telemetry.RecordCapabilityOutcome("recognition", true, Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds, usedFallback: true);
             return result;

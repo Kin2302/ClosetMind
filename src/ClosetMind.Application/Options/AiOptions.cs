@@ -22,7 +22,9 @@ public sealed class LlmOptions
 
 public sealed class RecognitionOptions
 {
+    public string[] ProviderOrder { get; set; } = [];
     public string GroqModel { get; init; } = "qwen/qwen3.8-27b";
+    public int GroqMaxCompletionTokens { get; init; } = 768;
     public int TimeoutSeconds { get; init; } = 110;
     public int ProviderTimeoutSeconds { get; init; } = 55;
 }

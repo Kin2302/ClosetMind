@@ -56,6 +56,7 @@ internal static class RecognitionChecks
                     Check(request.Headers.Authorization?.Scheme == "Bearer", "Groq auth missing");
                     var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     Check(payload.GetProperty("model").GetString() == "qwen/qwen3.8-27b", "Used outfit model for vision");
+                    Check(payload.GetProperty("max_completion_tokens").GetInt32() == 768, "Groq max_completion_tokens exceeded free-tier safe default");
                     Check(payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean(), "Missing strict schema");
                     return GroqResult();
                 };
@@ -253,6 +254,29 @@ internal static class RecognitionChecks
             try { using var response = await pending; Check((int)response.StatusCode == 499, "Canceled response was successful"); }
             catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
             Check(calls == 1, "Cancellation started fallback");
+        }
+        ));
+
+        tests.Add(("recognition respects configured ProviderOrder with groq primary and gemini fallback", async () =>
+        {
+            using var app = new ApiFactory { RecognitionProviderOrder = ["groq", "gemini"] };
+            var calls = new List<string>();
+            app.Reply = async (request, ct) =>
+            {
+                calls.Add(request.RequestUri!.Host);
+                if (calls.Count == 1)
+                {
+                    var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                    Check(payload.GetProperty("max_completion_tokens").GetInt32() <= 1000, "Groq max_completion_tokens too high");
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                }
+                return GeminiResult();
+            };
+            using var client = app.CreateClient();
+            using var form = Image();
+            using var response = await client.PostAsync("/api/garment-recognition", form);
+            Check(response.StatusCode == HttpStatusCode.OK, $"Configured ProviderOrder failed: {response.StatusCode} [{string.Join(",", calls)}] {await response.Content.ReadAsStringAsync()}");
+            Check(calls.SequenceEqual(new[] { "api.groq.com", "generativelanguage.googleapis.com" }), "ProviderOrder was not respected");
         }
         ));
     }

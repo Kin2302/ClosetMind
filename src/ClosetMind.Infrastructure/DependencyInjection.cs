@@ -38,7 +38,14 @@ public static class DependencyInjection
             .Validate(v => v.TimeoutSeconds is >= 1 and <= 30, "Weather:TimeoutSeconds must be 1–30.")
             .ValidateOnStart();
 
+        services.PostConfigure<RecognitionOptions>(options =>
+        {
+            if (options.ProviderOrder.Length == 0)
+                options.ProviderOrder = ["gemini", "groq"];
+        });
         services.AddOptions<RecognitionOptions>().BindConfiguration("Recognition")
+            .Validate(value => value.ProviderOrder.Length > 0 && value.ProviderOrder.All(p => p is "gemini" or "groq"), "Recognition provider order contains unsupported provider.")
+            .Validate(value => value.GroqMaxCompletionTokens is >= 256 and <= 2048, "Recognition Groq max completion tokens must be 256–2048.")
             .Validate(value => value.TimeoutSeconds is >= 1 and <= 110, "Recognition timeout must be 1–110 seconds.")
             .Validate(value => value.ProviderTimeoutSeconds is >= 1 and <= 55, "Recognition provider timeout must be 1–55 seconds.")
             .Validate(value => !string.IsNullOrWhiteSpace(value.GroqModel), "Recognition Groq model is required.")

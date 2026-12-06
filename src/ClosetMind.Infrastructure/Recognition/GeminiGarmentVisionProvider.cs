@@ -6,13 +6,15 @@ using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
 using ClosetMind.Application.Options;
 using ClosetMind.Application.Services;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace ClosetMind.Infrastructure.Recognition;
 
 public sealed class GeminiGarmentVisionProvider(
     IHttpClientFactory clients,
-    IOptions<GeminiOptions> options) : IGarmentVisionProvider
+    IOptions<GeminiOptions> options,
+    ILogger<GeminiGarmentVisionProvider> logger) : IGarmentVisionProvider
 {
     private const int MaxResponseBytes = 64 * 1024;
 
@@ -55,6 +57,10 @@ public sealed class GeminiGarmentVisionProvider(
         using var client = clients.CreateClient("Recognition");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         ct.ThrowIfCancellationRequested();
+        if (!response.IsSuccessStatusCode)
+        {
+            logger.LogWarning("Garment vision provider {Provider} ({Model}) returned HTTP {StatusCode}.", Name, model, (int)response.StatusCode);
+        }
         if (response.StatusCode == HttpStatusCode.TooManyRequests ||
             response.StatusCode is HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
                 or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)

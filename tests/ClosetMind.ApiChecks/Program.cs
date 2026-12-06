@@ -1004,6 +1004,7 @@ internal static class Samples
 internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
 {
     public string GeminiKey { get; init; } = "fake-gemini-key";
+    public string[]? RecognitionProviderOrder { get; init; }
     public int RecognitionTimeoutSeconds { get; init; } = 110;
     public int RecognitionProviderTimeoutSeconds { get; init; } = 55;
     public int TimeoutSeconds { get; init; } = 60;
@@ -1087,6 +1088,11 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 settings[$"Admin:AllowedEmails:{i}"] = AdminAllowedEmails[i];
             for (var i = 0; i < AdminAllowedUids.Length; i++)
                 settings[$"Admin:AllowedUids:{i}"] = AdminAllowedUids[i];
+            if (RecognitionProviderOrder is { Length: > 0 })
+            {
+                for (var i = 0; i < RecognitionProviderOrder.Length; i++)
+                    settings[$"Recognition:ProviderOrder:{i}"] = RecognitionProviderOrder[i];
+            }
             config.AddInMemoryCollection(settings);
         });
         builder.ConfigureServices(services =>

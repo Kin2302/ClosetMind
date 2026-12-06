@@ -18,6 +18,7 @@ public sealed class AdminController(
     IOptions<AdminOptions> adminOptions,
     IOptions<RateLimitOptions> rateLimitOptions,
     IOptions<LlmOptions> llmOptions,
+    IOptions<RecognitionOptions> recognitionOptions,
     IOptions<TryOnOptions> tryOnOptions,
     IOptions<CloudinaryOptions> cloudinaryOptions,
     IEnumerable<ILlmChatProvider> llmProviders,
@@ -29,7 +30,6 @@ public sealed class AdminController(
     TimeProvider time,
     IHostEnvironment environment) : ControllerBase
 {
-    private static readonly string[] VisionOrder = ["gemini", "groq"];
 
     [HttpGet("overview")]
     public ActionResult<AdminOverviewResponse> GetOverview()
@@ -79,9 +79,10 @@ public sealed class AdminController(
         }
 
         var visionByName = visionProviders.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < VisionOrder.Length; i++)
+        var visionOrder = recognitionOptions.Value.ProviderOrder.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        for (var i = 0; i < visionOrder.Length; i++)
         {
-            var name = VisionOrder[i];
+            var name = visionOrder[i];
             var configured = visionByName.TryGetValue(name, out var provider) && provider.IsConfigured;
             list.Add(CreateStatus("vision", name, configured, priority: i + 1, snapshot.Providers));
         }
