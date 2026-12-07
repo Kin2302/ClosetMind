@@ -350,56 +350,18 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidDailyWeather(w) {
-      return w is map &&
-        w.keys().hasOnly([
-          'tempMinC',
-          'tempMaxC',
-          'precipitationProbability',
-          'conditionCode',
-          'conditionVi'
-        ]) &&
-        w.keys().hasAll([
-          'tempMinC',
-          'tempMaxC',
-          'conditionCode',
-          'conditionVi'
-        ]) &&
-        w.tempMinC is number && w.tempMinC >= -50 && w.tempMinC <= 70 &&
-        w.tempMaxC is number && w.tempMaxC >= -50 && w.tempMaxC <= 70 &&
-        (!('precipitationProbability' in w) || w.precipitationProbability == null ||
-          (w.precipitationProbability is int && w.precipitationProbability >= 0 && w.precipitationProbability <= 100)) &&
-        w.conditionCode is string && w.conditionCode.size() <= 40 &&
-        w.conditionVi is string && w.conditionVi.size() <= 120;
-    }
-
     function isValidWeeklyDay(day) {
+      let note = day.get('note', null);
+      let exp = day.get('explanation', '');
+      let w = day.get('weather', null);
       return day is map &&
-        day.keys().hasOnly([
-          'date',
-          'occasion',
-          'note',
-          'itemIds',
-          'explanation',
-          'styleBadges',
-          'weather',
-          'hasAdjacentRepeat',
-          'isManuallyEdited',
-          'skippedOutfits',
-          'wornAt'
-        ]) &&
-        day.keys().hasAll(['date', 'occasion', 'itemIds']) &&
+        day.keys().size() <= 11 &&
         day.date is string && day.date.size() == 10 &&
-        day.occasion is string && day.occasion.size() >= 1 && day.occasion.size() <= 40 &&
-        isOptionalNullableString(day, 'note', 500) &&
+        day.occasion is string && day.occasion.size() <= 40 &&
         day.itemIds is list && day.itemIds.size() <= 10 &&
-        (!('explanation' in day) || (day.explanation is string && day.explanation.size() <= 1000)) &&
-        (!('styleBadges' in day) || (day.styleBadges is list && day.styleBadges.size() <= 10)) &&
-        (!('weather' in day) || day.weather == null || isValidDailyWeather(day.weather)) &&
-        (!('hasAdjacentRepeat' in day) || day.hasAdjacentRepeat is bool) &&
-        (!('isManuallyEdited' in day) || day.isManuallyEdited is bool) &&
-        (!('skippedOutfits' in day) || (day.skippedOutfits is list && day.skippedOutfits.size() <= 10)) &&
-        isOptionalNullableString(day, 'wornAt', 64);
+        (note == null || (note is string && note.size() <= 500)) &&
+        exp is string && exp.size() <= 1000 &&
+        (w == null || (w is map && w.keys().size() <= 5));
     }
 
     function isValidWeeklyDays(days) {
@@ -416,6 +378,7 @@ service cloud.firestore {
     }
 
     function isValidWeeklyPlan(data) {
+      let notice = data.get('notice', null);
       return data.keys().hasOnly([
           'days',
           'notice',
@@ -428,84 +391,55 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         isValidWeeklyDays(data.days) &&
-        isOptionalNullableString(data, 'notice', 1000) &&
-        isValidString(data.createdAt, 10, 64) &&
+        (notice == null || (notice is string && notice.size() <= 1000)) &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
         data.updatedAt is timestamp;
     }
 
     function isValidBoardItemSnapshot(item) {
+      let img = item.get('imageUrl', null);
+      let loc = item.get('localAssetPath', null);
       return item is map &&
-        item.keys().hasOnly([
-          'entryId',
-          'garmentId',
-          'ownerUid',
-          'ownerName',
-          'name',
-          'category',
-          'colors',
-          'imageUrl',
-          'localAssetPath',
-          'posX',
-          'posY',
-          'scale',
-          'zIndex'
-        ]) &&
-        item.keys().hasAll([
-          'entryId',
-          'garmentId',
-          'ownerUid',
-          'ownerName',
-          'name',
-          'category',
-          'colors'
-        ]) &&
-        isValidString(item.entryId, 1, 160) &&
-        isValidString(item.garmentId, 1, 120) &&
-        isValidString(item.ownerUid, 1, 128) &&
-        isValidString(item.ownerName, 1, 60) &&
-        isValidString(item.name, 1, 120) &&
-        item.category is string &&
-        item.category in [
-          'top', 'pants', 'skirt', 'dress',
-          'outerwear', 'shoes', 'accessory', 'unknown'
-        ] &&
-        isValidColorList(item.colors, 10) &&
-        isOptionalNullableCloudinaryUrl(item, 'imageUrl') &&
-        isOptionalNullableLocalAssetPath(item, 'localAssetPath') &&
-        (!('posX' in item) || (item.posX is number && item.posX >= 0 && item.posX <= 2400)) &&
-        (!('posY' in item) || (item.posY is number && item.posY >= 0 && item.posY <= 1800)) &&
-        (!('scale' in item) || (item.scale is number && item.scale >= 0.4 && item.scale <= 2.0)) &&
-        (!('zIndex' in item) || (item.zIndex is int && item.zIndex >= 0 && item.zIndex <= 100));
+        item.keys().size() <= 13 &&
+        item.entryId is string &&
+        item.ownerUid is string &&
+        item.name is string &&
+        (img == null || (img.size() <= 1000 && img[0:27] == 'https://res.cloudinary.com/')) &&
+        (loc == null || (loc.size() <= 200 && loc[0:7] == 'assets/'));
     }
 
-    function isValidBoardItemsBody(items, n, maxSize) {
-      return n <= maxSize &&
-        (n <= 0 || isValidBoardItemSnapshot(items[0])) &&
-        (n <= 1 || isValidBoardItemSnapshot(items[1])) &&
-        (n <= 2 || isValidBoardItemSnapshot(items[2])) &&
-        (n <= 3 || isValidBoardItemSnapshot(items[3])) &&
-        (n <= 4 || isValidBoardItemSnapshot(items[4])) &&
-        (n <= 5 || isValidBoardItemSnapshot(items[5])) &&
-        (n <= 6 || isValidBoardItemSnapshot(items[6])) &&
-        (n <= 7 || isValidBoardItemSnapshot(items[7])) &&
-        (n <= 8 || isValidBoardItemSnapshot(items[8])) &&
-        (n <= 9 || isValidBoardItemSnapshot(items[9]));
+    function isValidLookItems(items, before) {
+      let n = items.size();
+      return items is list &&
+        n <= 6 &&
+        (n <= 0 || items[0] in before || isValidBoardItemSnapshot(items[0])) &&
+        (n <= 1 || items[1] in before || isValidBoardItemSnapshot(items[1])) &&
+        (n <= 2 || items[2] in before || isValidBoardItemSnapshot(items[2])) &&
+        (n <= 3 || items[3] in before || isValidBoardItemSnapshot(items[3])) &&
+        (n <= 4 || items[4] in before || isValidBoardItemSnapshot(items[4])) &&
+        (n <= 5 || items[5] in before || isValidBoardItemSnapshot(items[5]));
     }
 
-    function isValidBoardItems(items, maxSize) {
-      return items is list && isValidBoardItemsBody(items, items.size(), maxSize);
-    }
-
-    function isValidTryOnResultPublicId(entry) {
-      let prefix = 'closetmind/' + entry.createdByUid + '/tryon-results/';
-      return !('resultPublicId' in entry) || entry.resultPublicId == null ||
-        (entry.resultPublicId is string &&
-         entry.resultPublicId.size() > prefix.size() &&
-         entry.resultPublicId.size() <= 256 &&
-         entry.resultPublicId[0 : prefix.size()] == prefix);
+    function isValidBoardItems(items, before) {
+      let n = items.size();
+      return items is list &&
+        n <= 10 &&
+        (n <= 0 || items[0] in before || isValidBoardItemSnapshot(items[0])) &&
+        (n <= 1 || items[1] in before || isValidBoardItemSnapshot(items[1])) &&
+        (n <= 2 || items[2] in before || isValidBoardItemSnapshot(items[2])) &&
+        (n <= 3 || items[3] in before || isValidBoardItemSnapshot(items[3])) &&
+        (n <= 4 || items[4] in before || isValidBoardItemSnapshot(items[4])) &&
+        (n <= 5 || items[5] in before || isValidBoardItemSnapshot(items[5])) &&
+        (n <= 6 || items[6] in before || isValidBoardItemSnapshot(items[6])) &&
+        (n <= 7 || items[7] in before || isValidBoardItemSnapshot(items[7])) &&
+        (n <= 8 || items[8] in before || isValidBoardItemSnapshot(items[8])) &&
+        (n <= 9 || items[9] in before || isValidBoardItemSnapshot(items[9]));
     }
 
     function isValidTryOnResultMap(entry) {
+      let pid = entry.get('resultPublicId', null);
+      let mpid = entry.get('modelPresetId', null);
+      let prefix = 'closetmind/' + entry.createdByUid + '/tryon-results/';
       return entry is map &&
         entry.keys().hasOnly([
           'cacheKey',
@@ -518,38 +452,29 @@ service cloud.firestore {
           'createdByUid',
           'createdAt'
         ]) &&
-        entry.keys().hasAll([
-          'cacheKey',
-          'garmentEntryId',
-          'garmentName',
-          'personMode',
-          'resultImageUrl',
-          'createdByUid',
-          'createdAt'
-        ]) &&
-        isValidString(entry.cacheKey, 1, 200) &&
-        isValidString(entry.garmentEntryId, 1, 300) &&
-        isValidString(entry.garmentName, 1, 160) &&
+        entry.cacheKey is string && entry.cacheKey.size() >= 1 && entry.cacheKey.size() <= 200 &&
+        entry.garmentEntryId is string && entry.garmentEntryId.size() >= 1 && entry.garmentEntryId.size() <= 300 &&
+        entry.garmentName is string && entry.garmentName.size() >= 1 && entry.garmentName.size() <= 160 &&
         entry.personMode in ['standardModel', 'personalPhoto'] &&
-        (!('modelPresetId' in entry) || entry.modelPresetId == null ||
-          isValidString(entry.modelPresetId, 1, 40)) &&
-        isValidCloudinaryUrl(entry.resultImageUrl) &&
-        isValidString(entry.createdByUid, 1, 128) &&
-        isValidTryOnResultPublicId(entry) &&
+        (mpid == null || (mpid is string && mpid.size() >= 1 && mpid.size() <= 40)) &&
+        entry.resultImageUrl is string &&
+        entry.resultImageUrl.size() >= 28 &&
+        entry.resultImageUrl.size() <= 1000 &&
+        entry.resultImageUrl[0:27] == 'https://res.cloudinary.com/' &&
+        entry.createdByUid is string && entry.createdByUid.size() >= 1 && entry.createdByUid.size() <= 128 &&
+        (pid == null || (pid is string && pid.size() > prefix.size() && pid.size() <= 256 && pid[0 : prefix.size()] == prefix)) &&
         entry.createdAt is timestamp;
     }
 
-    function isValidTryOnCacheBody(cache, n) {
-      return n <= 5 &&
-        (n <= 0 || isValidTryOnResultMap(cache[0])) &&
-        (n <= 1 || isValidTryOnResultMap(cache[1])) &&
-        (n <= 2 || isValidTryOnResultMap(cache[2])) &&
-        (n <= 3 || isValidTryOnResultMap(cache[3])) &&
-        (n <= 4 || isValidTryOnResultMap(cache[4]));
-    }
-
-    function isValidTryOnCache(cache) {
-      return cache is list && isValidTryOnCacheBody(cache, cache.size());
+    function isValidTryOnCache(cache, before) {
+      let n = cache.size();
+      return cache is list &&
+        n <= 5 &&
+        (n <= 0 || cache[0] in before || isValidTryOnResultMap(cache[0])) &&
+        (n <= 1 || cache[1] in before || isValidTryOnResultMap(cache[1])) &&
+        (n <= 2 || cache[2] in before || isValidTryOnResultMap(cache[2])) &&
+        (n <= 3 || cache[3] in before || isValidTryOnResultMap(cache[3])) &&
+        (n <= 4 || cache[4] in before || isValidTryOnResultMap(cache[4]));
     }
 
     function isValidMemberTryOnPreviewUpdate(affected) {
@@ -631,18 +556,16 @@ service cloud.firestore {
         data.allowGuestContribute is bool &&
         data.status is string &&
         data.status in ['open', 'closed'] &&
-        isValidBoardItems(data.boardItems, 10) &&
+        isValidBoardItems(data.boardItems, []) &&
         (data.tryOnPreview == null || isValidTryOnResultMap(data.tryOnPreview)) &&
-        isValidTryOnCache(data.tryOnCache) &&
+        isValidTryOnCache(data.tryOnCache, []) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidFittingRoomUpdate(roomCode, affected) {
       let data = request.resource.data;
-      return data.keys().hasOnly([
-          'roomCode',
-          'hostUid',
+      return affected.hasOnly([
           'hostName',
           'title',
           'allowGuestContribute',
@@ -650,21 +573,17 @@ service cloud.firestore {
           'boardItems',
           'tryOnPreview',
           'tryOnCache',
-          'createdAt',
           'updatedAt'
         ]) &&
-        data.roomCode == roomCode &&
-        data.hostUid == resource.data.hostUid &&
-        data.createdAt == resource.data.createdAt &&
         (!affected.hasAny(['hostName', 'title', 'allowGuestContribute', 'status']) ||
           (isValidString(data.hostName, 1, 60) &&
            isValidString(data.title, 1, 80) &&
            data.allowGuestContribute is bool &&
            data.status in ['open', 'closed'])) &&
         data.updatedAt is timestamp &&
-        (!affected.hasAny(['boardItems']) || isValidBoardItems(data.boardItems, 10)) &&
+        (!affected.hasAny(['boardItems']) || isValidBoardItems(data.boardItems, resource.data.boardItems)) &&
         (!affected.hasAny(['tryOnPreview']) || data.tryOnPreview == null || isValidTryOnResultMap(data.tryOnPreview)) &&
-        (!affected.hasAny(['tryOnCache']) || isValidTryOnCache(data.tryOnCache));
+        (!affected.hasAny(['tryOnCache']) || isValidTryOnCache(data.tryOnCache, resource.data.tryOnCache));
     }
 
     function isValidMember(data, uid) {
@@ -753,7 +672,7 @@ service cloud.firestore {
         isValidString(data.title, 1, 40) &&
         isValidString(data.authorUid, 1, 128) &&
         isValidString(data.authorName, 1, 60) &&
-        isValidBoardItems(data.items, 6) &&
+        isValidLookItems(data.items, []) &&
         (data.get('frameX', null) == null || (data.frameX is number && data.frameX >= 0 && data.frameX <= 2400)) &&
         (data.get('frameY', null) == null || (data.frameY is number && data.frameY >= 0 && data.frameY <= 1800)) &&
         (data.tryOnPreview == null || isValidTryOnResultMap(data.tryOnPreview)) &&
@@ -761,31 +680,40 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidLookUpdate(lookId) {
+    function canUpdateLook(roomCode, lookId) {
       let data = request.resource.data;
       let affected = data.diff(resource.data).affectedKeys();
-      return data.keys().hasOnly([
-          'id',
+      let room = get(/databases/$(database)/documents/fittingRooms/$(roomCode)).data;
+      return room.status == 'open' &&
+        exists(/databases/$(database)/documents/fittingRooms/$(roomCode)/members/$(request.auth.uid)) &&
+        (room.hostUid == request.auth.uid ||
+         (affected.hasOnly([
+            'items',
+            'frameX',
+            'frameY',
+            'tryOnPreview',
+            'updatedAt'
+          ]) &&
+          (room.allowGuestContribute == true ||
+           !affected.hasAny(['items']) ||
+           isValidGuestLookItemsWhenLocked(roomCode)) &&
+          isValidMemberTryOnPreviewUpdate(affected))) &&
+        affected.hasOnly([
           'title',
-          'authorUid',
           'authorName',
           'items',
           'frameX',
           'frameY',
           'tryOnPreview',
-          'createdAt',
           'updatedAt'
         ]) &&
-        data.id == lookId &&
-        data.id == resource.data.id &&
-        data.authorUid == resource.data.authorUid &&
-        data.createdAt == resource.data.createdAt &&
-        isValidString(data.title, 1, 40) &&
-        isValidString(data.authorName, 1, 60) &&
-        (data.get('frameX', null) == null || (data.frameX is number && data.frameX >= 0 && data.frameX <= 2400)) &&
-        (data.get('frameY', null) == null || (data.frameY is number && data.frameY >= 0 && data.frameY <= 1800)) &&
+        (!affected.hasAny(['title', 'authorName']) ||
+          (data.title is string && data.title.size() >= 1 && data.title.size() <= 40 &&
+           data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60)) &&
+        (!affected.hasAny(['frameX']) || data.get('frameX', null) == null || (data.frameX is number && data.frameX >= 0 && data.frameX <= 2400)) &&
+        (!affected.hasAny(['frameY']) || data.get('frameY', null) == null || (data.frameY is number && data.frameY >= 0 && data.frameY <= 1800)) &&
         data.updatedAt is timestamp &&
-        (!affected.hasAny(['items']) || isValidBoardItems(data.items, 6)) &&
+        (!affected.hasAny(['items']) || isValidLookItems(data.items, resource.data.items)) &&
         (!affected.hasAny(['tryOnPreview']) || data.tryOnPreview == null || isValidTryOnResultMap(data.tryOnPreview));
     }
 
@@ -813,25 +741,6 @@ service cloud.firestore {
            allBoardItemsOwnedByHost(request.resource.data.boardItems, resource.data.hostUid)) &&
           isValidMemberTryOnPreviewUpdate(affected) &&
           isValidMemberRoomTryOnCacheUpdate(affected)));
-    }
-
-    function canUpdateLookInOpenRoom(roomCode) {
-      let room = get(/databases/$(database)/documents/fittingRooms/$(roomCode)).data;
-      let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return room.status == 'open' &&
-        exists(/databases/$(database)/documents/fittingRooms/$(roomCode)/members/$(request.auth.uid)) &&
-        (room.hostUid == request.auth.uid ||
-         (affected.hasOnly([
-            'items',
-            'frameX',
-            'frameY',
-            'tryOnPreview',
-            'updatedAt'
-          ]) &&
-          (room.allowGuestContribute == true ||
-           !affected.hasAny(['items']) ||
-           isValidGuestLookItemsWhenLocked(roomCode)) &&
-          isValidMemberTryOnPreviewUpdate(affected)));
     }
 
     function isValidVote(data, voteId) {
@@ -976,9 +885,7 @@ service cloud.firestore {
           isValidLook(request.resource.data, lookId);
         allow update: if isAuthenticated() &&
           isValidRoomCode(roomCode) &&
-          exists(/databases/$(database)/documents/fittingRooms/$(roomCode)) &&
-          canUpdateLookInOpenRoom(roomCode) &&
-          isValidLookUpdate(lookId);
+          canUpdateLook(roomCode, lookId);
         allow delete: if isRoomHost(roomCode) ||
           (roomExistsAndOpen(roomCode) &&
            isRoomMember(roomCode) &&
