@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.taste-skill/
+e2e-artifacts/
+midscene_run/
+test-results/
+playwright-report/
+.env.local
+.env.e2e.local

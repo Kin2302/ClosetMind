@@ -11,7 +11,12 @@
 **/*.suo
 .env
 .env.*
-**/appsettings.Local.json
+**/appsettings.*.json
+!**/appsettings.json
+**/*.pem
+**/*.key
+**/*.pfx
+**/*service-account*.json
 **/Properties/launchSettings.json
 docs/
 .agents/

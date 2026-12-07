@@ -12,6 +12,7 @@ public static class DependencyInjection
         services.AddSingleton(_ => new FashionPlaybookStore(playbookCandidatePaths));
         services.AddSingleton<SystemTelemetryTracker>();
         services.AddSingleton<UsageQuotaGuard>();
+        services.AddSingleton<TryOnConcurrencyGate>();
         services.AddTransient<OutfitPreferenceService>();
         services.AddTransient<OutfitSuggestionService>();
         services.AddTransient<WeeklyOutfitService>();

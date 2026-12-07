@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using ClosetMind.Api.Security;
 using ClosetMind.Application.Options;
@@ -19,14 +20,14 @@ public static class ApiServiceExtensions
         IHostEnvironment environment)
     {
         services.AddOptions<AuthOptions>().BindConfiguration("Auth")
-            .Validate(v => v.Enabled || !environment.IsProduction(), "Auth:Enabled cannot be false in Production.")
+            .Validate(v => v.Enabled || environment.IsDevelopment() || environment.IsEnvironment("Testing"), "Auth:Enabled cannot be false outside Development.")
             .Validate(v => !v.Enabled || !string.IsNullOrWhiteSpace(v.FirebaseProjectId), "Auth:FirebaseProjectId is required when Auth:Enabled is true.")
             .ValidateOnStart();
 
         services.AddOptions<ConfirmationTokenOptions>().BindConfiguration("ConfirmationToken")
             .Validate(v => v.TtlMinutes is >= 1 and <= 1440, "ConfirmationToken:TtlMinutes must be 1–1440.")
             .Validate(v => string.IsNullOrEmpty(v.Secret) || Encoding.UTF8.GetByteCount(v.Secret) >= 32, "ConfirmationToken:Secret must be at least 32 bytes.")
-            .Validate(v => !environment.IsProduction() || Encoding.UTF8.GetByteCount(v.Secret) >= 32, "ConfirmationToken:Secret is required in Production.")
+            .Validate(v => environment.IsDevelopment() || environment.IsEnvironment("Testing") || Encoding.UTF8.GetByteCount(v.Secret) >= 32, "ConfirmationToken:Secret is required outside Development.")
             .ValidateOnStart();
 
         services.AddOptions<AdminOptions>().BindConfiguration("Admin")
@@ -59,7 +60,31 @@ public static class ApiServiceExtensions
                     OnTokenValidated = context =>
                     {
                         if (string.IsNullOrWhiteSpace(UserIdentity.GetUid(context.Principal)))
+                        {
                             context.Fail("Token is missing user identifier.");
+                            return Task.CompletedTask;
+                        }
+
+                        var firebaseClaim = context.Principal?.FindFirst("firebase")?.Value;
+                        if (!string.IsNullOrWhiteSpace(firebaseClaim))
+                        {
+                            try
+                            {
+                                using var doc = JsonDocument.Parse(firebaseClaim);
+                                if (doc.RootElement.TryGetProperty("sign_in_provider", out var provider) &&
+                                    string.Equals(provider.GetString(), "anonymous", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    context.Fail("Anonymous authentication is not permitted.");
+                                    return Task.CompletedTask;
+                                }
+                            }
+                            catch (JsonException)
+                            {
+                                context.Fail("Invalid firebase token claim.");
+                                return Task.CompletedTask;
+                            }
+                        }
+
                         return Task.CompletedTask;
                     }
                 };
@@ -78,6 +103,7 @@ public static class ApiServiceExtensions
             .Validate(v => v.StandardDailyPerUser is >= 1 and <= 100000, "RateLimit:StandardDailyPerUser must be 1–100000.")
             .Validate(v => v.TryOnDailyPerUser is >= 1 and <= 100000, "RateLimit:TryOnDailyPerUser must be 1–100000.")
             .Validate(v => v.TryOnDailyGlobal is >= 1 and <= 100000, "RateLimit:TryOnDailyGlobal must be 1–100000.")
+            .Validate(v => v.TryOnMaxConcurrent is >= 1 and <= 20, "RateLimit:TryOnMaxConcurrent must be 1–20.")
             .ValidateOnStart();
 
         services.AddRateLimiter(options =>
@@ -147,10 +173,18 @@ public static class ApiServiceExtensions
         return services;
     }
 
-    public static IServiceCollection AddApiCors(this IServiceCollection services)
+    public static IServiceCollection AddApiCors(this IServiceCollection services, IHostEnvironment environment)
     {
         services.AddOptions<ApiCorsOptions>().BindConfiguration("Cors")
-            .Validate(v => v.AllowedOrigins.All(o => Uri.TryCreate(o, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"), "Cors:AllowedOrigins must contain valid http/https origins.")
+            .Validate(
+                v => v.AllowedOrigins.All(o =>
+                    Uri.TryCreate(o, UriKind.Absolute, out var uri) &&
+                    (environment.IsProduction()
+                        ? uri.Scheme == "https" || (uri.Scheme == "http" && uri.IsLoopback)
+                        : uri.Scheme is "http" or "https")),
+                environment.IsProduction()
+                    ? "Cors:AllowedOrigins must contain valid https (or loopback http) origins in Production."
+                    : "Cors:AllowedOrigins must contain valid http/https origins.")
             .ValidateOnStart();
 
         services.AddCors();

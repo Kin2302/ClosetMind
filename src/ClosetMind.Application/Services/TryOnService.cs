@@ -37,7 +37,7 @@ public sealed class TryOnService(
         if (ordered.Count == 0)
             throw new AiProviderException(503, "Chưa cấu hình dịch vụ thử đồ (Modal/Fal/Fashn) trên API.");
 
-        var cacheKey = TryOnImageHelper.ComputeCacheKey(input);
+        var cacheKey = TryOnImageHelper.ComputeCacheKey(input, uid);
         if (cache.TryGetValue<GeneratedImage>(cacheKey, out var cached) && cached is not null)
         {
             telemetry.RecordCapabilityOutcome("tryOn", true, 0, cacheHit: true);

@@ -29,6 +29,7 @@ REPO_DIR = Path("/opt/fashn-vton-1.5")
 WEIGHTS_DIR = Path("/weights/fashn-vton-1.5")
 HF_CACHE_DIR = Path("/weights/hf_cache")
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_REQUEST_BYTES = 18 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 4096
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_INFERENCE_DIMENSION = 2048
@@ -56,6 +57,10 @@ image = (
     )
     .env({"HF_HOME": HF_CACHE_DIR.as_posix()})
 )
+
+with image.imports():
+    from fastapi import HTTPException, Request
+    from fastapi.responses import Response
 
 
 @app.cls(
@@ -99,9 +104,7 @@ class FashnVtonService:
             weights_volume.commit()
 
     @staticmethod
-    def _verify_bearer(request) -> None:
-        from fastapi import HTTPException
-
+    def _verify_bearer(request: Request) -> None:
         expected_secret = os.environ.get("TRYON_API_SECRET", "")
         auth_header = request.headers.get("authorization", "")
         if not expected_secret or not auth_header.startswith("Bearer "):
@@ -112,10 +115,9 @@ class FashnVtonService:
 
     @staticmethod
     async def _read_image(upload, field_name: str):
-        from fastapi import HTTPException
         from PIL import Image
 
-        if upload is None:
+        if upload is None or not hasattr(upload, "read"):
             raise HTTPException(status_code=400, detail=f"Missing {field_name}")
         raw = await upload.read(MAX_IMAGE_BYTES + 1)
         if not raw:
@@ -145,23 +147,31 @@ class FashnVtonService:
             raise HTTPException(status_code=400, detail="Invalid image format") from exc
 
     @modal.fastapi_endpoint(method="POST")
-    async def try_on(self, request):
-        from fastapi import HTTPException
-        from fastapi.responses import Response
-
+    async def try_on(self, request: Request):
         self._verify_bearer(request)
 
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > MAX_REQUEST_BYTES:
+                    raise HTTPException(status_code=413, detail="Request exceeds 18 MB limit")
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
+
         form = await request.form()
-        category = str(form.get("category", "")).strip()
-        garment_photo_type = str(form.get("garment_photo_type", "model")).strip()
+        try:
+            category = str(form.get("category", "")).strip()
+            garment_photo_type = str(form.get("garment_photo_type", "model")).strip()
 
-        if category not in ALLOWED_CATEGORIES:
-            raise HTTPException(status_code=400, detail="Invalid category")
-        if garment_photo_type not in ALLOWED_PHOTO_TYPES:
-            raise HTTPException(status_code=400, detail="Invalid garment_photo_type")
+            if category not in ALLOWED_CATEGORIES:
+                raise HTTPException(status_code=400, detail="Invalid category")
+            if garment_photo_type not in ALLOWED_PHOTO_TYPES:
+                raise HTTPException(status_code=400, detail="Invalid garment_photo_type")
 
-        person_img = await self._read_image(form.get("person_image"), "person_image")
-        garment_img = await self._read_image(form.get("garment_image"), "garment_image")
+            person_img = await self._read_image(form.get("person_image"), "person_image")
+            garment_img = await self._read_image(form.get("garment_image"), "garment_image")
+        finally:
+            await form.close()
 
         result = self.pipeline(
             person_image=person_img,
@@ -175,67 +185,6 @@ class FashnVtonService:
         output_image = result.images[0]
         buffer = io.BytesIO()
         output_image.save(buffer, format="PNG")
-        return Response(
-            content=buffer.getvalue(),
-            media_type="image/png",
-            headers={"Cache-Control": "no-store"},
-        )
-
-    @modal.fastapi_endpoint(method="POST")
-    async def try_on_chain(self, request):
-        """Chained 1-to-2 garment try-on inside a single L4 container."""
-        from fastapi import HTTPException
-        from fastapi.responses import Response
-
-        self._verify_bearer(request)
-
-        form = await request.form()
-        category_1 = str(form.get("category_1", "")).strip()
-        photo_type_1 = str(form.get("garment_photo_type_1", "flat-lay")).strip()
-        if category_1 not in ALLOWED_CATEGORIES:
-            raise HTTPException(status_code=400, detail="Invalid category_1")
-        if photo_type_1 not in ALLOWED_PHOTO_TYPES:
-            raise HTTPException(status_code=400, detail="Invalid garment_photo_type_1")
-
-        person_img = await self._read_image(form.get("person_image"), "person_image")
-        garment_1 = await self._read_image(form.get("garment_1"), "garment_1")
-
-        garment_2_upload = form.get("garment_2")
-        garment_2 = None
-        category_2 = ""
-        photo_type_2 = "flat-lay"
-        if garment_2_upload is not None:
-            category_2 = str(form.get("category_2", "")).strip()
-            photo_type_2 = str(form.get("garment_photo_type_2", "flat-lay")).strip()
-            if category_2 not in ALLOWED_CATEGORIES:
-                raise HTTPException(status_code=400, detail="Invalid category_2")
-            if photo_type_2 not in ALLOWED_PHOTO_TYPES:
-                raise HTTPException(status_code=400, detail="Invalid garment_photo_type_2")
-            garment_2 = await self._read_image(garment_2_upload, "garment_2")
-
-        current_person = self.pipeline(
-            person_image=person_img,
-            garment_image=garment_1,
-            category=category_1,
-            garment_photo_type=photo_type_1,
-            num_timesteps=30,
-            guidance_scale=1.5,
-            seed=42,
-        ).images[0]
-
-        if garment_2 is not None:
-            current_person = self.pipeline(
-                person_image=current_person,
-                garment_image=garment_2,
-                category=category_2,
-                garment_photo_type=photo_type_2,
-                num_timesteps=30,
-                guidance_scale=1.5,
-                seed=42,
-            ).images[0]
-
-        buffer = io.BytesIO()
-        current_person.save(buffer, format="PNG")
         return Response(
             content=buffer.getvalue(),
             media_type="image/png",

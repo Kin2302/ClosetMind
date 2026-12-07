@@ -1,0 +1,73 @@
+import { doc, getDoc, increment, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
+import { firestoreDb } from '../lib/firebase';
+import {
+  createDefaultStyleMemory,
+  styleMemoryFromFirestore,
+  styleMemoryToFirestore,
+  weeklyPlanFromFirestore,
+  weeklyPlanToFirestore,
+  type StyleMemory,
+  type WeeklyPlan,
+} from './plannerModels';
+
+function requireDb() {
+  if (!firestoreDb) {
+    throw new Error('Firebase Firestore chưa được cấu hình.');
+  }
+  return firestoreDb;
+}
+
+function styleMemoryDocRef(uid: string) {
+  return doc(requireDb(), 'users', uid, 'preferences', 'styleMemory');
+}
+
+function weeklyPlanDocRef(uid: string) {
+  return doc(requireDb(), 'users', uid, 'weeklyPlans', 'current');
+}
+
+export async function loadStyleMemory(uid: string): Promise<StyleMemory> {
+  const snap = await getDoc(styleMemoryDocRef(uid));
+  if (!snap.exists()) return createDefaultStyleMemory();
+  return styleMemoryFromFirestore(snap.data() as Record<string, unknown>);
+}
+
+export async function saveStyleMemory(uid: string, memory: StyleMemory): Promise<void> {
+  await setDoc(styleMemoryDocRef(uid), styleMemoryToFirestore(memory));
+}
+
+export async function loadWeeklyPlan(uid: string): Promise<WeeklyPlan | null> {
+  const snap = await getDoc(weeklyPlanDocRef(uid));
+  if (!snap.exists()) return null;
+  return weeklyPlanFromFirestore(snap.data() as Record<string, unknown>);
+}
+
+export async function saveWeeklyPlan(uid: string, plan: WeeklyPlan): Promise<void> {
+  await setDoc(weeklyPlanDocRef(uid), weeklyPlanToFirestore(plan));
+}
+
+export async function commitWeeklyDayWorn(
+  uid: string,
+  params: {
+    garmentIds: readonly string[];
+    memory: StyleMemory;
+    plan: WeeklyPlan;
+  },
+): Promise<void> {
+  const db = requireDb();
+  const now = Timestamp.now();
+  const batch = writeBatch(db);
+
+  for (const garmentId of params.garmentIds) {
+    const garmentRef = doc(db, 'users', uid, 'garments', garmentId);
+    batch.update(garmentRef, {
+      wearCount: increment(1),
+      lastWornAt: now,
+      updatedAt: now,
+    });
+  }
+
+  batch.set(styleMemoryDocRef(uid), styleMemoryToFirestore(params.memory, now));
+  batch.set(weeklyPlanDocRef(uid), weeklyPlanToFirestore(params.plan, now));
+
+  await batch.commit();
+}

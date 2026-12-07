@@ -24,10 +24,37 @@ public sealed class WeeklyOutfitService(
         if (!OutfitValidation.CanMakeOutfit(items))
             throw new AiProviderException(422, "Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền + Giày.");
 
+        var intentByDate = new Dictionary<DateOnly, GenderIntent>();
+        var eligibleByDate = new Dictionary<DateOnly, OutfitItem[]>();
+        foreach (var day in request.Days)
+        {
+            var intent = WeeklyOutfitGuardrails.DetectGenderIntent(day.Note);
+            var eligible = WeeklyOutfitGuardrails.FilterEligibleItems(items, intent);
+            if (!OutfitValidation.CanMakeOutfit(eligible))
+            {
+                var msg = intent switch
+                {
+                    GenderIntent.Men => "Tủ hiện chưa đủ món đồ nam phù hợp (cần ít nhất Áo + Quần).",
+                    GenderIntent.Women => "Tủ hiện chưa đủ món đồ nữ phù hợp (cần Áo + Quần/Chân váy hoặc Váy liền + Giày).",
+                    _ => "Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền + Giày."
+                };
+                throw new AiProviderException(422, msg);
+            }
+            intentByDate[day.Date] = intent;
+            eligibleByDate[day.Date] = eligible;
+        }
+
+        var promptItems = eligibleByDate.Values
+            .SelectMany(list => list)
+            .DistinctBy(item => item.ItemId, StringComparer.Ordinal)
+            .ToArray();
+
         var weatherResult = await weather.GetDailyForecastAsync(request.Location, ct);
         var guidance = playbook.BuildPromptGuidance(request.StylePreset);
-        var styleMemory = OutfitValidation.FilterStyleMemory(request.StyleMemory, items);
-        var itemMap = items.ToDictionary(item => item.ItemId, StringComparer.Ordinal);
+        var styleMemory = OutfitValidation.FilterStyleMemory(request.StyleMemory, promptItems);
+        var eligibleMapByDate = eligibleByDate.ToDictionary(
+            kv => kv.Key,
+            kv => kv.Value.ToDictionary(item => item.ItemId, StringComparer.Ordinal));
 
         var daySpecs = request.Days.Select(day =>
         {
@@ -37,6 +64,7 @@ public sealed class WeeklyOutfitService(
                 date = FormatDate(day.Date),
                 day.Occasion,
                 note = string.IsNullOrWhiteSpace(day.Note) ? null : day.Note.Trim(),
+                genderConstraint = WeeklyOutfitGuardrails.GenderConstraintLabel(intentByDate[day.Date]),
                 weather = dailyWeather is null ? null : new
                 {
                     dailyWeather.TempMinC,
@@ -59,7 +87,8 @@ public sealed class WeeklyOutfitService(
             Shoes, outerwear, and accessories MAY be reused on adjacent days.
 
             Use fashionPlaybook.coreRules and fashionPlaybook.selectedPreset as styling guidance, and use styleMemory as soft ranking signals (softly avoid avoidedItemIds when alternatives exist).
-            Respect each day's occasion, optional note, and actual weather data when provided (align weatherWeight and outerwear with temperature/rain; avoid heavy items when tempMaxC >= 28 unless no lighter option exists).
+            Respect each day's occasion, optional note, genderConstraint (when "men", NEVER select skirt, dress, or women's items; when "women", NEVER select men's items), and actual weather data when provided (align weatherWeight and outerwear with temperature/rain; avoid heavy items when tempMaxC >= 28 unless no lighter option exists).
+            Before writing explanation, double-check every itemId you picked in that day's itemIds and describe ONLY the actual selected items, their exact colors/colorsVi, and subtypes. Never reference weekday names or calendar dates inside explanation.
             explanation must be 1-2 concise Vietnamese sentences grounded STRICTLY in verified item metadata (colors, fit, pattern, styleTags, formality, weatherWeight, subcategory, name), stylePreset (when not auto), and the day's supplied weather object (ONLY when weather is non-null).
             Translate color codes exactly: black=đen, white=trắng, gray=xám, beige=be, brown=nâu, red=đỏ, orange=cam, yellow=vàng, green=xanh lá, blue=xanh dương, purple=tím, pink=hồng. Ignore other.
             Write explanation and styleBadges in 100% natural, grammatically correct Vietnamese with accurate diacritics.
@@ -84,8 +113,11 @@ public sealed class WeeklyOutfitService(
             },
             styleMemory,
             days = daySpecs,
-            items
+            items = promptItems.Select(WeeklyOutfitGuardrails.ToPromptItem).ToArray()
         }, Json);
+
+        if (userContent.Length > 65_536)
+            throw new AiProviderException(400, "Dữ liệu tủ đồ gửi lên quá dài. Vui lòng rút gọn ghi chú hoặc mô tả món đồ.");
 
         var schema = new
         {
@@ -101,7 +133,7 @@ public sealed class WeeklyOutfitService(
                         properties = new
                         {
                             date = new { type = "string", @enum = expectedDates },
-                            itemIds = new { type = "array", items = new { type = "string", @enum = items.Select(item => item.ItemId).ToArray() } },
+                            itemIds = new { type = "array", items = new { type = "string", @enum = promptItems.Select(item => item.ItemId).ToArray() } },
                             explanation = new { type = "string" },
                             styleBadges = new { type = "array", items = new { type = "string" } }
                         },
@@ -121,13 +153,18 @@ public sealed class WeeklyOutfitService(
         try
         {
             var parsedByDate = new Dictionary<DateOnly, ValidCandidate>();
-            TryMergeValidDays(content, itemMap, parsedByDate);
+            TryMergeValidDays(content, eligibleMapByDate, parsedByDate);
 
             var missingDays = request.Days.Where(d => !parsedByDate.ContainsKey(d.Date)).ToArray();
             if (missingDays.Length > 0)
             {
                 var repairDates = missingDays.Select(FormatDate).ToArray();
                 var repairDaySpecs = daySpecs.Where(spec => repairDates.Contains(spec.date, StringComparer.Ordinal)).ToArray();
+                var repairItems = missingDays
+                    .SelectMany(d => eligibleByDate[d.Date])
+                    .DistinctBy(item => item.ItemId, StringComparer.Ordinal)
+                    .ToArray();
+                var repairStyleMemory = OutfitValidation.FilterStyleMemory(request.StyleMemory, repairItems);
                 var alreadyPlannedPrimary = parsedByDate
                     .OrderBy(kv => kv.Key)
                     .ToDictionary(
@@ -140,6 +177,8 @@ public sealed class WeeklyOutfitService(
                     Each outfit MUST be EITHER: (A) one top + one pants or skirt (with zero or one shoes, NO dress), OR (B) one dress + one shoes (NO top, NO pants, NO skirt). NEVER combine a dress with a top, pants, or skirt.
                     At most one outerwear and two accessory items are optional. Never invent items or pick two items for the same slot.
                     Avoid repeating primary garments (top, pants, skirt, dress) listed in alreadyPlannedPrimaryItemIdsByDate for adjacent dates whenever alternatives exist.
+                    Respect each day's occasion, optional note, genderConstraint (when "men", NEVER select skirt, dress, or women's items; when "women", NEVER select men's items), fashionPlaybook, styleMemory (soft), and supplied weather (when non-null).
+                    Before writing explanation, double-check every itemId you picked in that day's itemIds and describe ONLY the actual selected items, their exact colors/colorsVi, and subtypes. Never reference weekday names or calendar dates inside explanation.
                     explanation must be 1-2 concise Vietnamese sentences grounded STRICTLY in verified item metadata, stylePreset (when not auto), and supplied weather (ONLY when weather is non-null).
                     Translate color codes exactly: black=đen, white=trắng, gray=xám, beige=be, brown=nâu, red=đỏ, orange=cam, yellow=vàng, green=xanh lá, blue=xanh dương, purple=tím, pink=hồng. Ignore other.
                     Write explanation and styleBadges in 100% natural, grammatically correct Vietnamese with accurate diacritics.
@@ -162,10 +201,10 @@ public sealed class WeeklyOutfitService(
                         coreRules = guidance.CoreRules,
                         selectedPreset = new { guidance.LabelVi, guidance.Summary }
                     },
-                    styleMemory,
+                    styleMemory = repairStyleMemory,
                     alreadyPlannedPrimaryItemIdsByDate = alreadyPlannedPrimary,
                     days = repairDaySpecs,
-                    items
+                    items = repairItems.Select(WeeklyOutfitGuardrails.ToPromptItem).ToArray()
                 }, Json);
 
                 var repairSchema = new
@@ -182,7 +221,7 @@ public sealed class WeeklyOutfitService(
                                 properties = new
                                 {
                                     date = new { type = "string", @enum = repairDates },
-                                    itemIds = new { type = "array", items = new { type = "string", @enum = items.Select(item => item.ItemId).ToArray() } },
+                                    itemIds = new { type = "array", items = new { type = "string", @enum = repairItems.Select(item => item.ItemId).ToArray() } },
                                     explanation = new { type = "string" },
                                     styleBadges = new { type = "array", items = new { type = "string" } }
                                 },
@@ -203,7 +242,7 @@ public sealed class WeeklyOutfitService(
                         repairSchema,
                         MaxOutputTokens: Math.Min(2048, 512 * missingDays.Length + 512)),
                     ct);
-                TryMergeValidDays(repairContent, itemMap, parsedByDate);
+                TryMergeValidDays(repairContent, eligibleMapByDate, parsedByDate);
             }
 
             if (parsedByDate.Count != request.Days.Count || request.Days.Any(d => !parsedByDate.ContainsKey(d.Date)))
@@ -212,7 +251,21 @@ public sealed class WeeklyOutfitService(
             var ordered = request.Days.Select(d =>
             {
                 weatherResult.ByDate.TryGetValue(d.Date, out var dailyWeather);
-                return (Input: d, Weather: dailyWeather, Outfit: parsedByDate[d.Date]);
+                var candidate = parsedByDate[d.Date];
+                var safeExplanation = WeeklyOutfitGuardrails.EnsureGroundedExplanation(
+                    candidate.Explanation,
+                    candidate.Items,
+                    d.Occasion,
+                    guidance,
+                    dailyWeather);
+                var safeBadges = WeeklyOutfitGuardrails.FilterGroundedStyleBadges(
+                    candidate.StyleBadges,
+                    candidate.Items,
+                    dailyWeather);
+                return (
+                    Input: d,
+                    Weather: dailyWeather,
+                    Outfit: candidate with { Explanation = safeExplanation, StyleBadges = safeBadges });
             }).ToArray();
 
             // Hậu kiểm: thử hoán đổi các ngày cùng dịp & cùng nhóm thời tiết để triệt tiêu lặp món chính liền kề
@@ -251,18 +304,32 @@ public sealed class WeeklyOutfitService(
         if (!OutfitValidation.CanMakeOutfit(items))
             throw new AiProviderException(422, "Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền + Giày.");
 
+        var targetIntent = WeeklyOutfitGuardrails.DetectGenderIntent(request.TargetDay.Note);
+        var eligibleItems = WeeklyOutfitGuardrails.FilterEligibleItems(items, targetIntent);
+        if (!OutfitValidation.CanMakeOutfit(eligibleItems))
+        {
+            var msg = targetIntent switch
+            {
+                GenderIntent.Men => "Tủ hiện chưa đủ món đồ nam phù hợp (cần ít nhất Áo + Quần).",
+                GenderIntent.Women => "Tủ hiện chưa đủ món đồ nữ phù hợp (cần Áo + Quần/Chân váy hoặc Váy liền + Giày).",
+                _ => "Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền + Giày."
+            };
+            throw new AiProviderException(422, msg);
+        }
+
         var weatherResult = await weather.GetDailyForecastAsync(request.Location, ct);
         weatherResult.ByDate.TryGetValue(request.TargetDay.Date, out var dayWeather);
 
         var guidance = playbook.BuildPromptGuidance(request.StylePreset);
-        var styleMemory = OutfitValidation.FilterStyleMemory(request.StyleMemory, items);
-        var itemMap = items.ToDictionary(item => item.ItemId, StringComparer.Ordinal);
+        var styleMemory = OutfitValidation.FilterStyleMemory(request.StyleMemory, eligibleItems);
+        var allItemMap = items.ToDictionary(item => item.ItemId, StringComparer.Ordinal);
+        var eligibleItemMap = eligibleItems.ToDictionary(item => item.ItemId, StringComparer.Ordinal);
 
         var excludedMainSets = new List<HashSet<string>>();
         var excludedForPrompt = new List<string[]>();
         foreach (var rawIds in request.ExcludedOutfits.Prepend(request.CurrentItemIds))
         {
-            var main = ExtractMainItemIds(rawIds, itemMap);
+            var main = ExtractMainItemIds(rawIds, allItemMap);
             if (main.Count < 2 || excludedMainSets.Any(prev => prev.SetEquals(main))) continue;
             excludedMainSets.Add(main);
             excludedForPrompt.Add(main.ToArray());
@@ -271,7 +338,7 @@ public sealed class WeeklyOutfitService(
         var adjacentPrimaryIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var id in (request.PreviousDayItemIds ?? []).Concat(request.NextDayItemIds ?? []))
         {
-            if (itemMap.TryGetValue(id, out var item) && IsPrimaryRepeatCategory(item.Category))
+            if (allItemMap.TryGetValue(id, out var item) && IsPrimaryRepeatCategory(item.Category))
                 adjacentPrimaryIds.Add(id);
         }
 
@@ -284,7 +351,8 @@ public sealed class WeeklyOutfitService(
             adjacentDayPrimaryItemIds contains primary garments (top, pants, skirt, dress) worn on the day before or after: strongly avoid reusing those IDs when alternatives exist.
             If no new valid outfit is possible, return candidates: [].
 
-            Use fashionPlaybook.coreRules, fashionPlaybook.selectedPreset, styleMemory (soft), the target day's occasion, optional note, and supplied weather (when non-null; avoid heavy items when tempMaxC >= 28 unless no lighter option exists).
+            Use fashionPlaybook.coreRules, fashionPlaybook.selectedPreset, styleMemory (soft), the target day's occasion, optional note, genderConstraint (when "men", NEVER select skirt, dress, or women's items; when "women", NEVER select men's items), and supplied weather (when non-null; avoid heavy items when tempMaxC >= 28 unless no lighter option exists).
+            Before writing explanation, double-check every itemId you picked in itemIds and describe ONLY the actual selected items, their exact colors/colorsVi, and subtypes. Never reference weekday names or calendar dates inside explanation.
             explanation must be 1-2 concise Vietnamese sentences grounded STRICTLY in verified item metadata, stylePreset (when not auto), and supplied weather (only when non-null).
             Translate color codes exactly: black=đen, white=trắng, gray=xám, beige=be, brown=nâu, red=đỏ, orange=cam, yellow=vàng, green=xanh lá, blue=xanh dương, purple=tím, pink=hồng. Ignore other.
             Write explanation and styleBadges in 100% natural, grammatically correct Vietnamese with accurate diacritics.
@@ -306,6 +374,7 @@ public sealed class WeeklyOutfitService(
                 date = FormatDate(request.TargetDay.Date),
                 request.TargetDay.Occasion,
                 note = string.IsNullOrWhiteSpace(request.TargetDay.Note) ? null : request.TargetDay.Note.Trim(),
+                genderConstraint = WeeklyOutfitGuardrails.GenderConstraintLabel(targetIntent),
                 weather = dayWeather is null ? null : new
                 {
                     dayWeather.TempMinC,
@@ -324,8 +393,11 @@ public sealed class WeeklyOutfitService(
             styleMemory,
             excludedOutfits = excludedForPrompt,
             adjacentDayPrimaryItemIds = adjacentPrimaryIds.ToArray(),
-            items
+            items = eligibleItems.Select(WeeklyOutfitGuardrails.ToPromptItem).ToArray()
         }, Json);
+
+        if (userContent.Length > 65_536)
+            throw new AiProviderException(400, "Dữ liệu tủ đồ gửi lên quá dài. Vui lòng rút gọn ghi chú hoặc mô tả món đồ.");
 
         var schema = new
         {
@@ -340,7 +412,7 @@ public sealed class WeeklyOutfitService(
                         type = "object",
                         properties = new
                         {
-                            itemIds = new { type = "array", items = new { type = "string", @enum = items.Select(item => item.ItemId).ToArray() } },
+                            itemIds = new { type = "array", items = new { type = "string", @enum = eligibleItems.Select(item => item.ItemId).ToArray() } },
                             explanation = new { type = "string" },
                             styleBadges = new { type = "array", items = new { type = "string" } }
                         },
@@ -374,7 +446,7 @@ public sealed class WeeklyOutfitService(
                 try { candidate = entry.Deserialize<SwapCandidate>(Json); }
                 catch (JsonException) { continue; }
 
-                if (candidate is null || !TryValidateCandidate(candidate.ItemIds, candidate.Explanation, entry, itemMap, out var valid))
+                if (candidate is null || !TryValidateCandidate(candidate.ItemIds, candidate.Explanation, entry, eligibleItemMap, out var valid))
                     continue;
 
                 hasAnyStructurallyValid = true;
@@ -398,13 +470,23 @@ public sealed class WeeklyOutfitService(
             var preferred = validNew.FirstOrDefault(c => !PrimaryRepeatIds(c.Items).Overlaps(adjacentPrimaryIds));
             var chosen = preferred ?? validNew[0];
             var hasRepeat = preferred is null;
+            var safeExplanation = WeeklyOutfitGuardrails.EnsureGroundedExplanation(
+                chosen.Explanation,
+                chosen.Items,
+                request.TargetDay.Occasion,
+                guidance,
+                dayWeather);
+            var safeBadges = WeeklyOutfitGuardrails.FilterGroundedStyleBadges(
+                chosen.StyleBadges,
+                chosen.Items,
+                dayWeather);
 
             var dayOutfit = new WeeklyDayOutfit(
                 request.TargetDay.Date,
                 request.TargetDay.Occasion,
                 chosen.ItemIds,
-                chosen.Explanation,
-                chosen.StyleBadges,
+                safeExplanation,
+                safeBadges,
                 dayWeather,
                 hasRepeat);
 
@@ -446,7 +528,7 @@ public sealed class WeeklyOutfitService(
 
     private static void TryMergeValidDays(
         string content,
-        Dictionary<string, OutfitItem> itemMap,
+        Dictionary<DateOnly, Dictionary<string, OutfitItem>> eligibleMapByDate,
         Dictionary<DateOnly, ValidCandidate> parsedByDate)
     {
         using var result = JsonDocument.Parse(content);
@@ -462,7 +544,8 @@ public sealed class WeeklyOutfitService(
 
             if (candidate is null ||
                 !DateOnly.TryParseExact(candidate.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
-                parsedByDate.ContainsKey(date))
+                parsedByDate.ContainsKey(date) ||
+                !eligibleMapByDate.TryGetValue(date, out var itemMap))
                 continue;
 
             if (!TryValidateCandidate(candidate.ItemIds, candidate.Explanation, entry, itemMap, out var valid))
@@ -542,6 +625,9 @@ public sealed class WeeklyOutfitService(
     {
         if (a.Input.Occasion != b.Input.Occasion) return false;
         if (!string.Equals(a.Input.Note?.Trim() ?? "", b.Input.Note?.Trim() ?? "", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (WeeklyOutfitGuardrails.ContainsWeekdayOrDateReference(a.Outfit.Explanation) ||
+            WeeklyOutfitGuardrails.ContainsWeekdayOrDateReference(b.Outfit.Explanation))
             return false;
         if (a.Weather is null && b.Weather is null) return true;
         if (a.Weather is null || b.Weather is null) return false;

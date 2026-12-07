@@ -1,0 +1,24 @@
+:root {
+  /* Editorial Lookbook palette */
+  --color-alabaster: #f7f4ee;
+  --color-surface: #ffffff;
+  --color-stone: #ede7dc;
+  --color-sand: #d4cabd;
+  --color-ink: #181715;
+  --color-umber: #4a443e;
+  --color-espresso: #1c1917;
+  --color-terra: #c67d4b;
+  --color-terra-ink: #7c4116;
+  --color-terra-wash: #fff4ec;
+  --color-sage: #2d6342;
+  --color-sage-mist: #edf5f0;
+  --color-danger: #b42318;
+  --color-danger-bg: #fef3f2;
+
+  /* Typography */
+  --font-serif: 'Playfair Display', Georgia, serif;
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+
+  /* Layout rhythm */
+  --nav-height: 64px;
+}

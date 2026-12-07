@@ -109,7 +109,12 @@ public sealed partial class CloudinaryMediaService(
                 $"https://api.cloudinary.com/v1_1/{settings.CloudName}/image/destroy", body, ct);
             AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
 
-            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            var bytes = await TryOnImageHelper.ReadBoundedAsync(
+                await response.Content.ReadAsStreamAsync(ct),
+                64 * 1024,
+                502,
+                ct);
+            using var doc = JsonDocument.Parse(bytes);
             var status = doc.RootElement.GetProperty("result").GetString() ?? "";
             if (status is not ("ok" or "not found"))
                 throw new AiProviderException(502, "Không xóa được ảnh trên máy chủ lưu trữ. Vui lòng thử lại.");

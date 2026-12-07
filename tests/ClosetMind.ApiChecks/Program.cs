@@ -1031,6 +1031,8 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public int StandardDailyPerUser { get; init; } = 10000;
     public int TryOnDailyPerUser { get; init; } = 10000;
     public int TryOnDailyGlobal { get; init; } = 10000;
+    public int TryOnMaxConcurrent { get; init; } = 10;
+    public string EnvironmentName { get; init; } = "Testing";
     public string[] AdminAllowedEmails { get; init; } = [];
     public string[] AdminAllowedUids { get; init; } = [];
     public string[] AllowedOrigins { get; init; } = [];
@@ -1041,7 +1043,7 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseContentRoot(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/ClosetMind.Api")));
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(EnvironmentName);
         builder.ConfigureAppConfiguration((_, config) =>
         {
             var settings = new Dictionary<string, string?>
@@ -1056,6 +1058,7 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 ["RateLimit:StandardDailyPerUser"] = StandardDailyPerUser.ToString(),
                 ["RateLimit:TryOnDailyPerUser"] = TryOnDailyPerUser.ToString(),
                 ["RateLimit:TryOnDailyGlobal"] = TryOnDailyGlobal.ToString(),
+                ["RateLimit:TryOnMaxConcurrent"] = TryOnMaxConcurrent.ToString(),
                 ["Groq:ApiKey"] = GroqKey,
                 ["Gemini:ApiKey"] = GeminiKey,
                 ["Recognition:TimeoutSeconds"] = RecognitionTimeoutSeconds.ToString(),

@@ -96,6 +96,9 @@ public sealed class OutfitSuggestionService(
             maxOutfits
         }, Json);
 
+        if (userContent.Length > 65_536)
+            throw new AiProviderException(400, "Dữ liệu tủ đồ gửi lên quá dài. Vui lòng rút gọn ghi chú hoặc mô tả món đồ.");
+
         var schema = new
         {
             type = "object",

@@ -45,11 +45,17 @@ public sealed class HuggingFaceTryOnProvider(IHttpClientFactory clients, IOption
                 session_hash = session
             };
             using var joined = await client.PostAsJsonAsync($"{Space}/gradio_api/queue/join", payload, ct);
-            if (joined.StatusCode == HttpStatusCode.ServiceUnavailable &&
-                (await joined.Content.ReadAsStringAsync(ct)).Contains("Queue is full", StringComparison.OrdinalIgnoreCase))
-                throw new AiProviderException(429, "Hàng đợi thử đồ đang đầy. Vui lòng thử lại sau.");
+            if (joined.StatusCode == HttpStatusCode.ServiceUnavailable)
+            {
+                var errBytes = await TryOnImageHelper.ReadBoundedAsync(
+                    await joined.Content.ReadAsStreamAsync(ct), 64 * 1024, 502, ct);
+                if (System.Text.Encoding.UTF8.GetString(errBytes).Contains("Queue is full", StringComparison.OrdinalIgnoreCase))
+                    throw new AiProviderException(429, "Hàng đợi thử đồ đang đầy. Vui lòng thử lại sau.");
+            }
             AiProviderException.EnsureSuccessStatusCode(joined.StatusCode, joined.IsSuccessStatusCode);
-            using var joinData = await JsonDocument.ParseAsync(await joined.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            var joinBytes = await TryOnImageHelper.ReadBoundedAsync(
+                await joined.Content.ReadAsStreamAsync(ct), 2 * 1024 * 1024, 502, ct);
+            using var joinData = JsonDocument.Parse(joinBytes);
             var eventId = joinData.RootElement.GetProperty("event_id").GetString();
             if (string.IsNullOrWhiteSpace(eventId)) throw new JsonException();
 
@@ -73,7 +79,9 @@ public sealed class HuggingFaceTryOnProvider(IHttpClientFactory clients, IOption
     {
         using var response = await client.GetAsync($"{Space}/config", ct);
         AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
-        using var config = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var configBytes = await TryOnImageHelper.ReadBoundedAsync(
+            await response.Content.ReadAsStreamAsync(ct), 2 * 1024 * 1024, 502, ct);
+        using var config = JsonDocument.Parse(configBytes);
         foreach (var dependency in config.RootElement.GetProperty("dependencies").EnumerateArray())
         {
             if (dependency.TryGetProperty("api_name", out var name) && name.ValueKind == JsonValueKind.String &&
@@ -91,7 +99,9 @@ public sealed class HuggingFaceTryOnProvider(IHttpClientFactory clients, IOption
         form.Add(content, "files", name + TryOnImageHelper.Extension(image.ContentType));
         using var response = await client.PostAsync($"{Space}/gradio_api/upload", form, ct);
         AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
-        using var paths = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var uploadBytes = await TryOnImageHelper.ReadBoundedAsync(
+            await response.Content.ReadAsStreamAsync(ct), 2 * 1024 * 1024, 502, ct);
+        using var paths = JsonDocument.Parse(uploadBytes);
         var path = paths.RootElement[0].GetString();
         if (string.IsNullOrWhiteSpace(path)) throw new JsonException();
         return path;
@@ -102,8 +112,14 @@ public sealed class HuggingFaceTryOnProvider(IHttpClientFactory clients, IOption
         using var response = await client.GetAsync($"{Space}/gradio_api/queue/data?session_hash={session}", HttpCompletionOption.ResponseHeadersRead, ct);
         AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        var eventCount = 0;
+        var totalChars = 0;
         while (await reader.ReadLineAsync(ct) is { } line)
         {
+            eventCount++;
+            totalChars += line.Length;
+            if (eventCount > 2000 || totalChars > 4 * 1024 * 1024)
+                throw new JsonException();
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
             if (line.Length > 1024 * 1024) throw new JsonException();
             using var data = JsonDocument.Parse(line[5..].Trim());

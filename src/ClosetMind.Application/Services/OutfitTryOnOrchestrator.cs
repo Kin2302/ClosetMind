@@ -29,8 +29,19 @@ public sealed class OutfitTryOnOrchestrator(
     public async Task<OutfitTryOnResult> TryOnOutfitAsync(OutfitTryOnCommand command, CancellationToken ct, string? uid = null)
     {
         ct.ThrowIfCancellationRequested();
-        var items = await ValidateAndReadItemsAsync(command, ct);
-        var currentImage = await TryOnImageHelper.ReadInputAsync(command.PersonImage, ct);
+        List<(GeneratedImage Garment, string Category, string PhotoType, int OriginalIndex)> items;
+        GeneratedImage currentImage;
+        try
+        {
+            items = await ValidateAndReadItemsAsync(command, ct);
+            currentImage = await TryOnImageHelper.ReadInputAsync(command.PersonImage, ct);
+        }
+        finally
+        {
+            await command.PersonImage.Content.DisposeAsync();
+            foreach (var garmentInput in command.GarmentImages)
+                await garmentInput.Content.DisposeAsync();
+        }
 
         using var overallDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         overallDeadline.CancelAfter(TimeSpan.FromSeconds(options.Value.TimeoutSeconds));
@@ -47,7 +58,7 @@ public sealed class OutfitTryOnOrchestrator(
             if (IsAccessoryStage(item.Category))
             {
                 var input = new TryOnInput(currentImage, item.Garment, item.Category, item.PhotoType);
-                var cacheKey = TryOnImageHelper.ComputeCacheKey(input, prefix: "omni:");
+                var cacheKey = TryOnImageHelper.ComputeCacheKey(input, uid, prefix: "omni:");
                 if (cache.TryGetValue<GeneratedImage>(cacheKey, out var cached) && cached is not null)
                 {
                     telemetry.RecordCapabilityOutcome("tryOn", true, 0, cacheHit: true);
@@ -67,12 +78,13 @@ public sealed class OutfitTryOnOrchestrator(
                     throw new AiProviderException(503, "Chưa cấu hình dịch vụ thử giày/phụ kiện (OmniTry) trên API.");
                 }
 
+                quota.ConsumeTryOn(uid, 1);
+
                 using var stageDeadline = CancellationTokenSource.CreateLinkedTokenSource(overallDeadline.Token);
                 stageDeadline.CancelAfter(TimeSpan.FromSeconds(omniTryProvider.TimeoutSeconds));
                 var attemptStart = Stopwatch.GetTimestamp();
                 try
                 {
-                    quota.ConsumeTryOn(uid, 1);
                     var generated = await omniTryProvider.GenerateAsync(input, stageDeadline.Token);
                     overallDeadline.Token.ThrowIfCancellationRequested();
                     var elapsedMs = Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds;

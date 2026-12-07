@@ -465,7 +465,307 @@ internal static class M2bChecks
             Expect(days[2].GetProperty("weather").GetProperty("conditionCode").GetString() == "cloudy", "Expected cloudy on day 3 from MET Norway");
             Expect(openMeteoCalls == 1 && metNoCalls == 1, $"Expected 1 Open-Meteo + 1 MET Norway call, got {openMeteoCalls}/{metNoCalls}");
         }));
+
+        tests.Add(("m2b weekly filters women items out of prompt, schema enum, and styleMemory when note requests men", async () =>
+        {
+            string? capturedPayload = null;
+            using var app = new ApiFactory
+            {
+                Reply = (req, _) =>
+                {
+                    capturedPayload = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                    return Task.FromResult(Samples.GroqContent(new
+                    {
+                        days = new[]
+                        {
+                            new { date = "2026-11-23", itemIds = new[] { "sample_m_top_oxford_white", "sample_pants_black_trousers", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi Oxford trắng phối quần tây ống suông đen và giày sneaker trắng gọn gàng.", styleBadges = new[] { "Tông trung tính" } },
+                            new { date = "2026-11-24", itemIds = new[] { "sample_m_top_oxford_blue", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi Oxford xanh nhạt phối quần kaki màu be sáng và giày sneaker trắng.", styleBadges = new[] { "Lịch sự" } },
+                            new { date = "2026-11-25", itemIds = new[] { "sample_top_navy_polo", "sample_pants_black_trousers", "sample_shoes_white_sneakers" }, explanation = "Áo polo xanh navy phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Gọn gàng" } }
+                        }
+                    }));
+                }
+            };
+
+            using var client = app.CreateClient();
+            var reqBody = MixedGenderWeeklyRequest(noteAll: "đồ cho nam");
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", reqBody);
+            Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200, got {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+            Expect(capturedPayload is not null, "Expected Groq payload");
+            Expect(!capturedPayload!.Contains("sample_skirt_brown_midi", StringComparison.Ordinal), "Skirt leaked into men-only prompt/schema");
+            Expect(!capturedPayload.Contains("sample_dress_olive_midi", StringComparison.Ordinal), "Dress leaked into men-only prompt/schema");
+            Expect(!capturedPayload.Contains("sample_w_top_pastel_blouse", StringComparison.Ordinal), "Women blouse leaked into men-only prompt/schema");
+
+            // Geographic "miền Nam" must NOT trigger men-only filtering
+            string? geoPayload = null;
+            using var geoApp = new ApiFactory
+            {
+                Reply = (req, _) =>
+                {
+                    geoPayload = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                    return Task.FromResult(Samples.GroqContent(new
+                    {
+                        days = new[]
+                        {
+                            new { date = "2026-11-23", itemIds = new[] { "sample_dress_olive_midi", "sample_shoes_white_sneakers" }, explanation = "Váy midi xanh rêu phối giày sneaker trắng.", styleBadges = Array.Empty<string>() },
+                            new { date = "2026-11-24", itemIds = new[] { "sample_m_top_oxford_white", "sample_pants_black_trousers", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi Oxford trắng phối quần tây đen và giày sneaker trắng.", styleBadges = Array.Empty<string>() },
+                            new { date = "2026-11-25", itemIds = new[] { "sample_w_top_pastel_blouse", "sample_skirt_brown_midi", "sample_shoes_white_sneakers" }, explanation = "Áo blouse hồng phấn phối chân váy nâu và giày sneaker trắng.", styleBadges = Array.Empty<string>() }
+                        }
+                    }));
+                }
+            };
+            using var geoClient = geoApp.CreateClient();
+            using var geoResp = await geoClient.PostAsJsonAsync("/api/weekly-outfits", MixedGenderWeeklyRequest(noteAll: "công tác miền Nam"));
+            Expect(geoResp.StatusCode == HttpStatusCode.OK, "Geographic note failed");
+            Expect(geoPayload!.Contains("sample_skirt_brown_midi", StringComparison.Ordinal), "Geographic 'miền Nam' falsely filtered women items");
+        }));
+
+        tests.Add(("m2b weekly rejects women items on men-noted day in mixed-note week and repairs with men-only allowlist", async () =>
+        {
+            var groqCalls = 0;
+            string? repairPayload = null;
+            using var app = new ApiFactory
+            {
+                Reply = (req, _) =>
+                {
+                    groqCalls++;
+                    var raw = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                    if (groqCalls == 1)
+                    {
+                        return Task.FromResult(Samples.GroqContent(new
+                        {
+                            days = new[]
+                            {
+                                new { date = "2026-11-23", itemIds = new[] { "sample_dress_olive_midi", "sample_shoes_white_sneakers" }, explanation = "Váy midi xanh rêu.", styleBadges = Array.Empty<string>() },
+                                new { date = "2026-11-24", itemIds = new[] { "sample_w_top_pastel_blouse", "sample_skirt_brown_midi", "sample_shoes_white_sneakers" }, explanation = "Áo blouse hồng phấn phối chân váy nâu và giày sneaker trắng.", styleBadges = Array.Empty<string>() },
+                                new { date = "2026-11-25", itemIds = new[] { "sample_w_top_pastel_blouse", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" }, explanation = "Áo blouse hồng phấn phối quần kaki be.", styleBadges = Array.Empty<string>() }
+                            }
+                        }));
+                    }
+
+                    repairPayload = raw;
+                    return Task.FromResult(Samples.GroqContent(new
+                    {
+                        days = new[]
+                        {
+                            new { date = "2026-11-23", itemIds = new[] { "sample_m_top_oxford_white", "sample_pants_black_trousers", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi Oxford trắng phối quần tây đen và giày sneaker trắng.", styleBadges = Array.Empty<string>() },
+                            new { date = "2026-11-25", itemIds = new[] { "sample_top_navy_polo", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" }, explanation = "Áo polo xanh navy phối quần kaki be và giày sneaker trắng.", styleBadges = Array.Empty<string>() }
+                        }
+                    }));
+                }
+            };
+
+            using var client = app.CreateClient();
+            var reqBody = MixedGenderWeeklyRequest(noteDay1: "đồ cho nam", noteDay2: null, noteDay3: "đồ cho nam");
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", reqBody);
+            Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200 after repair, got {response.StatusCode}");
+            Expect(groqCalls == 2, $"Expected 2 Groq calls (initial + repair), got {groqCalls}");
+            Expect(repairPayload is not null && !repairPayload.Contains("sample_dress_olive_midi", StringComparison.Ordinal), "Repair enum still included women items");
+            Expect(repairPayload!.Contains("genderConstraint", StringComparison.Ordinal), "Repair prompt missing genderConstraint");
+
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var days = body.RootElement.GetProperty("days");
+            var day1Ids = days[0].GetProperty("itemIds").EnumerateArray().Select(x => x.GetString()).ToArray();
+            var day3Ids = days[2].GetProperty("itemIds").EnumerateArray().Select(x => x.GetString()).ToArray();
+            Expect(!day1Ids.Contains("sample_dress_olive_midi") && !day3Ids.Contains("sample_w_top_pastel_blouse"), "Women item remained on men-noted day");
+        }));
+
+        tests.Add(("m2b weekly and swap-day enforce men-only filtering and return 422 when no eligible men outfit exists", async () =>
+        {
+            string? swapPayload = null;
+            using var app = new ApiFactory
+            {
+                Reply = (req, _) =>
+                {
+                    swapPayload = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                    return Task.FromResult(Samples.GroqContent(new
+                    {
+                        candidates = new[]
+                        {
+                            new { itemIds = new[] { "sample_m_top_oxford_white", "sample_skirt_brown_midi", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi phối chân váy.", styleBadges = Array.Empty<string>() },
+                            new { itemIds = new[] { "sample_m_top_oxford_blue", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi Oxford xanh nhạt phối quần kaki màu be sáng và giày sneaker trắng.", styleBadges = Array.Empty<string>() }
+                        }
+                    }));
+                }
+            };
+
+            using var client = app.CreateClient();
+            var swapBody = JsonSerializer.SerializeToNode(new
+            {
+                targetDay = new { date = "2026-11-24", occasion = "work", note = "đồ cho nam" },
+                stylePreset = "smart_casual",
+                currentItemIds = new[] { "sample_m_top_oxford_white", "sample_pants_black_trousers", "sample_shoes_white_sneakers" },
+                excludedOutfits = Array.Empty<string[]>(),
+                previousDayItemIds = Array.Empty<string>(),
+                nextDayItemIds = Array.Empty<string>(),
+                items = MixedGenderWardrobe()
+            })!;
+            using var swapResp = await client.PostAsJsonAsync("/api/weekly-outfits/swap-day", swapBody);
+            Expect(swapResp.StatusCode == HttpStatusCode.OK, $"Swap-day failed: {swapResp.StatusCode}");
+            Expect(swapPayload is not null && !swapPayload.Contains("sample_skirt_brown_midi", StringComparison.Ordinal), "Skirt leaked into swap-day prompt/enum");
+
+            // Dress+skirt-only closet with "đồ cho nam" must return 422 without calling Groq
+            var calls = 0;
+            using var emptyApp = new ApiFactory { Reply = (_, _) => { calls++; return Task.FromResult(Samples.GroqContent(new { })); } };
+            using var emptyClient = emptyApp.CreateClient();
+            var womenOnlyItems = new object[]
+            {
+                new { itemId = "w1", name = "Áo blouse nữ", category = "top", colors = new[] { "pink" } },
+                new { itemId = "w2", name = "Chân váy nâu", category = "skirt", colors = new[] { "brown" } },
+                new { itemId = "w3", name = "Đầm olive", category = "dress", colors = new[] { "green" } },
+                new { itemId = "w4", name = "Giày cao gót", category = "shoes", colors = new[] { "black" } }
+            };
+            var badWeekly = JsonSerializer.SerializeToNode(new
+            {
+                days = new[]
+                {
+                    new { date = "2026-11-23", occasion = "work", note = (string?)"đồ cho nam" },
+                    new { date = "2026-11-24", occasion = "work", note = (string?)null },
+                    new { date = "2026-11-25", occasion = "casual", note = (string?)null }
+                },
+                stylePreset = "auto",
+                items = womenOnlyItems
+            })!;
+            using var badWeeklyResp = await emptyClient.PostAsJsonAsync("/api/weekly-outfits", badWeekly);
+            Expect(badWeeklyResp.StatusCode == HttpStatusCode.UnprocessableEntity, $"Expected 422 for weekly, got {badWeeklyResp.StatusCode}");
+            Expect(calls == 0, "Weekly 422 should not call Groq");
+        }));
+
+        tests.Add(("m2b weekly and swap-day replace hallucinated explanations and badges while preserving grounded AI explanations", async () =>
+        {
+            using var app = new ApiFactory
+            {
+                Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        // Day 1: wrong colors & subtypes -> should be rewritten deterministically
+                        new { date = "2026-11-23", itemIds = new[] { "sample_m_top_oxford_blue", "sample_pants_beige_chinos", "sample_m_shoes_brown_loafers" }, explanation = "Áo thun trắng phối quần tây đen và giày sneaker trắng gọn gàng.", styleBadges = new[] { "Tông trung tính" } },
+                        // Day 2: swapped slot colors (uses black_trousers so no adjacent pants repeat triggers day swap) -> should be rewritten deterministically
+                        new { date = "2026-11-24", itemIds = new[] { "sample_m_top_black_tee", "sample_pants_black_trousers", "sample_shoes_white_sneakers" }, explanation = "Áo thun trắng phối quần tây be và giày trắng năng động.", styleBadges = Array.Empty<string>() },
+                        // Day 3: hallucinated blazer + rain when weather == null
+                        new { date = "2026-11-25", itemIds = new[] { "sample_top_cream_shirt", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi be phối quần kaki be khoác thêm áo blazer xám cho ngày mưa.", styleBadges = new[] { "Hợp trời mưa", "Có lớp khoác", "Tông trung tính" } }
+                    }
+                }))
+            };
+
+            using var client = app.CreateClient();
+            var reqBody = MixedGenderWeeklyRequest(noteAll: null);
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", reqBody);
+            Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200, got {response.StatusCode}");
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var days = body.RootElement.GetProperty("days");
+
+            var exp1 = days[0].GetProperty("explanation").GetString()!;
+            Expect(exp1.Contains("Áo sơ mi Oxford xanh nhạt", StringComparison.Ordinal) && !exp1.Contains("Áo thun trắng", StringComparison.Ordinal), $"Day 1 explanation not grounded: {exp1}");
+
+            var exp2 = days[1].GetProperty("explanation").GetString()!;
+            Expect(exp2.Contains("Áo thun đen phom rộng nam", StringComparison.Ordinal) && exp2.Contains("Quần tây ống suông đen", StringComparison.Ordinal), $"Day 2 explanation not grounded: {exp2}");
+
+            var exp3 = days[2].GetProperty("explanation").GetString()!;
+            Expect(!exp3.Contains("blazer", StringComparison.OrdinalIgnoreCase) && !exp3.Contains("mưa", StringComparison.OrdinalIgnoreCase), $"Day 3 explanation retained hallucination: {exp3}");
+            var badges3 = days[2].GetProperty("styleBadges").EnumerateArray().Select(b => b.GetString()).ToArray();
+            Expect(badges3.SequenceEqual(["Tông trung tính"]), $"Expected only ['Tông trung tính'], got [{string.Join(", ", badges3)}]");
+
+            // Grounded AI explanation with bare "xanh" and negated outerwear mention must be preserved verbatim
+            const string accurateText = "Áo sơ mi Oxford xanh nhạt phối quần tây đen và giày sneaker trắng, không cần áo khoác cho buổi họp.";
+            using var okApp = new ApiFactory
+            {
+                Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+                {
+                    candidates = new[]
+                    {
+                        new { itemIds = new[] { "sample_m_top_oxford_blue", "sample_pants_black_trousers", "sample_shoes_white_sneakers" }, explanation = accurateText, styleBadges = new[] { "Tông trung tính" } }
+                    }
+                }))
+            };
+            using var okClient = okApp.CreateClient();
+            var swapReq = JsonSerializer.SerializeToNode(new
+            {
+                targetDay = new { date = "2026-11-24", occasion = "work", note = (string?)null },
+                stylePreset = "auto",
+                currentItemIds = new[] { "sample_top_navy_polo", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" },
+                excludedOutfits = Array.Empty<string[]>(),
+                previousDayItemIds = Array.Empty<string>(),
+                nextDayItemIds = Array.Empty<string>(),
+                items = MixedGenderWardrobe()
+            })!;
+            using var swapOk = await okClient.PostAsJsonAsync("/api/weekly-outfits/swap-day", swapReq);
+            Expect(swapOk.StatusCode == HttpStatusCode.OK, "Grounded swap-day failed");
+            using var swapDoc = JsonDocument.Parse(await swapOk.Content.ReadAsStringAsync());
+            Expect(swapDoc.RootElement.GetProperty("day").GetProperty("explanation").GetString() == accurateText, "Grounded AI explanation was unnecessarily overwritten");
+        }));
+
+        tests.Add(("m2b weekly does not swap adjacent days when explanation hardcodes a specific weekday", async () =>
+        {
+            using var app = new ApiFactory
+            {
+                Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen cho thứ Hai.", styleBadges = Array.Empty<string>() },
+                        new { date = "2026-11-24", itemIds = new[] { "a1", "q2", "g1" }, explanation = "Áo trắng phối quần be cho thứ Ba.", styleBadges = Array.Empty<string>() },
+                        new { date = "2026-11-25", itemIds = new[] { "a2", "q3", "g1" }, explanation = "Áo xanh phối quần xám cho thứ Tư.", styleBadges = Array.Empty<string>() }
+                    }
+                }))
+            };
+
+            using var client = app.CreateClient();
+            var reqBody = JsonSerializer.SerializeToNode(new
+            {
+                days = new[]
+                {
+                    new { date = "2026-11-23", occasion = "work", note = (string?)null },
+                    new { date = "2026-11-24", occasion = "work", note = (string?)null },
+                    new { date = "2026-11-25", occasion = "work", note = (string?)null }
+                },
+                stylePreset = "auto",
+                items = Wardrobe()
+            })!;
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", reqBody);
+            Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200, got {response.StatusCode}");
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var days = body.RootElement.GetProperty("days");
+            Expect(days[0].GetProperty("explanation").GetString()!.Contains("thứ Hai", StringComparison.Ordinal), "Day 1 weekday was swapped");
+            Expect(days[2].GetProperty("explanation").GetString()!.Contains("thứ Tư", StringComparison.Ordinal), "Day 3 weekday was swapped");
+        }));
     }
+
+    private static object[] MixedGenderWardrobe() =>
+    [
+        new { itemId = "sample_m_top_oxford_white", name = "Áo sơ mi Oxford trắng nam", category = "top", subcategory = "Áo sơ mi", colors = new[] { "white" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "sample_m_top_oxford_blue", name = "Áo sơ mi Oxford xanh nhạt", category = "top", subcategory = "Áo sơ mi", colors = new[] { "blue" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "sample_m_top_black_tee", name = "Áo thun đen phom rộng nam", category = "top", subcategory = "Áo thun", colors = new[] { "black" }, formality = "casual", weatherWeight = "light" },
+        new { itemId = "sample_top_navy_polo", name = "Áo polo xanh navy", category = "top", subcategory = "Áo polo", colors = new[] { "blue" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "sample_top_cream_shirt", name = "Áo sơ mi màu be phom rộng", category = "top", subcategory = "Áo sơ mi", colors = new[] { "beige" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "sample_pants_black_trousers", name = "Quần tây ống suông đen", category = "pants", subcategory = "Quần tây", colors = new[] { "black" }, formality = "smart_casual", weatherWeight = "medium" },
+        new { itemId = "sample_pants_beige_chinos", name = "Quần kaki màu be sáng", category = "pants", subcategory = "Quần kaki", colors = new[] { "beige" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "sample_shoes_white_sneakers", name = "Giày sneaker trắng tối giản", category = "shoes", subcategory = "Sneaker", colors = new[] { "white" } },
+        new { itemId = "sample_m_shoes_brown_loafers", name = "Giày lười da nâu cổ điển", category = "shoes", subcategory = "Giày lười", colors = new[] { "brown" } },
+        new { itemId = "sample_skirt_brown_midi", name = "Chân váy midi nâu", category = "skirt", subcategory = "Chân váy", colors = new[] { "brown" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "sample_dress_olive_midi", name = "Váy midi xanh rêu", category = "dress", subcategory = "Váy liền", colors = new[] { "green" }, formality = "smart_casual", weatherWeight = "light" },
+        new { itemId = "sample_w_top_pastel_blouse", name = "Áo blouse cổ nơ hồng phấn", category = "top", subcategory = "Áo blouse", colors = new[] { "pink" }, styleTags = new[] { "Hàn Quốc", "nữ tính" }, formality = "smart_casual", weatherWeight = "light" }
+    ];
+
+    private static JsonNode MixedGenderWeeklyRequest(
+        string? noteAll = null,
+        string? noteDay1 = null,
+        string? noteDay2 = null,
+        string? noteDay3 = null) => JsonSerializer.SerializeToNode(new
+    {
+        days = new[]
+        {
+            new { date = "2026-11-23", occasion = "work", note = noteDay1 ?? noteAll },
+            new { date = "2026-11-24", occasion = "work", note = noteDay2 ?? noteAll },
+            new { date = "2026-11-25", occasion = "work", note = noteDay3 ?? noteAll }
+        },
+        stylePreset = "smart_casual",
+        styleMemory = new
+        {
+            likedOutfits = new[] { new[] { "sample_dress_olive_midi", "sample_shoes_white_sneakers" } }
+        },
+        items = MixedGenderWardrobe()
+    })!;
 
     private static HttpResponseMessage MetNoResult() => new(HttpStatusCode.OK)
     {

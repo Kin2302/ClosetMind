@@ -24,10 +24,11 @@ public static class TryOnImageHelper
         return new GeneratedImage(bytes, type);
     }
 
-    public static string ComputeCacheKey(TryOnInput input, string prefix = "tryon:")
+    public static string ComputeCacheKey(TryOnInput input, string? uid = null, string prefix = "tryon:")
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(Encoding.UTF8.GetBytes($"v1|{input.Category}|{input.GarmentPhotoType}|{input.Person.Content.Length}|"));
+        var scope = string.IsNullOrWhiteSpace(uid) ? "anon" : uid.Trim();
+        hash.AppendData(Encoding.UTF8.GetBytes($"v2|{scope}|{input.Category}|{input.GarmentPhotoType}|{input.Person.Content.Length}|"));
         hash.AppendData(input.Person.Content);
         hash.AppendData(Encoding.UTF8.GetBytes($"|{input.Garment.Content.Length}|"));
         hash.AppendData(input.Garment.Content);

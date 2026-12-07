@@ -244,7 +244,197 @@ internal static class PlatformChecks
             using var blockedResp = await client.SendAsync(blocked);
             Expect(!blockedResp.Headers.Contains("Access-Control-Allow-Origin"), "Disallowed origin received CORS header");
         }));
+
+        tests.Add(("media upload-signature enforces daily quota and security headers are applied globally", async () =>
+        {
+            using var rsa = RSA.Create(2048);
+            var key = new RsaSecurityKey(rsa) { KeyId = "k1" };
+            using var app = new ApiFactory
+            {
+                RequireAuth = true,
+                SigningKey = key,
+                CloudinaryCloudName = "demo-cloud",
+                CloudinaryApiKey = "cloud-key",
+                CloudinaryApiSecret = "cloud-secret-xyz",
+                StandardDailyPerUser = 2,
+                Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+                {
+                    rules = new[] { new { mode = "exclude", category = "top", field = "colors", value = "brown" } },
+                    softPreferences = "",
+                    unresolved = Array.Empty<string>()
+                }))
+            };
+            using var client = app.CreateClient();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "quota-media-user"));
+
+            using var prefResp = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", PreferenceRequest());
+            Expect(prefResp.StatusCode == HttpStatusCode.OK, $"Preference failed: {prefResp.StatusCode}");
+            Expect(prefResp.Headers.CacheControl?.NoStore == true, "Preference endpoint missing Cache-Control: no-store");
+
+            using var first = await client.PostAsJsonAsync("/api/media/upload-signature", new { purpose = "garments" });
+            Expect(first.StatusCode == HttpStatusCode.OK, $"First signature failed: {first.StatusCode}");
+            Expect(first.Headers.GetValues("X-Content-Type-Options").Single() == "nosniff", "Missing nosniff header");
+            Expect(first.Headers.GetValues("X-Frame-Options").Single() == "DENY", "Missing X-Frame-Options header");
+            Expect(first.Headers.GetValues("Referrer-Policy").Single() == "no-referrer", "Missing Referrer-Policy header");
+
+            using var second = await client.PostAsJsonAsync("/api/media/upload-signature", new { purpose = "garments" });
+            Expect(second.StatusCode == HttpStatusCode.TooManyRequests, $"Expected 429 on second upload-signature, got {second.StatusCode}");
+        }));
+
+        tests.Add(("try-on cache is isolated per uid and anonymous firebase tokens are rejected", async () =>
+        {
+            var calls = 0;
+            using var rsa = RSA.Create(2048);
+            var key = new RsaSecurityKey(rsa) { KeyId = "k1" };
+            using var app = new ApiFactory
+            {
+                RequireAuth = true,
+                SigningKey = key,
+                FashnToken = "hf-token",
+                ModalEndpointUrl = "https://modal.example.com/tryon",
+                ModalSecret = "modal-secret",
+                Reply = (_, _) => { calls++; return Task.FromResult(ModalPngReply()); }
+            };
+            using var clientA = app.CreateClient();
+            clientA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "user-a"));
+            using var formA = Samples.TryOn();
+            using var respA = await clientA.PostAsync("/api/try-on", formA);
+            Expect(respA.StatusCode == HttpStatusCode.OK && respA.Headers.GetValues("X-TryOn-Cache").Single() == "MISS", "User A should miss");
+
+            using var clientB = app.CreateClient();
+            clientB.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "user-b"));
+            using var formB = Samples.TryOn();
+            using var respB = await clientB.PostAsync("/api/try-on", formB);
+            Expect(respB.StatusCode == HttpStatusCode.OK && respB.Headers.GetValues("X-TryOn-Cache").Single() == "MISS", "User B must not hit User A cache");
+            Expect(calls == 2, $"Expected 2 provider calls for isolated users, got {calls}");
+
+            using var anonClient = app.CreateClient();
+            anonClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "anon-1", signInProvider: "anonymous"));
+            using var anonResp = await anonClient.PostAsJsonAsync("/api/media/upload-signature", new { purpose = "garments" });
+            Expect(anonResp.StatusCode == HttpStatusCode.Unauthorized, $"Expected 401 for anonymous firebase provider, got {anonResp.StatusCode}");
+        }));
+
+        tests.Add(("try-on concurrency gate returns 429 under burst and staging/production hardenings hold", async () =>
+        {
+            var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var app = new ApiFactory
+            {
+                FashnToken = "hf-token",
+                ModalEndpointUrl = "https://modal.example.com/tryon",
+                ModalSecret = "modal-secret",
+                TryOnMaxConcurrent = 1,
+                Reply = async (_, ct) =>
+                {
+                    firstEntered.TrySetResult();
+                    await releaseFirst.Task.WaitAsync(ct);
+                    return ModalPngReply();
+                }
+            };
+            using var client1 = app.CreateClient();
+            using var form1 = Samples.TryOn();
+            var task1 = client1.PostAsync("/api/try-on", form1);
+            await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            using var client2 = app.CreateClient();
+            using var form2 = Samples.TryOn();
+            using var resp2 = await client2.PostAsync("/api/try-on", form2);
+            Expect(resp2.StatusCode == HttpStatusCode.TooManyRequests, $"Expected 429 when concurrency gate full, got {resp2.StatusCode}");
+
+            releaseFirst.TrySetResult();
+            using var resp1 = await task1;
+            Expect(resp1.StatusCode == HttpStatusCode.OK, $"First concurrent try-on failed: {resp1.StatusCode}");
+
+            // Staging environment with Auth:Enabled=false must fail startup validation
+            var stagingFailed = false;
+            try
+            {
+                using var stagingApp = new ApiFactory { EnvironmentName = "Staging" };
+                _ = stagingApp.CreateClient();
+            }
+            catch
+            {
+                stagingFailed = true;
+            }
+            Expect(stagingFailed, "Staging allowed Auth:Enabled=false");
+
+            // Production rejects http:// CORS origin
+            var prodCorsFailed = false;
+            try
+            {
+                using var badCorsApp = new ApiFactory
+                {
+                    EnvironmentName = "Production",
+                    RequireAuth = true,
+                    FirebaseProjectId = "closetmind-test",
+                    AllowedOrigins = ["http://insecure.example.com"]
+                };
+                _ = badCorsApp.CreateClient();
+            }
+            catch
+            {
+                prodCorsFailed = true;
+            }
+            Expect(prodCorsFailed, "Production allowed http:// CORS origin");
+
+            // Production suppresses X-TryOn-Cache header
+            using var rsa = RSA.Create(2048);
+            var prodKey = new RsaSecurityKey(rsa) { KeyId = "k1" };
+            using var prodApp = new ApiFactory
+            {
+                EnvironmentName = "Production",
+                RequireAuth = true,
+                SigningKey = prodKey,
+                ModalEndpointUrl = "https://modal.example.com/tryon",
+                ModalSecret = "modal-secret",
+                Reply = (_, _) => Task.FromResult(ModalPngReply())
+            };
+            using var prodClient = prodApp.CreateClient();
+            prodClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(prodKey, uid: "prod-user"));
+            using var prodForm = Samples.TryOn();
+            using var prodResp = await prodClient.PostAsync("/api/try-on", prodForm);
+            Expect(prodResp.StatusCode == HttpStatusCode.OK, $"Production try-on failed: {prodResp.StatusCode}");
+            Expect(!prodResp.Headers.Contains("X-TryOn-Cache"), "Production leaked X-TryOn-Cache header");
+        }));
+
+        tests.Add(("omnitry user quota 429 is not swallowed into 200 accessories-skipped", async () =>
+        {
+            using var app = new ApiFactory
+            {
+                ModalEndpointUrl = "https://modal.example.com/tryon",
+                ModalSecret = "modal-secret",
+                OmniTryEndpointUrl = "https://modal.example.com/omnitry",
+                OmniTrySecret = "omni-secret",
+                TryOnDailyPerUser = 1,
+                Reply = (_, _) => Task.FromResult(ModalPngReply())
+            };
+            using var client = app.CreateClient();
+            using var form = new MultipartFormDataContent();
+            var personBytes = new ByteArrayContent(Samples.Png);
+            personBytes.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(personBytes, "PersonImage", "person.png");
+            var topBytes = new ByteArrayContent(Samples.Png);
+            topBytes.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(topBytes, "GarmentImages", "top.png");
+            var shoesBytes = new ByteArrayContent(Samples.Png);
+            shoesBytes.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(shoesBytes, "GarmentImages", "shoes.png");
+            form.Add(new StringContent("tops"), "Categories");
+            form.Add(new StringContent("shoes"), "Categories");
+            form.Add(new StringContent("true"), "ConsentConfirmed");
+
+            using var resp = await client.PostAsync("/api/try-on/outfit", form);
+            Expect(resp.StatusCode == HttpStatusCode.TooManyRequests, $"Expected 429 when OmniTry hits user quota, got {resp.StatusCode}");
+        }));
     }
+
+    private static HttpResponseMessage ModalPngReply() => new(HttpStatusCode.OK)
+    {
+        Content = new ByteArrayContent(Samples.Png)
+        {
+            Headers = { ContentType = new MediaTypeHeaderValue("image/png") }
+        }
+    };
 
     private static HttpContent ContentFor(string endpoint) => endpoint switch
     {
@@ -271,7 +461,8 @@ internal static class PlatformChecks
         string projectId = "closetmind-test",
         string? issuer = null,
         string? audience = null,
-        DateTimeOffset? expires = null)
+        DateTimeOffset? expires = null,
+        string? signInProvider = null)
     {
         var now = DateTimeOffset.UtcNow;
         var claims = new Dictionary<string, object>();
@@ -279,6 +470,10 @@ internal static class PlatformChecks
         {
             claims["sub"] = uid;
             claims["user_id"] = uid;
+        }
+        if (signInProvider is not null)
+        {
+            claims["firebase"] = new Dictionary<string, object> { ["sign_in_provider"] = signInProvider };
         }
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {

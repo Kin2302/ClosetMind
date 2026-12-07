@@ -3,6 +3,7 @@ using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
 using ClosetMind.Application.Options;
+using ClosetMind.Application.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
@@ -12,13 +13,17 @@ namespace ClosetMind.Api.Controllers;
 [ApiController]
 [Route("api/media")]
 [EnableRateLimiting("ai-standard")]
-public sealed class MediaController(IMediaStorageService media, IOptions<AuthOptions> auth) : ControllerBase
+public sealed class MediaController(
+    IMediaStorageService media,
+    IOptions<AuthOptions> auth,
+    UsageQuotaGuard quota) : ControllerBase
 {
     [HttpPost("upload-signature")]
     [RequestSizeLimit(16 * 1024)]
     public ActionResult<UploadSignatureResponse> CreateUploadSignature(UploadSignatureRequest request)
     {
         var uid = ResolveUid();
+        quota.ConsumeStandard(uid);
         Response.Headers.CacheControl = "no-store";
         return Ok(media.CreateUploadSignature(request, uid));
     }

@@ -20,6 +20,7 @@ public sealed class RateLimitOptions
     public int StandardDailyPerUser { get; init; } = 100;
     public int TryOnDailyPerUser { get; init; } = 15;
     public int TryOnDailyGlobal { get; init; } = 80;
+    public int TryOnMaxConcurrent { get; init; } = 2;
 }
 
 public sealed class AdminOptions

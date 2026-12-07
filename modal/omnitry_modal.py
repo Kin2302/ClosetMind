@@ -25,6 +25,7 @@ import modal
 APP_NAME = "closetmind-omnitry"
 WEIGHTS_DIR = Path("/weights/omnitry")
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_REQUEST_BYTES = 18 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 4096
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_INFERENCE_DIMENSION = 2048
@@ -71,6 +72,10 @@ image = (
     )
 )
 
+with image.imports():
+    from fastapi import HTTPException, Request
+    from fastapi.responses import Response
+
 
 @app.cls(
     image=image,
@@ -108,9 +113,7 @@ class OmniTryService:
         ).to("cuda")
 
     @staticmethod
-    def _verify_bearer(request) -> None:
-        from fastapi import HTTPException
-
+    def _verify_bearer(request: Request) -> None:
         expected_secret = os.environ.get("TRYON_API_SECRET", "")
         auth_header = request.headers.get("authorization", "")
         if not expected_secret or not auth_header.startswith("Bearer "):
@@ -120,26 +123,40 @@ class OmniTryService:
             raise HTTPException(status_code=401, detail="Unauthorized")
 
     @modal.fastapi_endpoint(method="POST")
-    async def try_on_accessory(self, request):
-        from fastapi import HTTPException
-        from fastapi.responses import Response
+    async def try_on_accessory(self, request: Request):
         from PIL import Image
 
         self._verify_bearer(request)
 
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > MAX_REQUEST_BYTES:
+                    raise HTTPException(status_code=413, detail="Request exceeds 18 MB limit")
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
+
         form = await request.form()
-        person_file = form.get("person_image")
-        garment_file = form.get("garment_image")
-        category = str(form.get("category", "")).strip().lower()
-        item_prompt = str(form.get("item_prompt", "")).strip()
+        try:
+            person_file = form.get("person_image")
+            garment_file = form.get("garment_image")
+            category = str(form.get("category", "")).strip().lower()
+            item_prompt = str(form.get("item_prompt", "")).strip()[:240]
 
-        if person_file is None or garment_file is None:
-            raise HTTPException(status_code=400, detail="Missing input images")
-        if category not in ALLOWED_CATEGORIES:
-            raise HTTPException(status_code=400, detail="Invalid category")
+            if (
+                person_file is None
+                or not hasattr(person_file, "read")
+                or garment_file is None
+                or not hasattr(garment_file, "read")
+            ):
+                raise HTTPException(status_code=400, detail="Missing input images")
+            if category not in ALLOWED_CATEGORIES:
+                raise HTTPException(status_code=400, detail="Invalid category")
 
-        person_bytes = await person_file.read(MAX_IMAGE_BYTES + 1)
-        garment_bytes = await garment_file.read(MAX_IMAGE_BYTES + 1)
+            person_bytes = await person_file.read(MAX_IMAGE_BYTES + 1)
+            garment_bytes = await garment_file.read(MAX_IMAGE_BYTES + 1)
+        finally:
+            await form.close()
         if not person_bytes or not garment_bytes:
             raise HTTPException(status_code=400, detail="Empty image")
         if len(person_bytes) > MAX_IMAGE_BYTES or len(garment_bytes) > MAX_IMAGE_BYTES:

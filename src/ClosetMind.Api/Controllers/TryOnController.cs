@@ -10,7 +10,11 @@ namespace ClosetMind.Api.Controllers;
 [ApiController]
 [Route("api/try-on")]
 [EnableRateLimiting("ai-tryon")]
-public sealed class TryOnController(TryOnService service, OutfitTryOnOrchestrator orchestrator) : ControllerBase
+public sealed class TryOnController(
+    TryOnService service,
+    OutfitTryOnOrchestrator orchestrator,
+    TryOnConcurrencyGate concurrencyGate,
+    IHostEnvironment environment) : ControllerBase
 {
     [HttpPost]
     [Consumes("multipart/form-data")]
@@ -21,10 +25,12 @@ public sealed class TryOnController(TryOnService service, OutfitTryOnOrchestrato
         if (!request.ConsentConfirmed)
             throw new AiProviderException(400, "Cần xác nhận đồng ý gửi ảnh cá nhân trước khi thử đồ AI.");
 
+        using var _ = concurrencyGate.TryEnter();
         var result = await service.TryOnAsync(request.ToCommand(), ct, UserIdentity.GetUid(User));
         ct.ThrowIfCancellationRequested();
         Response.Headers.CacheControl = "no-store";
-        Response.Headers["X-TryOn-Cache"] = result.FromCache ? "HIT" : "MISS";
+        if (!environment.IsProduction())
+            Response.Headers["X-TryOn-Cache"] = result.FromCache ? "HIT" : "MISS";
         return File(result.Image.Content, result.Image.ContentType);
     }
 
@@ -36,11 +42,15 @@ public sealed class TryOnController(TryOnService service, OutfitTryOnOrchestrato
     {
         if (!request.ConsentConfirmed)
             throw new AiProviderException(400, "Cần xác nhận đồng ý gửi ảnh cá nhân trước khi thử đồ AI.");
+        if (request.GarmentImages.Count is < 1 or > 4)
+            throw new AiProviderException(400, "Thử đồ theo bộ cần từ 1 đến 4 món đồ.");
 
+        using var _ = concurrencyGate.TryEnter();
         var result = await orchestrator.TryOnOutfitAsync(request.ToCommand(), ct, UserIdentity.GetUid(User));
         ct.ThrowIfCancellationRequested();
         Response.Headers.CacheControl = "no-store";
-        Response.Headers["X-TryOn-Cache"] = result.CacheStatus;
+        if (!environment.IsProduction())
+            Response.Headers["X-TryOn-Cache"] = result.CacheStatus;
         Response.Headers["X-TryOn-Stages"] = result.StagesSummary;
         if (!string.IsNullOrWhiteSpace(result.PartialReason))
             Response.Headers["X-TryOn-Partial"] = result.PartialReason;
