@@ -344,7 +344,168 @@ internal static class M2bChecks
                     "Groq system prompt missing Vietnamese enum translation instructions");
             }
         }));
+
+        tests.Add(("m2b weekly repairs invalid top+dress day in one targeted follow-up and clamps excess styleBadges", async () =>
+        {
+            using var app = new ApiFactory();
+            var groqCalls = 0;
+            app.Reply = async (message, ct) =>
+            {
+                groqCalls++;
+                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
+                if (groqCalls == 1)
+                {
+                    return Samples.GroqContent(new
+                    {
+                        days = new[]
+                        {
+                            new
+                            {
+                                date = "2026-11-23",
+                                itemIds = new[] { "a1", "q1", "g1" },
+                                explanation = "Áo trắng phối quần đen và giày trắng gọn gàng.",
+                                styleBadges = new[] { "Tông trung tính", "Tối giản", "Công sở", "Thẻ dư thứ tư" }
+                            },
+                            new
+                            {
+                                date = "2026-11-24",
+                                itemIds = new[] { "a2", "q2", "g1" },
+                                explanation = "Áo xanh phối quần be nhẹ nhàng.",
+                                styleBadges = new[] { "Tông sáng" }
+                            },
+                            new
+                            {
+                                date = "2026-11-25",
+                                itemIds = new[] { "a1", "v1", "g1" },
+                                explanation = "Áo trắng ghép váy liền sai quy tắc.",
+                                styleBadges = new[] { "Lỗi ghép" }
+                            }
+                        }
+                    });
+                }
+
+                var repairDays = input.RootElement.GetProperty("days");
+                Expect(repairDays.GetArrayLength() == 1 && repairDays[0].GetProperty("date").GetString() == "2026-11-25",
+                    "Repair call should request only the single invalid date 2026-11-25");
+                return Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new
+                        {
+                            date = "2026-11-25",
+                            itemIds = new[] { "v1", "g1" },
+                            explanation = "Váy liền xanh rêu phối giày trắng gọn gàng.",
+                            styleBadges = new[] { "Tối giản" }
+                        }
+                    }
+                });
+            };
+
+            var req = WeeklyRequest(withLocation: false);
+            var items = (JsonArray)req["items"]!;
+            items.Add(JsonSerializer.SerializeToNode(new { itemId = "v1", name = "Váy liền xanh rêu", category = "dress", colors = new[] { "green" } }));
+
+            using var client = app.CreateClient();
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", req);
+            var text = await response.Content.ReadAsStringAsync();
+            Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200 after repair, got {response.StatusCode}: {text}");
+            using var body = JsonDocument.Parse(text);
+            var outDays = body.RootElement.GetProperty("days");
+            Expect(outDays.GetArrayLength() == 3, "Expected 3 repaired days");
+            Expect(outDays[0].GetProperty("styleBadges").GetArrayLength() == 3, "Excess styleBadges were not clamped to 3");
+            Expect(outDays[2].GetProperty("itemIds").EnumerateArray().Select(x => x.GetString()).SequenceEqual(["v1", "g1"]),
+                "Day 3 was not repaired to valid dress+shoes");
+            Expect(groqCalls == 2, $"Expected 2 Groq calls (initial + 1 repair), got {groqCalls}");
+        }));
+
+        tests.Add(("m2b weekly falls back to MET Norway when Open-Meteo returns 429", async () =>
+        {
+            using var app = new ApiFactory();
+            var openMeteoCalls = 0;
+            var metNoCalls = 0;
+            app.Reply = (request, _) =>
+            {
+                var host = request.RequestUri!.Host;
+                if (host == "api.open-meteo.com")
+                {
+                    openMeteoCalls++;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                    {
+                        Content = new StringContent("OPEN_METEO_RATE_LIMIT")
+                    });
+                }
+                if (host == "api.met.no")
+                {
+                    metNoCalls++;
+                    Expect(request.Headers.UserAgent.Count > 0, "Missing User-Agent header for MET Norway");
+                    return Task.FromResult(MetNoResult());
+                }
+                return Task.FromResult(Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ 1.", styleBadges = Array.Empty<string>() },
+                        new { date = "2026-11-24", itemIds = new[] { "a2", "q2", "g1" }, explanation = "Bộ 2.", styleBadges = Array.Empty<string>() },
+                        new { date = "2026-11-25", itemIds = new[] { "a3", "q3", "g1" }, explanation = "Bộ 3.", styleBadges = Array.Empty<string>() }
+                    }
+                }));
+            };
+
+            using var client = app.CreateClient();
+            using var response = await client.PostAsJsonAsync("/api/weekly-outfits", WeeklyRequest(withLocation: true));
+            var text = await response.Content.ReadAsStringAsync();
+            Expect(response.StatusCode == HttpStatusCode.OK, $"MET Norway fallback failed: {response.StatusCode} {text}");
+            using var body = JsonDocument.Parse(text);
+            Expect(body.RootElement.GetProperty("notice").ValueKind == JsonValueKind.Null, "Unexpected notice when MET Norway succeeded");
+            var days = body.RootElement.GetProperty("days");
+            Expect(days[0].GetProperty("weather").GetProperty("conditionCode").GetString() == "clear", "Expected clear on day 1 from MET Norway");
+            Expect(days[1].GetProperty("weather").GetProperty("conditionCode").GetString() == "rain", "Expected rain on day 2 from MET Norway");
+            Expect(days[2].GetProperty("weather").GetProperty("conditionCode").GetString() == "cloudy", "Expected cloudy on day 3 from MET Norway");
+            Expect(openMeteoCalls == 1 && metNoCalls == 1, $"Expected 1 Open-Meteo + 1 MET Norway call, got {openMeteoCalls}/{metNoCalls}");
+        }));
     }
+
+    private static HttpResponseMessage MetNoResult() => new(HttpStatusCode.OK)
+    {
+        Content = JsonContent.Create(new
+        {
+            properties = new
+            {
+                timeseries = new object[]
+                {
+                    new
+                    {
+                        time = "2026-11-23T06:00:00Z",
+                        data = new
+                        {
+                            instant = new { details = new { air_temperature = 31.2 } },
+                            next_12_hours = new { summary = new { symbol_code = "clearsky_day" } }
+                        }
+                    },
+                    new
+                    {
+                        time = "2026-11-24T06:00:00Z",
+                        data = new
+                        {
+                            instant = new { details = new { air_temperature = 26.4 } },
+                            next_12_hours = new { summary = new { symbol_code = "rain_day" } }
+                        }
+                    },
+                    new
+                    {
+                        time = "2026-11-25T06:00:00Z",
+                        data = new
+                        {
+                            instant = new { details = new { air_temperature = 28.0 } },
+                            next_12_hours = new { summary = new { symbol_code = "cloudy" } }
+                        }
+                    }
+                }
+            }
+        })
+    };
 
     private static HttpResponseMessage OpenMeteoResult() => new(HttpStatusCode.OK)
     {

@@ -6,6 +6,7 @@ using ClosetMind.Application.Models;
 using ClosetMind.Application.Options;
 using ClosetMind.Application.Services;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace ClosetMind.Infrastructure.Weather;
@@ -15,9 +16,11 @@ public sealed class OpenMeteoWeatherProvider(
     IMemoryCache cache,
     IOptions<WeatherOptions> options,
     TimeProvider time,
-    SystemTelemetryTracker telemetry) : IWeatherProvider
+    SystemTelemetryTracker telemetry,
+    ILogger<OpenMeteoWeatherProvider>? logger = null) : IWeatherProvider
 {
     private const int MaxResponseBytes = 64 * 1024;
+    private const int MaxMetNoResponseBytes = 256 * 1024;
     private static readonly IReadOnlyDictionary<DateOnly, DailyWeatherSummary> Empty =
         new Dictionary<DateOnly, DailyWeatherSummary>();
 
@@ -42,66 +45,135 @@ public sealed class OpenMeteoWeatherProvider(
             return new(cached, Unavailable: false);
         }
 
-        var url = $"https://api.open-meteo.com/v1/forecast?latitude={latText}&longitude={lonText}" +
-                  "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=14";
+        var openMeteoUrl =
+            $"https://api.open-meteo.com/v1/forecast?latitude={latText}&longitude={lonText}" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=14";
 
+        var totalTimeoutSeconds = Math.Max(1, options.Value.TimeoutSeconds);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(options.Value.TimeoutSeconds));
-        var token = deadline.Token;
-        var start = Stopwatch.GetTimestamp();
+        deadline.CancelAfter(TimeSpan.FromSeconds(totalTimeoutSeconds));
+        var totalStart = Stopwatch.GetTimestamp();
 
+        var primaryBudget = totalTimeoutSeconds <= 2
+            ? TimeSpan.FromSeconds(totalTimeoutSeconds)
+            : TimeSpan.FromSeconds(Math.Min(6, totalTimeoutSeconds - 2));
+
+        using (var primaryDeadline = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token))
+        {
+            primaryDeadline.CancelAfter(primaryBudget);
+            var primary = await TryFetchAsync(
+                clientName: "OpenMeteo",
+                providerKey: "weather:open-meteo",
+                url: openMeteoUrl,
+                maxBytes: MaxResponseBytes,
+                parser: ParseForecast,
+                callerCt: ct,
+                attemptCt: primaryDeadline.Token);
+
+            if (primary is not null)
+            {
+                var elapsedMs = Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds;
+                telemetry.RecordCapabilityOutcome("weather", true, elapsedMs, cacheHit: false, usedFallback: false);
+                CacheForecast(cacheKey, primary);
+                return new(primary, Unavailable: false);
+            }
+        }
+
+        if (deadline.IsCancellationRequested)
+        {
+            var elapsedMs = Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds;
+            telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false, usedFallback: false);
+            return new(Empty, Unavailable: true);
+        }
+
+        var metNoUrl = $"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={latText}&lon={lonText}";
+        var fallback = await TryFetchAsync(
+            clientName: "MetNo",
+            providerKey: "weather:met-no",
+            url: metNoUrl,
+            maxBytes: MaxMetNoResponseBytes,
+            parser: bytes => ParseMetNoForecast(bytes, lon),
+            callerCt: ct,
+            attemptCt: deadline.Token);
+
+        var totalElapsedMs = Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds;
+        if (fallback is not null)
+        {
+            telemetry.RecordCapabilityOutcome("weather", true, totalElapsedMs, cacheHit: false, usedFallback: true);
+            CacheForecast(cacheKey, fallback);
+            return new(fallback, Unavailable: false);
+        }
+
+        telemetry.RecordCapabilityOutcome("weather", false, totalElapsedMs, cacheHit: false, usedFallback: true);
+        return new(Empty, Unavailable: true);
+    }
+
+    private void CacheForecast(string cacheKey, IReadOnlyDictionary<DateOnly, DailyWeatherSummary> parsed)
+    {
+        cache.Set(cacheKey, parsed, new MemoryCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(options.Value.CacheTtlMinutes),
+            Size = 4096
+        });
+    }
+
+    private async Task<Dictionary<DateOnly, DailyWeatherSummary>?> TryFetchAsync(
+        string clientName,
+        string providerKey,
+        string url,
+        int maxBytes,
+        Func<byte[], Dictionary<DateOnly, DailyWeatherSummary>> parser,
+        CancellationToken callerCt,
+        CancellationToken attemptCt)
+    {
+        var start = Stopwatch.GetTimestamp();
         try
         {
-            using var client = clients.CreateClient("OpenMeteo");
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            using var client = clients.CreateClient(clientName);
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, attemptCt);
             if (!response.IsSuccessStatusCode)
             {
+                var statusCode = (int)response.StatusCode;
                 var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, (int)response.StatusCode);
-                telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
-                return new(Empty, Unavailable: true);
+                telemetry.RecordProviderAttempt(providerKey, false, elapsedMs, statusCode);
+                logger?.LogWarning("Weather provider {Provider} returned HTTP {StatusCode}.", providerKey, statusCode);
+                return null;
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(token);
-            var bytes = await ReadLimitedAsync(stream, MaxResponseBytes, token);
+            await using var stream = await response.Content.ReadAsStreamAsync(attemptCt);
+            var bytes = await ReadLimitedAsync(stream, maxBytes, attemptCt);
             if (bytes is null)
             {
                 var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, 502);
-                telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
-                return new(Empty, Unavailable: true);
+                telemetry.RecordProviderAttempt(providerKey, false, elapsedMs, 502);
+                logger?.LogWarning("Weather provider {Provider} exceeded response size limit.", providerKey);
+                return null;
             }
 
-            var parsed = ParseForecast(bytes);
+            var parsed = parser(bytes);
             if (parsed.Count == 0)
             {
                 var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, 502);
-                telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
-                return new(Empty, Unavailable: true);
+                telemetry.RecordProviderAttempt(providerKey, false, elapsedMs, 502);
+                logger?.LogWarning("Weather provider {Provider} returned empty forecast.", providerKey);
+                return null;
             }
 
             var successMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            telemetry.RecordProviderAttempt("weather:open-meteo", true, successMs);
-            telemetry.RecordCapabilityOutcome("weather", true, successMs, cacheHit: false);
-
-            cache.Set<IReadOnlyDictionary<DateOnly, DailyWeatherSummary>>(cacheKey, parsed, new MemoryCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(options.Value.CacheTtlMinutes),
-                Size = 4096
-            });
-            return new(parsed, Unavailable: false);
+            telemetry.RecordProviderAttempt(providerKey, true, successMs);
+            return parsed;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (callerCt.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or JsonException or FormatException or KeyNotFoundException or InvalidOperationException)
         {
+            var statusCode = SystemTelemetryTracker.ExtractSafeStatusCode(error);
             var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            telemetry.RecordProviderAttempt("weather:open-meteo", false, elapsedMs, SystemTelemetryTracker.ExtractSafeStatusCode(error));
-            telemetry.RecordCapabilityOutcome("weather", false, elapsedMs, cacheHit: false);
-            return new(Empty, Unavailable: true);
+            telemetry.RecordProviderAttempt(providerKey, false, elapsedMs, statusCode);
+            logger?.LogWarning("Weather provider {Provider} failed with status {StatusCode}.", providerKey, statusCode);
+            return null;
         }
     }
 
@@ -157,6 +229,103 @@ public sealed class OpenMeteoWeatherProvider(
             result[date] = new(date, minC, maxC, rainProb, conditionCode, conditionVi);
         }
         return result;
+    }
+
+    private static Dictionary<DateOnly, DailyWeatherSummary> ParseMetNoForecast(byte[] bytes, double longitude)
+    {
+        using var document = JsonDocument.Parse(bytes);
+        var timeseries = document.RootElement.GetProperty("properties").GetProperty("timeseries");
+        if (timeseries.ValueKind != JsonValueKind.Array)
+            throw new FormatException();
+
+        var offsetHours = (int)Math.Round(longitude / 15.0, MidpointRounding.AwayFromZero);
+        var offset = TimeSpan.FromHours(offsetHours);
+        var byDate = new Dictionary<DateOnly, (double MinC, double MaxC, int Severity, string Code, string LabelVi)>();
+
+        foreach (var entry in timeseries.EnumerateArray())
+        {
+            if (!entry.TryGetProperty("time", out var timeProp) || timeProp.ValueKind != JsonValueKind.String)
+                continue;
+            if (!DateTimeOffset.TryParse(timeProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var utcTime))
+                continue;
+            if (!entry.TryGetProperty("data", out var dataProp) || dataProp.ValueKind != JsonValueKind.Object)
+                continue;
+            if (!dataProp.TryGetProperty("instant", out var instantProp) ||
+                !instantProp.TryGetProperty("details", out var detailsProp) ||
+                !detailsProp.TryGetProperty("air_temperature", out var tempProp) ||
+                tempProp.ValueKind != JsonValueKind.Number)
+                continue;
+
+            var localDate = DateOnly.FromDateTime(utcTime.ToOffset(offset).DateTime);
+            var tempC = Math.Round(tempProp.GetDouble(), 1);
+            var symbol = ExtractMetNoSymbol(dataProp);
+            var (severity, condCode, condVi) = MapMetNoSymbol(symbol);
+
+            if (!byDate.TryGetValue(localDate, out var acc))
+            {
+                byDate[localDate] = (tempC, tempC, severity, condCode, condVi);
+            }
+            else
+            {
+                var nextMin = Math.Min(acc.MinC, tempC);
+                var nextMax = Math.Max(acc.MaxC, tempC);
+                var useNewSymbol = severity > acc.Severity;
+                byDate[localDate] = (
+                    nextMin,
+                    nextMax,
+                    useNewSymbol ? severity : acc.Severity,
+                    useNewSymbol ? condCode : acc.Code,
+                    useNewSymbol ? condVi : acc.LabelVi);
+            }
+        }
+
+        var result = new Dictionary<DateOnly, DailyWeatherSummary>(byDate.Count);
+        foreach (var (date, item) in byDate)
+        {
+            result[date] = new(date, item.MinC, item.MaxC, PrecipitationProbability: null, item.Code, item.LabelVi);
+        }
+        return result;
+    }
+
+    private static string? ExtractMetNoSymbol(JsonElement dataProp)
+    {
+        foreach (var window in new[] { "next_12_hours", "next_6_hours", "next_1_hours" })
+        {
+            if (dataProp.TryGetProperty(window, out var w) &&
+                w.TryGetProperty("summary", out var summary) &&
+                summary.TryGetProperty("symbol_code", out var sym) &&
+                sym.ValueKind == JsonValueKind.String)
+            {
+                return sym.GetString();
+            }
+        }
+        return null;
+    }
+
+    private static (int Severity, string Code, string LabelVi) MapMetNoSymbol(string? rawSymbol)
+    {
+        if (string.IsNullOrWhiteSpace(rawSymbol))
+            return (1, "partly_cloudy", "Ít mây");
+
+        var baseSymbol = rawSymbol.Split('_')[0].ToLowerInvariant();
+        if (baseSymbol.Contains("thunder", StringComparison.Ordinal))
+            return (7, "storm", "Mưa dông");
+        if (baseSymbol.Contains("sleet", StringComparison.Ordinal) || baseSymbol.Contains("snow", StringComparison.Ordinal))
+            return (4, "snow", "Có tuyết");
+        if (baseSymbol.Contains("lightrain", StringComparison.Ordinal) || baseSymbol.Contains("drizzle", StringComparison.Ordinal))
+            return (5, "drizzle", "Mưa phùn");
+        if (baseSymbol.Contains("rain", StringComparison.Ordinal))
+            return (6, "rain", "Có mưa");
+        if (baseSymbol.Contains("fog", StringComparison.Ordinal))
+            return (3, "fog", "Sương mù");
+        if (baseSymbol == "cloudy")
+            return (2, "cloudy", "Nhiều mây");
+        if (baseSymbol is "partlycloudy" or "fair")
+            return (1, "partly_cloudy", "Ít mây");
+        if (baseSymbol == "clearsky")
+            return (0, "clear", "Trời quang");
+
+        return (1, "partly_cloudy", "Ít mây");
     }
 
     private static (string Code, string LabelVi) MapWmoCode(int code) => code switch

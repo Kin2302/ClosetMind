@@ -1121,6 +1121,7 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
             services.AddHttpClient("Cloudinary").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Recognition").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("OpenMeteo").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("MetNo").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
         });
     }
 

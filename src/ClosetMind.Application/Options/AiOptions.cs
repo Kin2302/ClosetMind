@@ -32,7 +32,7 @@ public sealed class RecognitionOptions
 public sealed class WeatherOptions
 {
     public int CacheTtlMinutes { get; init; } = 120;
-    public int TimeoutSeconds { get; init; } = 8;
+    public int TimeoutSeconds { get; init; } = 12;
 }
 
 public sealed class FashnOptions

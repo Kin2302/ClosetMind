@@ -86,9 +86,14 @@ public static class DependencyInjection
             .Configure<IOptions<TryOnOptions>>((cacheOpts, tryOnOpts) =>
                 cacheOpts.SizeLimit = (long)tryOnOpts.Value.CacheSizeLimitMb * 1024 * 1024);
 
-        foreach (var name in new[] { "Groq", "Gemini", "OpenMeteo", "Recognition", "Fashn", "Modal", "Fal", "OmniTry" })
+        foreach (var name in new[] { "Groq", "Gemini", "OpenMeteo", "MetNo", "Recognition", "Fashn", "Modal", "Fal", "OmniTry" })
         {
-            services.AddHttpClient(name, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            services.AddHttpClient(name, client =>
+                {
+                    client.Timeout = Timeout.InfiniteTimeSpan;
+                    if (name is "OpenMeteo" or "MetNo")
+                        client.DefaultRequestHeaders.UserAgent.ParseAdd("ClosetMind/2.0 (+https://github.com/closetmind)");
+                })
                 .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         }
 
