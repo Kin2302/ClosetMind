@@ -218,4 +218,39 @@ test.describe('ClosetMind C3a Shared Fitting Room', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('closing room exits immediately to lobby and supports quick-close from lobby', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/dev/room-preview', { waitUntil: 'networkidle' });
+    await expect(page.getByRole('heading', { name: 'Phối đồ cà phê cuối tuần' })).toBeVisible();
+
+    // 1. Close active room from Room Settings -> immediately exits to Lobby
+    await page.getByRole('button', { name: 'Cài đặt phòng' }).click();
+    const settingsDialog = page.getByRole('dialog', { name: 'Cài đặt phòng' });
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole('button', { name: /Đóng phòng & thoát ra sảnh/ }).click();
+    await settingsDialog.getByRole('button', { name: 'Xác nhận đóng' }).click();
+
+    await expect(
+      page.getByRole('heading', { name: 'Cùng bạn bè ghép đồ & chấm điểm' }),
+    ).toBeVisible();
+    await expect(page.getByRole('status')).toContainText('Đã đóng phòng #ATEL26');
+    await expect(page.getByText('Mã #ATEL26')).toHaveCount(0);
+    await expect(page.getByText('Mã #DALA26')).toBeVisible();
+
+    // 2. Quick-close second hosted room directly from Lobby
+    await page.getByRole('button', { name: 'Đóng phòng Chọn đồ đi Đà Lạt' }).click();
+    await page.getByRole('button', { name: 'Xác nhận đóng' }).click();
+    await expect(page.getByText('Mã #DALA26')).toHaveCount(0);
+    await expect(page.getByText('Bạn chưa mở phòng nào.')).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
 });

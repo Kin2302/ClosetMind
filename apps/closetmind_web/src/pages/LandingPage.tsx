@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowRight, Lock, Menu, Smartphone, Sun, X } from 'lucide-react';
+import { ArrowRight, Lock, Menu, Smartphone, X } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { BeforeAfterCompare } from '../components/landing/BeforeAfterCompare';
+import { Hero3DStage } from '../components/landing/Hero3DStage';
 
 const NAV_LINKS = [
   { label: 'Thử đồ AI', href: '#thu-do' },
@@ -16,17 +17,6 @@ const PILLARS = [
   { value: '7 ngày', label: 'phối đồ theo thời tiết' },
   { value: '2 lớp', label: 'phòng chung thời gian thực' },
   { value: '1 tài khoản', label: 'đồng bộ Web và Android' },
-] as const;
-
-const HERO_GARMENTS = [
-  {
-    name: 'Áo sơ mi lụa trắng kem',
-    image: '/assets/studio/hero_ivory_shirt.png',
-  },
-  {
-    name: 'Quần tây xếp ly ống suông',
-    image: '/assets/sample_garments/pants_black_trousers.jpg',
-  },
 ] as const;
 
 interface DayOutfitItem {
@@ -290,7 +280,7 @@ export function LandingPage() {
 
       <main id="main-content">
         {/* Hero */}
-        <section className="mx-auto grid max-w-[1320px] items-center gap-12 px-5 pb-20 pt-12 sm:px-6 lg:grid-cols-[1fr_1.05fr] lg:px-10 lg:pb-24 lg:pt-20">
+        <section className="mx-auto grid max-w-[1320px] items-center gap-10 px-5 pb-20 pt-10 sm:px-6 lg:grid-cols-[1fr_1.08fr] lg:px-10 lg:pb-24 lg:pt-16">
           <motion.div
             initial={prefersReduced ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
@@ -333,40 +323,8 @@ export function LandingPage() {
             initial={prefersReduced ? false : { opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-            className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_200px] md:grid-cols-[1fr_220px]"
           >
-            <div className="relative">
-              <div className="overflow-hidden rounded-[28px] border border-sand bg-stone">
-                <img
-                  src="/assets/studio/hero.png"
-                  alt="Người mẫu mặc áo sơ mi lụa trắng kem và quần tây xếp ly ống suông trong studio"
-                  className="aspect-[4/5] w-full object-cover object-top"
-                />
-              </div>
-              <div className="absolute bottom-4 left-4 inline-flex items-center gap-2 rounded-full border border-sand bg-surface/95 px-4 py-2 text-xs font-medium text-ink shadow-xs">
-                <Sun className="h-3.5 w-3.5 text-terra-ink" aria-hidden="true" />
-                <span>TP.HCM · 29°C · Nắng nhẹ</span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 sm:flex sm:flex-col sm:justify-center">
-              {HERO_GARMENTS.map((garment) => (
-                <div
-                  key={garment.name}
-                  className="rounded-2xl border border-sand bg-surface p-3"
-                >
-                  <div className="aspect-square overflow-hidden rounded-xl bg-stone">
-                    <img
-                      src={garment.image}
-                      alt={garment.name}
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-                  <p className="m-0 mt-3 px-1 text-sm font-medium text-ink">{garment.name}</p>
-                  <p className="m-0 px-1 text-xs text-umber">Trong tủ đồ của bạn</p>
-                </div>
-              ))}
-            </div>
+            <Hero3DStage />
           </motion.div>
         </section>
 

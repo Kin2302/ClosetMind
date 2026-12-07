@@ -630,7 +630,7 @@ export function RoomSettingsDialog({
   open: boolean;
   room: FittingRoom;
   onToggleGuestContribute: (next: boolean) => void;
-  onCloseRoom: () => Promise<void>;
+  onCloseRoom: () => Promise<boolean>;
   onClose: () => void;
 }) {
   const [confirmingClose, setConfirmingClose] = useState(false);
@@ -699,12 +699,12 @@ export function RoomSettingsDialog({
                 className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-danger/35 bg-danger-bg px-4 text-sm font-medium text-danger hover:bg-danger/10 cursor-pointer"
               >
                 <Lock className="h-4 w-4" aria-hidden="true" />
-                Đóng phòng &amp; dọn ảnh thử đồ
+                Đóng phòng &amp; thoát ra sảnh
               </button>
             ) : (
               <div className="space-y-2.5 rounded-2xl border border-danger/30 bg-danger-bg p-3.5">
                 <p className="m-0 text-xs font-medium text-danger">
-                  Sau khi đóng, bạn bè không thể ghép thêm đồ hay thử AI trong phòng này nữa.
+                  Phòng sẽ đóng vĩnh viễn, ảnh thử đồ tạm sẽ được dọn sạch và mọi người trong phòng sẽ quay về sảnh chờ.
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -719,9 +719,9 @@ export function RoomSettingsDialog({
                     disabled={closing}
                     onClick={async () => {
                       setClosing(true);
-                      await onCloseRoom();
+                      const ok = await onCloseRoom();
                       setClosing(false);
-                      onClose();
+                      if (ok) onClose();
                     }}
                     className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-danger px-4 text-sm font-medium text-surface cursor-pointer disabled:opacity-55"
                   >

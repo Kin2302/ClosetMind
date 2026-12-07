@@ -866,6 +866,22 @@ export function buildPreviewFittingRoomFixture(
     updatedAt: now,
   };
 
+  const secondRoom: FittingRoom = {
+    roomCode: 'DALA26',
+    hostUid,
+    hostName,
+    title: 'Chọn đồ đi Đà Lạt',
+    allowGuestContribute: true,
+    status: 'open',
+    boardItems: [],
+    tryOnPreview: null,
+    tryOnCache: [],
+    activeLookCount: 1,
+    totalGarmentCount: 3,
+    createdAt: new Date(now.getTime() - 3600_000),
+    updatedAt: new Date(now.getTime() - 3600_000),
+  };
+
   return {
     currentUser: {
       uid: hostUid,
@@ -875,7 +891,7 @@ export function buildPreviewFittingRoomFixture(
     },
     ownGarments: [...sampleGarments],
     room,
-    hostedRooms: [room],
+    hostedRooms: [room, secondRoom],
     members: [
       {
         uid: hostUid,

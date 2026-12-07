@@ -25,9 +25,33 @@ test.describe('ClosetMind C1 Visual & Functional UI Checks', () => {
     expect(bodyText).not.toContain('120.000+');
     expect(bodyText).not.toContain('4,8/5');
 
-    // Hero displays matching outfit cards
-    await expect(page.getByText('Áo sơ mi lụa trắng kem')).toBeVisible();
-    await expect(page.getByText('Quần tây xếp ly ống suông')).toBeVisible();
+    // Hero displays interactive 3D Magic Tarot Card stage and summons Fairy reveal
+    await expect(page.getByText('Sơ mi lụa trắng kem & quần tây suông')).toBeVisible();
+    await expect(page.getByText('TP.HCM · 29°C · Nắng nhẹ')).toBeVisible();
+
+    const heroTablist = page.getByRole('tablist', { name: 'Chọn lá bài phép biến hình' });
+    await heroTablist.getByRole('tab', { name: 'II · Đất Nung' }).click();
+    if (testInfo.project.name === 'desktop') {
+      await page.waitForTimeout(700);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({
+        path: path.join(ARTIFACTS_DIR, 'landing-desktop-magic-mid.png'),
+      });
+      await page.waitForTimeout(1150);
+    } else {
+      await page.waitForTimeout(1750);
+    }
+    await expect(page.getByText('Blazer đất nung & quần linen kem')).toBeVisible();
+    await expect(page.getByText('TP.HCM · 27°C · Mát nhẹ')).toBeVisible();
+
+    await heroTablist.getByRole('tab', { name: 'III · Tự Do' }).click();
+    await expect(page.getByText('Áo thun trắng & quần jeans ống suông')).toBeVisible();
+    await expect(page.getByText('TP.HCM · 31°C · Nắng đẹp')).toBeVisible();
+
+    // Switch back to I · Thanh Lịch, let spell settle, and scroll to top before screenshot
+    await heroTablist.getByRole('tab', { name: 'I · Thanh Lịch' }).click();
+    await page.waitForTimeout(1800);
+    await page.evaluate(() => window.scrollTo(0, 0));
 
     // All visible images loaded cleanly
     const brokenImages = await page.evaluate(() => {

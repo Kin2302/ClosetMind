@@ -8,6 +8,7 @@ import {
   Lock,
   Plus,
   Settings,
+  Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -109,7 +110,10 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
     () => preview?.looks[0]?.id ?? null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmLobbyCloseCode, setConfirmLobbyCloseCode] = useState<string | null>(null);
+  const [closingLobbyCode, setClosingLobbyCode] = useState<string | null>(null);
 
   // Lobby form state
   const [createTitle, setCreateTitle] = useState('');
@@ -128,6 +132,7 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
   const [copiedCode, setCopiedCode] = useState(false);
 
   const autoJoinedCodeRef = useRef<string | null>(null);
+  const closingBySelfRef = useRef<string | null>(null);
 
   // Load user's own closet & hosted rooms (live mode)
   useEffect(() => {
@@ -144,6 +149,32 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
       .finally(() => setLoadingLobby(false));
     return unsub;
   }, [isPreview, user?.uid]);
+
+  useEffect(() => {
+    if (!routeRoomCode) {
+      autoJoinedCodeRef.current = null;
+    }
+  }, [routeRoomCode]);
+
+  const cleanupOwnedRoomTryOnCache = (room: FittingRoom) => {
+    for (const c of room.tryOnCache) {
+      if (
+        c.createdByUid === effectiveUid &&
+        isOwnedRoomTryOnPublicId(c.resultPublicId, effectiveUid)
+      ) {
+        void deleteGarmentMedia(c.resultPublicId!).catch(() => {});
+      }
+    }
+  };
+
+  const resetActiveRoomUi = () => {
+    setActiveRoom(null);
+    setSettingsOpen(false);
+    setInviteOpen(false);
+    setCommentsOpen(false);
+    setTryOnLook(null);
+    setError(null);
+  };
 
   // Auto-join if route has /app/rooms/:roomCode
   useEffect(() => {
@@ -184,8 +215,24 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
         code,
         (next) => {
           if (!next) {
-            setActiveRoom(null);
-            setError('Phòng thay đồ này không còn tồn tại.');
+            resetActiveRoomUi();
+            setNotice('Phòng thay đồ này không còn tồn tại.');
+            navigate('/app/rooms', { replace: true });
+            return;
+          }
+          if (next.status === 'closed') {
+            if (closingBySelfRef.current === code) {
+              closingBySelfRef.current = null;
+              return;
+            }
+            resetActiveRoomUi();
+            setNotice(`Chủ phòng đã đóng phòng #${code}.`);
+            navigate('/app/rooms', { replace: true });
+            if (user) {
+              void loadHostedOpenRooms(user.uid)
+                .then(setHostedRooms)
+                .catch(() => {});
+            }
             return;
           }
           setActiveRoom(next);
@@ -226,6 +273,7 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
   const handleCreateRoom = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
 
     if (isPreview) {
       const created = preview!.room;
@@ -263,6 +311,7 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
 
   const handleJoinByCode = async (rawInput: string) => {
     setError(null);
+    setNotice(null);
     const code = extractRoomCode(rawInput);
     if (!code) {
       setError('Mã phòng cần gồm 6 ký tự (hoặc dán link mời hợp lệ).');
@@ -299,12 +348,8 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
 
   const handleLeaveRoom = async () => {
     const leaving = activeRoom;
-    setActiveRoom(null);
-    setError(null);
-    setCommentsOpen(false);
-    setInviteOpen(false);
-    setSettingsOpen(false);
-    setTryOnLook(null);
+    resetActiveRoomUi();
+    setNotice(null);
 
     if (isPreview) return;
 
@@ -316,6 +361,32 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
       void loadHostedOpenRooms(user.uid)
         .then(setHostedRooms)
         .catch(() => {});
+    }
+  };
+
+  const handleCloseRoomFromLobby = async (room: FittingRoom) => {
+    setError(null);
+    if (isPreview) {
+      setHostedRooms((prev) => prev.filter((r) => r.roomCode !== room.roomCode));
+      setConfirmLobbyCloseCode(null);
+      setNotice(`Đã đóng phòng #${room.roomCode}.`);
+      return;
+    }
+
+    setClosingLobbyCode(room.roomCode);
+    try {
+      await updateRoomSettings({
+        roomCode: room.roomCode,
+        status: 'closed',
+      });
+      cleanupOwnedRoomTryOnCache(room);
+      setHostedRooms((prev) => prev.filter((r) => r.roomCode !== room.roomCode));
+      setConfirmLobbyCloseCode(null);
+      setNotice(`Đã đóng phòng #${room.roomCode} và dọn ảnh thử đồ.`);
+    } catch {
+      setError('Không thể đóng phòng lúc này. Vui lòng thử lại.');
+    } finally {
+      setClosingLobbyCode(null);
     }
   };
 
@@ -976,6 +1047,22 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
           </div>
         </header>
 
+        {notice && (
+          <div
+            role="status"
+            className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-sand bg-stone px-4 py-3 text-sm text-ink"
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="min-h-[36px] shrink-0 text-xs font-semibold underline cursor-pointer bg-transparent border-0 text-ink"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+
         {error && (
           <div
             role="alert"
@@ -1096,29 +1183,74 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
             </p>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {hostedRooms.map((r) => (
-                <div
-                  key={r.roomCode}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-sand bg-surface p-4"
-                >
-                  <div className="min-w-0">
-                    <p className="m-0 truncate font-serif text-base font-medium text-ink">
-                      {r.title}
-                    </p>
-                    <p className="m-0 mt-0.5 text-xs text-umber tabular-nums">
-                      Mã #{r.roomCode}
-                      {r.activeLookCount != null ? ` · ${r.activeLookCount} bộ` : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleJoinByCode(r.roomCode)}
-                    className="btn-secondary !min-h-[40px] !px-4 text-xs shrink-0"
+              {hostedRooms.map((r) => {
+                const isConfirming = confirmLobbyCloseCode === r.roomCode;
+                const isClosingThis = closingLobbyCode === r.roomCode;
+                return (
+                  <div
+                    key={r.roomCode}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-sand bg-surface p-4"
                   >
-                    Vào lại
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="m-0 truncate font-serif text-base font-medium text-ink">
+                          {r.title}
+                        </p>
+                        <p className="m-0 mt-0.5 text-xs text-umber tabular-nums">
+                          Mã #{r.roomCode}
+                          {r.activeLookCount != null ? ` · ${r.activeLookCount} bộ` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleJoinByCode(r.roomCode)}
+                          className="btn-secondary !min-h-[44px] !px-4 text-xs shrink-0"
+                        >
+                          Vào lại
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmLobbyCloseCode(isConfirming ? null : r.roomCode)
+                          }
+                          aria-label={`Đóng phòng ${r.title}`}
+                          title="Đóng phòng này"
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-danger/30 bg-alabaster text-danger transition-colors hover:bg-danger-bg cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isConfirming && (
+                      <div className="space-y-2.5 rounded-xl border border-danger/25 bg-danger-bg p-3">
+                        <p className="m-0 text-xs font-medium text-danger">
+                          Đóng phòng #{r.roomCode} và dọn ảnh thử đồ?
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={isClosingThis}
+                            onClick={() => setConfirmLobbyCloseCode(null)}
+                            className="btn-secondary !min-h-[44px] flex-1 !px-3 text-xs"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isClosingThis}
+                            onClick={() => void handleCloseRoomFromLobby(r)}
+                            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-danger px-3 text-xs font-medium text-surface cursor-pointer disabled:opacity-55"
+                          >
+                            {isClosingThis ? 'Đang đóng…' : 'Xác nhận đóng'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -1330,25 +1462,35 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
           }).catch(() => setError('Không thể cập nhật quyền góp đồ.'));
         }}
         onCloseRoom={async () => {
+          const closedRoom = activeRoom;
+          const closedCode = closedRoom.roomCode;
           if (isPreview) {
-            setActiveRoom((prev) => (prev ? { ...prev, status: 'closed' } : prev));
-            return;
+            setHostedRooms((prev) => prev.filter((r) => r.roomCode !== closedCode));
+            resetActiveRoomUi();
+            setNotice(`Đã đóng phòng #${closedCode} và quay về sảnh chờ.`);
+            return true;
           }
+          closingBySelfRef.current = closedCode;
           try {
             await updateRoomSettings({
-              roomCode: activeRoom.roomCode,
+              roomCode: closedCode,
               status: 'closed',
             });
-            for (const c of activeRoom.tryOnCache) {
-              if (
-                c.createdByUid === effectiveUid &&
-                isOwnedRoomTryOnPublicId(c.resultPublicId, effectiveUid)
-              ) {
-                void deleteGarmentMedia(c.resultPublicId!).catch(() => {});
-              }
+            cleanupOwnedRoomTryOnCache(closedRoom);
+            setHostedRooms((prev) => prev.filter((r) => r.roomCode !== closedCode));
+            resetActiveRoomUi();
+            setNotice(`Đã đóng phòng #${closedCode} và dọn ảnh thử đồ.`);
+            navigate('/app/rooms', { replace: true });
+            if (user) {
+              void loadHostedOpenRooms(user.uid)
+                .then(setHostedRooms)
+                .catch(() => {});
             }
+            return true;
           } catch {
-            setError('Không thể đóng phòng lúc này.');
+            closingBySelfRef.current = null;
+            setError('Không thể đóng phòng lúc này. Vui lòng thử lại.');
+            return false;
           }
         }}
         onClose={() => setSettingsOpen(false)}
