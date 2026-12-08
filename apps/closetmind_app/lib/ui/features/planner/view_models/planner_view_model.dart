@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/planner_repository.dart';
 import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/outfit_planner_service.dart';
+import '../../../../domain/models/fitting_room_models.dart';
 import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/planner_models.dart';
+import '../../../../domain/models/travel_packing_models.dart';
+
+enum PlannerMode { weekly, travel }
 
 class PlannerViewModel extends ChangeNotifier {
   PlannerViewModel({
@@ -56,6 +62,28 @@ class PlannerViewModel extends ChangeNotifier {
   int _dayCount = 7;
   String _occasion = 'casual';
   String _note = '';
+  final List<PlannerDayOverride> _dayOverrides = List.generate(
+    7,
+    (_) => const PlannerDayOverride(occasion: 'casual'),
+  );
+
+  // Chế độ & Vali du lịch AI.
+  PlannerMode _mode = PlannerMode.weekly;
+  TravelPackingPlan? _travelPlan;
+  int _selectedTravelDay = 0;
+  bool _isGeneratingTravel = false;
+  int? _swappingTravelIndex;
+  StreamSubscription<TravelPackingPlan?>? _packingSub;
+
+  String _travelDestination = 'Đà Lạt';
+  int _travelDayCount = 4;
+  String _travelDefaultOccasion = 'casual';
+  final List<PlannerDayOverride> _travelDayOverrides = List.generate(
+    7,
+    (_) => const PlannerDayOverride(occasion: 'casual'),
+  );
+  List<String> _travelConcepts = ['Cà phê gỗ Vintage'];
+  String _travelUserNeeds = '';
 
   // Phối nhanh hôm nay.
   String _quickOccasion = 'casual';
@@ -82,7 +110,13 @@ class PlannerViewModel extends ChangeNotifier {
   bool get isSavingDraft => _isSavingDraft;
   int? get swappingIndex => _swappingIndex;
   bool get isMutating => _isMutating;
-  bool get isBusy => _isGenerating || _isSavingDraft || _swappingIndex != null || _isMutating;
+  bool get isBusy =>
+      _isGenerating ||
+      _isSavingDraft ||
+      _swappingIndex != null ||
+      _isMutating ||
+      _isGeneratingTravel ||
+      _swappingTravelIndex != null;
   bool get pendingQuickOpen => _pendingQuickOpen;
   String? get errorMessage => _errorMessage;
   String? get noticeMessage => _noticeMessage;
@@ -94,6 +128,20 @@ class PlannerViewModel extends ChangeNotifier {
   int get dayCount => _dayCount;
   String get occasion => _occasion;
   String get note => _note;
+  List<PlannerDayOverride> get dayOverrides => List.unmodifiable(_dayOverrides);
+
+  PlannerMode get mode => _mode;
+  TravelPackingPlan? get travelPlan => _travelPlan;
+  int get selectedTravelDay => _selectedTravelDay;
+  bool get isGeneratingTravel => _isGeneratingTravel;
+  int? get swappingTravelIndex => _swappingTravelIndex;
+  String get travelDestination => _travelDestination;
+  int get travelDayCount => _travelDayCount;
+  String get travelDefaultOccasion => _travelDefaultOccasion;
+  List<PlannerDayOverride> get travelDayOverrides =>
+      List.unmodifiable(_travelDayOverrides);
+  List<String> get travelConcepts => List.unmodifiable(_travelConcepts);
+  String get travelUserNeeds => _travelUserNeeds;
 
   String get quickOccasion => _quickOccasion;
   String get quickPreferences => _quickPreferences;
@@ -124,12 +172,24 @@ class PlannerViewModel extends ChangeNotifier {
 
   // ───────────── Vòng đời ─────────────
 
+  Future<void> detachRealtime() async {
+    final sub = _packingSub;
+    _packingSub = null;
+    await sub?.cancel();
+  }
+
   void bindUser(String? uid) {
     if (_uid == uid) return;
     _uid = uid;
+    unawaited(_packingSub?.cancel());
+    _packingSub = null;
     _memory = const StyleMemory();
     _savedPlan = null;
     _draftPlan = null;
+    _travelPlan = null;
+    _selectedTravelDay = 0;
+    _isGeneratingTravel = false;
+    _swappingTravelIndex = null;
     _isSavingDraft = false;
     _pendingQuickOpen = false;
     _selectedDay = 0;
@@ -144,7 +204,32 @@ class PlannerViewModel extends ChangeNotifier {
     _quickNotice = null;
     _isLoading = uid != null;
     notifyListeners();
-    if (uid != null) _load(uid);
+    if (uid != null) {
+      _load(uid);
+      try {
+        _packingSub = _repository.watchPackingPlan(uid).listen(
+          (incoming) {
+            if (_uid != uid) return;
+            if (isInlineEditing && _mode == PlannerMode.travel) return;
+            _travelPlan = incoming;
+            if (incoming == null || incoming.days.isEmpty) {
+              _selectedTravelDay = 0;
+            } else if (_selectedTravelDay >= incoming.days.length) {
+              _selectedTravelDay = incoming.days.length - 1;
+            }
+            notifyListeners();
+          },
+          onError: (_) {},
+        );
+      } catch (_) {}
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_packingSub?.cancel());
+    _packingSub = null;
+    super.dispose();
   }
 
   void updateItems(List<GarmentItem> items) {
@@ -191,12 +276,112 @@ class PlannerViewModel extends ChangeNotifier {
 
   void setOccasion(String value) {
     if (value == _occasion) return;
+    final previous = _occasion;
     _occasion = value;
+    for (var i = 0; i < _dayOverrides.length; i++) {
+      if (_dayOverrides[i].occasion == previous) {
+        _dayOverrides[i] = _dayOverrides[i].copyWith(occasion: value);
+      }
+    }
+    notifyListeners();
+  }
+
+  void setDayOverride(int index, {String? occasion, String? note}) {
+    if (index < 0 || index >= _dayOverrides.length) return;
+    final current = _dayOverrides[index];
+    final nextNote = note == null
+        ? current.note
+        : (note.length > 120 ? note.substring(0, 120) : note);
+    _dayOverrides[index] = current.copyWith(
+      occasion: occasion ?? current.occasion,
+      note: nextNote,
+    );
     notifyListeners();
   }
 
   void setNote(String value) {
     _note = value.length > 120 ? value.substring(0, 120) : value;
+  }
+
+  void setMode(PlannerMode nextMode) {
+    if (_mode == nextMode) return;
+    if (isInlineEditing) {
+      unawaited(finishInlineEdit());
+    }
+    _mode = nextMode;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  void setTravelDestination(String value) {
+    _travelDestination = value.length > 120 ? value.substring(0, 120) : value;
+    notifyListeners();
+  }
+
+  void setTravelDayCount(int value) {
+    final next = value.clamp(3, 7);
+    if (next == _travelDayCount) return;
+    _travelDayCount = next;
+    notifyListeners();
+  }
+
+  void setTravelDefaultOccasion(String value) {
+    if (value == _travelDefaultOccasion) return;
+    final previous = _travelDefaultOccasion;
+    _travelDefaultOccasion = value;
+    for (var i = 0; i < _travelDayOverrides.length; i++) {
+      if (_travelDayOverrides[i].occasion == previous) {
+        _travelDayOverrides[i] = _travelDayOverrides[i].copyWith(
+          occasion: value,
+        );
+      }
+    }
+    notifyListeners();
+  }
+
+  void setTravelDayOverride(int index, {String? occasion, String? note}) {
+    if (index < 0 || index >= _travelDayOverrides.length) return;
+    final current = _travelDayOverrides[index];
+    final nextNote = note == null
+        ? current.note
+        : (note.length > 120 ? note.substring(0, 120) : note);
+    _travelDayOverrides[index] = current.copyWith(
+      occasion: occasion ?? current.occasion,
+      note: nextNote,
+    );
+    notifyListeners();
+  }
+
+  void toggleTravelConcept(String concept) {
+    final clean = concept.trim();
+    if (clean.isEmpty) return;
+    final next = [..._travelConcepts];
+    if (!next.remove(clean)) {
+      if (next.length >= kMaxPackingConcepts) {
+        _noticeMessage =
+            'Chọn tối đa $kMaxPackingConcepts phong cách chuyến đi.';
+        notifyListeners();
+        return;
+      }
+      next.add(clean);
+    }
+    _travelConcepts = next;
+    notifyListeners();
+  }
+
+  void setTravelUserNeeds(String value) {
+    _travelUserNeeds = value.length > 240 ? value.substring(0, 240) : value;
+  }
+
+  void selectTravelDay(int index) {
+    final current = _travelPlan;
+    if (current == null || index < 0 || index >= current.days.length) return;
+    if (_selectedTravelDay == index) return;
+    if (isInlineEditing) {
+      unawaited(finishInlineEdit());
+    }
+    _selectedTravelDay = index;
+    notifyListeners();
   }
 
   void selectDay(int index) {
@@ -319,7 +504,7 @@ class PlannerViewModel extends ChangeNotifier {
     }
 
     final today = now ?? DateTime.now();
-    final note = _note.trim();
+    final fallbackNote = _note.trim();
     _clearInlineEditState();
     _isGenerating = true;
     _errorMessage = null;
@@ -332,8 +517,10 @@ class PlannerViewModel extends ChangeNotifier {
           for (var i = 0; i < _dayCount; i++)
             WeeklyDayRequest(
               date: DateTime(today.year, today.month, today.day + i),
-              occasion: _occasion,
-              note: note.isEmpty ? null : note,
+              occasion: _dayOverrides[i].occasion,
+              note: _dayOverrides[i].note.trim().isNotEmpty
+                  ? _dayOverrides[i].note.trim()
+                  : (fallbackNote.isEmpty ? null : fallbackNote),
             ),
         ],
       );
@@ -488,7 +675,255 @@ class PlannerViewModel extends ChangeNotifier {
     }
   }
 
+  // ───────────── Vali du lịch AI ─────────────
+
+  Future<void> generateTravelPack({DateTime? now}) async {
+    final uid = _uid;
+    if (uid == null || isBusy) return;
+    if (!canMakeOutfit) {
+      _errorMessage = missingItemsMessage;
+      notifyListeners();
+      return;
+    }
+    final dest = _travelDestination.trim();
+    if (dest.length < 2) {
+      _errorMessage = 'Vui lòng nhập tên điểm đến (ít nhất 2 ký tự).';
+      notifyListeners();
+      return;
+    }
+
+    final today = now ?? DateTime.now();
+    _clearInlineEditState();
+    _isGeneratingTravel = true;
+    _errorMessage = null;
+    _noticeMessage = null;
+    notifyListeners();
+
+    try {
+      final generated = await _service.generateTravelPack(
+        context: _context(),
+        destination: dest,
+        days: [
+          for (var i = 0; i < _travelDayCount; i++)
+            WeeklyDayRequest(
+              date: DateTime(today.year, today.month, today.day + i),
+              occasion: _travelDayOverrides[i].occasion,
+              note: _travelDayOverrides[i].note.trim().isEmpty
+                  ? null
+                  : _travelDayOverrides[i].note.trim(),
+            ),
+        ],
+        concepts: _travelConcepts,
+        userNeeds: _travelUserNeeds.trim().isEmpty
+            ? null
+            : _travelUserNeeds.trim(),
+      );
+      if (_uid != uid) return;
+      if (generated.days.isEmpty) {
+        _errorMessage = 'AI chưa xếp được vali cho chuyến đi này. Hãy thử lại.';
+        return;
+      }
+      final stats = recomputePackingStats(
+        days: generated.days,
+        checkedItemIds: generated.checkedItemIds,
+        itemsById: itemsById,
+      );
+      final normalized = generated.copyWith(
+        packedItemIds: generated.packedItemIds.isNotEmpty
+            ? generated.packedItemIds
+            : stats.packedItemIds,
+        checkedItemIds: stats.checkedItemIds,
+        totalOutfitSlots: generated.totalOutfitSlots > 0
+            ? generated.totalOutfitSlots
+            : stats.totalOutfitSlots,
+        savedItemCount: generated.savedItemCount > 0
+            ? generated.savedItemCount
+            : stats.savedItemCount,
+      );
+      _travelPlan = normalized;
+      _selectedTravelDay = 0;
+      _noticeMessage = normalized.notice;
+      await _repository.savePackingPlan(uid, normalized);
+    } catch (e) {
+      if (_uid == uid) _errorMessage = _message(e);
+    } finally {
+      if (_uid == uid) {
+        _isGeneratingTravel = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> swapTravelDay(int index) async {
+    final uid = _uid;
+    final current = _travelPlan;
+    if (uid == null ||
+        current == null ||
+        index < 0 ||
+        index >= current.days.length ||
+        isBusy) {
+      return;
+    }
+    final valid = validItemIds;
+    final day = current.days[index].pruned(valid);
+    if (day == null) {
+      _errorMessage = 'Bộ này có món đã bị xóa khỏi tủ. Hãy xếp lại vali.';
+      notifyListeners();
+      return;
+    }
+
+    _clearInlineEditState();
+    _swappingTravelIndex = index;
+    _errorMessage = null;
+    _noticeMessage = null;
+    notifyListeners();
+
+    try {
+      final result = await _service.swapTravelDay(
+        context: _context(),
+        plan: current,
+        dayIndex: index,
+      );
+      if (_uid != uid) return;
+      final next = result.day;
+      if (next == null) {
+        _noticeMessage =
+            result.notice ?? 'Không còn bộ mới phù hợp cho ngày này.';
+        return;
+      }
+      final skipped = _capLast(
+        [...day.skippedOutfits, day.itemIds],
+        WeeklyDayPlan.maxSkipped,
+      );
+      final days = [...current.days];
+      days[index] = day.copyWith(
+        look: next.look,
+        weather: next.weather,
+        hasAdjacentRepeat: next.hasAdjacentRepeat,
+        isManuallyEdited: false,
+        skippedOutfits: skipped,
+        clearWornAt: true,
+      );
+      final stats = recomputePackingStats(
+        days: days,
+        checkedItemIds: current.checkedItemIds,
+        itemsById: itemsById,
+      );
+      final updated = current.copyWith(
+        days: days,
+        packedItemIds: stats.packedItemIds,
+        checkedItemIds: stats.checkedItemIds,
+        totalOutfitSlots: stats.totalOutfitSlots,
+        savedItemCount: stats.savedItemCount,
+        agentSteps: result.agentSteps.isNotEmpty
+            ? result.agentSteps
+            : current.agentSteps,
+      );
+      _travelPlan = updated;
+      _noticeMessage = result.notice;
+      await _repository.savePackingPlan(uid, updated);
+    } catch (e) {
+      if (_uid == uid) _errorMessage = _message(e);
+    } finally {
+      if (_uid == uid) {
+        _swappingTravelIndex = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> toggleTravelCheckedItem(String itemId) async {
+    final uid = _uid;
+    final current = _travelPlan;
+    if (uid == null || current == null) return;
+    if (!current.packedItemIds.contains(itemId)) return;
+
+    final prevChecked = current.checkedItemIds;
+    final nextChecked = prevChecked.contains(itemId)
+        ? prevChecked.where((id) => id != itemId).toList(growable: false)
+        : [...prevChecked, itemId];
+
+    _travelPlan = current.copyWith(checkedItemIds: nextChecked);
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      await _repository.updatePackingCheckedItems(uid, nextChecked);
+    } catch (_) {
+      if (_uid == uid && _travelPlan != null) {
+        _travelPlan = _travelPlan!.copyWith(checkedItemIds: prevChecked);
+        _errorMessage = 'Chưa cập nhật được bảng xếp đồ. Vui lòng thử lại.';
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> deleteTravelPlan() async {
+    final uid = _uid;
+    if (uid == null || _travelPlan == null || isBusy) return;
+    _clearInlineEditState();
+    _isMutating = true;
+    _errorMessage = null;
+    _noticeMessage = null;
+    notifyListeners();
+    try {
+      await _repository.deletePackingPlan(uid);
+      if (_uid != uid) return;
+      _travelPlan = null;
+      _selectedTravelDay = 0;
+      _noticeMessage = 'Đã xóa vali du lịch hiện tại.';
+    } catch (_) {
+      if (_uid == uid) {
+        _errorMessage = 'Không thể xóa vali du lịch lúc này. Vui lòng thử lại.';
+      }
+    } finally {
+      if (_uid == uid) {
+        _isMutating = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  List<PreloadedRoomOutfit> buildRoomOutfitsForCurrentMode() {
+    final days = _mode == PlannerMode.travel ? _travelPlan?.days : plan?.days;
+    if (days == null || days.isEmpty) return const [];
+    final startIdx =
+        (_mode == PlannerMode.travel ? _selectedTravelDay : _selectedDay)
+            .clamp(0, days.length - 1);
+    final rotated = [
+      ...days.sublist(startIdx),
+      ...days.sublist(0, startIdx),
+    ];
+    final byId = itemsById;
+    final outfits = <PreloadedRoomOutfit>[];
+    for (var i = 0; i < rotated.length && outfits.length < 5; i++) {
+      final day = rotated[i];
+      final garments = [
+        for (final id in day.itemIds)
+          if (byId[id] != null) byId[id]!,
+      ];
+      if (garments.isEmpty) continue;
+      final dt = day.dateTime;
+      final shortDate = dt != null
+          ? '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}'
+          : day.date;
+      outfits.add(
+        PreloadedRoomOutfit(
+          title: 'Ngày ${i + 1} ($shortDate)',
+          garments: garments,
+        ),
+      );
+    }
+    return outfits;
+  }
+
   // ───────────── Inline Tap-to-Swap ─────────────
+
+  List<WeeklyDayPlan>? get _activeDays =>
+      _mode == PlannerMode.travel ? _travelPlan?.days : plan?.days;
+
+  int get _activeDayIndex =>
+      _mode == PlannerMode.travel ? _selectedTravelDay : _selectedDay;
 
   bool isValidOutfitIds(List<String> ids) {
     if (ids.length < 2 || ids.length > maxOutfitItems) return false;
@@ -505,9 +940,10 @@ class PlannerViewModel extends ChangeNotifier {
   }
 
   bool canRemoveGarmentFromSelectedDay(String garmentId) {
-    final current = plan;
-    if (current == null || _selectedDay >= current.days.length) return false;
-    final ids = current.days[_selectedDay].itemIds;
+    final days = _activeDays;
+    final idx = _activeDayIndex;
+    if (days == null || idx < 0 || idx >= days.length) return false;
+    final ids = days[idx].itemIds;
     if (!ids.contains(garmentId)) return false;
     final remaining = ids.where((id) => id != garmentId).toList();
     return isValidOutfitIds(remaining);
@@ -517,9 +953,10 @@ class PlannerViewModel extends ChangeNotifier {
     final byId = itemsById;
     final target = byId[garmentId];
     if (target == null) return const [];
-    final current = plan;
-    final dayIds = (current != null && _selectedDay < current.days.length)
-        ? current.days[_selectedDay].itemIds.toSet()
+    final days = _activeDays;
+    final idx = _activeDayIndex;
+    final dayIds = (days != null && idx >= 0 && idx < days.length)
+        ? days[idx].itemIds.toSet()
         : <String>{};
     final others = _items
         .where((e) => e.category == target.category && e.id != garmentId && !dayIds.contains(e.id))
@@ -528,9 +965,10 @@ class PlannerViewModel extends ChangeNotifier {
   }
 
   List<GarmentItem> addCandidatesFor(String category) {
-    final current = plan;
-    final dayIds = (current != null && _selectedDay < current.days.length)
-        ? current.days[_selectedDay].itemIds.toSet()
+    final days = _activeDays;
+    final idx = _activeDayIndex;
+    final dayIds = (days != null && idx >= 0 && idx < days.length)
+        ? days[idx].itemIds.toSet()
         : <String>{};
     return _items
         .where((e) => e.category == category && !dayIds.contains(e.id))
@@ -538,12 +976,13 @@ class PlannerViewModel extends ChangeNotifier {
   }
 
   void startEditingGarment(String garmentId) {
-    final current = plan;
-    if (current == null || _selectedDay >= current.days.length || isBusy) return;
-    final day = current.days[_selectedDay];
+    final days = _activeDays;
+    final idx = _activeDayIndex;
+    if (days == null || idx < 0 || idx >= days.length || isBusy) return;
+    final day = days[idx];
     if (!day.itemIds.contains(garmentId)) return;
     _preEditDaySnapshot ??= day;
-    _editingDayIndex ??= _selectedDay;
+    _editingDayIndex ??= idx;
     _addingCategory = null;
     _editingGarmentId = garmentId;
     _errorMessage = null;
@@ -551,16 +990,17 @@ class PlannerViewModel extends ChangeNotifier {
   }
 
   void startAddingGarment({String? category}) {
-    final current = plan;
-    if (current == null || _selectedDay >= current.days.length || isBusy) return;
-    final day = current.days[_selectedDay];
+    final days = _activeDays;
+    final idx = _activeDayIndex;
+    if (days == null || idx < 0 || idx >= days.length || isBusy) return;
+    final day = days[idx];
     if (day.itemIds.length >= maxOutfitItems) {
       _noticeMessage = 'Mỗi bộ tối đa $maxOutfitItems món.';
       notifyListeners();
       return;
     }
     _preEditDaySnapshot ??= day;
-    _editingDayIndex ??= _selectedDay;
+    _editingDayIndex ??= idx;
     var chosen = category;
     if (chosen == null) {
       for (final cat in addCategoryOrder) {
@@ -585,10 +1025,11 @@ class PlannerViewModel extends ChangeNotifier {
 
   void replaceGarmentInSelectedDay(String oldId, String newId) {
     if (oldId == newId) return;
-    final current = plan;
-    if (current == null || _selectedDay >= current.days.length) return;
+    final days = _activeDays;
+    final dayIdx = _activeDayIndex;
+    if (days == null || dayIdx < 0 || dayIdx >= days.length) return;
     if (!itemsById.containsKey(newId)) return;
-    final day = current.days[_selectedDay];
+    final day = days[dayIdx];
     final idx = day.itemIds.indexOf(oldId);
     if (idx == -1) return;
 
@@ -602,10 +1043,11 @@ class PlannerViewModel extends ChangeNotifier {
   }
 
   void addGarmentToSelectedDay(String garmentId) {
-    final current = plan;
-    if (current == null || _selectedDay >= current.days.length) return;
+    final days = _activeDays;
+    final dayIdx = _activeDayIndex;
+    if (days == null || dayIdx < 0 || dayIdx >= days.length) return;
     if (!itemsById.containsKey(garmentId)) return;
-    final day = current.days[_selectedDay];
+    final day = days[dayIdx];
     if (day.itemIds.length >= maxOutfitItems || day.itemIds.contains(garmentId)) return;
 
     final nextIds = [...day.itemIds, garmentId];
@@ -618,9 +1060,10 @@ class PlannerViewModel extends ChangeNotifier {
 
   void removeGarmentFromSelectedDay(String garmentId) {
     if (!canRemoveGarmentFromSelectedDay(garmentId)) return;
-    final current = plan;
-    if (current == null || _selectedDay >= current.days.length) return;
-    final nextIds = current.days[_selectedDay].itemIds
+    final days = _activeDays;
+    final dayIdx = _activeDayIndex;
+    if (days == null || dayIdx < 0 || dayIdx >= days.length) return;
+    final nextIds = days[dayIdx].itemIds
         .where((id) => id != garmentId)
         .toList();
     _updateEditedDay(nextIds);
@@ -633,6 +1076,33 @@ class PlannerViewModel extends ChangeNotifier {
   void cancelInlineEdit() {
     final snapshot = _preEditDaySnapshot;
     final dayIdx = _editingDayIndex;
+    if (_mode == PlannerMode.travel) {
+      final travel = _travelPlan;
+      if (snapshot != null &&
+          dayIdx != null &&
+          travel != null &&
+          dayIdx >= 0 &&
+          dayIdx < travel.days.length) {
+        final days = [...travel.days];
+        days[dayIdx] = snapshot;
+        final stats = recomputePackingStats(
+          days: days,
+          checkedItemIds: travel.checkedItemIds,
+          itemsById: itemsById,
+        );
+        _travelPlan = travel.copyWith(
+          days: days,
+          packedItemIds: stats.packedItemIds,
+          checkedItemIds: stats.checkedItemIds,
+          totalOutfitSlots: stats.totalOutfitSlots,
+          savedItemCount: stats.savedItemCount,
+        );
+      }
+      _clearInlineEditState();
+      notifyListeners();
+      return;
+    }
+
     final current = plan;
     if (snapshot != null &&
         dayIdx != null &&
@@ -653,6 +1123,38 @@ class PlannerViewModel extends ChangeNotifier {
   }
 
   Future<bool> finishInlineEdit() async {
+    if (_mode == PlannerMode.travel) {
+      final shouldPersistTravel = _hasPendingInlineSave && _travelPlan != null;
+      final targetTravel = _travelPlan;
+      final uid = _uid;
+      _clearInlineEditState();
+      if (!shouldPersistTravel || uid == null || targetTravel == null) {
+        notifyListeners();
+        return true;
+      }
+      _isMutating = true;
+      _errorMessage = null;
+      notifyListeners();
+      try {
+        await _repository.savePackingPlan(uid, targetTravel);
+        if (_uid == uid) {
+          _noticeMessage = 'Đã lưu bộ phối và cập nhật ngăn xếp đồ.';
+        }
+        return true;
+      } catch (_) {
+        if (_uid == uid) {
+          _errorMessage =
+              'Chưa lưu được chỉnh sửa vali lên đám mây. Vui lòng thử lại.';
+        }
+        return false;
+      } finally {
+        if (_uid == uid) {
+          _isMutating = false;
+          notifyListeners();
+        }
+      }
+    }
+
     final shouldPersist = _hasPendingInlineSave && _draftPlan == null && _savedPlan != null;
     final targetPlan = _savedPlan;
     final uid = _uid;
@@ -685,6 +1187,36 @@ class PlannerViewModel extends ChangeNotifier {
   }
 
   void _updateEditedDay(List<String> nextIds) {
+    if (_mode == PlannerMode.travel) {
+      final travel = _travelPlan!;
+      final day = travel.days[_selectedTravelDay];
+      final updatedDay = day.copyWith(
+        look: OutfitLook(
+          itemIds: nextIds,
+          explanation: '',
+          styleBadges: const [],
+        ),
+        hasAdjacentRepeat: false,
+        isManuallyEdited: true,
+        clearWornAt: true,
+      );
+      final days = [...travel.days];
+      days[_selectedTravelDay] = updatedDay;
+      final stats = recomputePackingStats(
+        days: days,
+        checkedItemIds: travel.checkedItemIds,
+        itemsById: itemsById,
+      );
+      _travelPlan = travel.copyWith(
+        days: days,
+        packedItemIds: stats.packedItemIds,
+        checkedItemIds: stats.checkedItemIds,
+        totalOutfitSlots: stats.totalOutfitSlots,
+        savedItemCount: stats.savedItemCount,
+      );
+      return;
+    }
+
     final current = plan!;
     final day = current.days[_selectedDay];
     final updatedDay = day.copyWith(

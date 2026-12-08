@@ -447,5 +447,34 @@ void main() {
       expect(guestVm.consumePendingInviteCode(), 'CM84K2');
       expect(guestVm.pendingInviteCode, isNull);
     });
+
+    test('createRoomWithOutfits preloads up to 5 looks with 3+2 coordinates and sets pendingOpenInviteSheet', () async {
+      final garments = buildSampleGarments();
+      final outfits = [
+        for (var i = 0; i < 6; i++)
+          PreloadedRoomOutfit(
+            title: 'Ngày ${i + 1}',
+            garments: garments.take(2).toList(),
+          ),
+      ];
+
+      final room = await hostVm.createRoomWithOutfits(
+        title: 'Vali Đà Lạt',
+        outfits: outfits,
+        openInviteOnEnter: true,
+      );
+      await pumpEventQueue();
+
+      expect(room, isNotNull);
+      expect(hostVm.activeRoom?.roomCode, room!.roomCode);
+      expect(hostVm.looks.length, 5);
+      expect(hostVm.pendingOpenInviteSheet, isTrue);
+      expect(hostVm.consumePendingOpenInviteSheet(), isTrue);
+      expect(hostVm.pendingOpenInviteSheet, isFalse);
+
+      final slot3 = RoomGarmentSnapshot.defaultFramePosition(3);
+      expect(hostVm.looks[3].frameX, slot3.x);
+      expect(hostVm.looks[3].frameY, slot3.y);
+    });
   });
 }

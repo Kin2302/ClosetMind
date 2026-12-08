@@ -161,6 +161,7 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
 
   Future<void> _detachAllRealtime() => Future.wait([
     _closetViewModel.detachRealtime(),
+    _plannerViewModel.detachRealtime(),
     _fittingRoomViewModel.detachRealtime(),
   ]);
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'atelier_motion.dart';
 import 'closet_colors.dart';
 import 'closet_typography.dart';
 
@@ -41,6 +42,15 @@ class ClosetTheme {
       scaffoldBackgroundColor: colors.runway,
       textTheme: textTheme,
       extensions: const [colors],
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: AtelierPageTransitionsBuilder(),
+          TargetPlatform.iOS: AtelierPageTransitionsBuilder(),
+          TargetPlatform.windows: AtelierPageTransitionsBuilder(),
+          TargetPlatform.linux: AtelierPageTransitionsBuilder(),
+          TargetPlatform.macOS: AtelierPageTransitionsBuilder(),
+        },
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: colors.runway,
         foregroundColor: colors.charcoalInk,

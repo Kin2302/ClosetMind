@@ -6,6 +6,7 @@ import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/server_config_store.dart';
 import '../../../../data/services/try_on_service.dart';
 import '../../../../domain/models/fitting_room_models.dart';
+import '../../../core/theme/atelier_motion.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/theme/closet_typography.dart';
 import '../../../core/widgets/server_config_sheet.dart';
@@ -35,6 +36,7 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
   bool _requestedLobbyLoad = false;
   bool _isDockOpen = false;
   bool _joiningPendingInvite = false;
+  bool _openingPendingInvite = false;
 
   @override
   void initState() {
@@ -287,13 +289,48 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
     final vm = context.watch<FittingRoomViewModel>();
     final room = vm.activeRoom;
 
+    if (room != null && vm.pendingOpenInviteSheet && !_openingPendingInvite) {
+      if (vm.consumePendingOpenInviteSheet()) {
+        _openingPendingInvite = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) {
+            _openingPendingInvite = false;
+            return;
+          }
+          _openInviteSheet(room);
+          _openingPendingInvite = false;
+        });
+      }
+    }
+
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
       backgroundColor: context.closetColors.runway,
       body: SafeArea(
         bottom: false,
-        child: room == null
-            ? _buildLobby(context, vm)
-            : _buildRoomSpace(context, vm, room),
+        child: AnimatedSwitcher(
+          duration: disableAnimations
+              ? Duration.zero
+              : AtelierMotion.standard,
+          switchInCurve: AtelierMotion.easeOut,
+          switchOutCurve: AtelierMotion.easeIn,
+          transitionBuilder: (child, animation) {
+            if (disableAnimations) return child;
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.97, end: 1.0).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: KeyedSubtree(
+            key: ValueKey(room?.roomCode ?? 'lobby'),
+            child: room == null
+                ? _buildLobby(context, vm)
+                : _buildRoomSpace(context, vm, room),
+          ),
+        ),
       ),
     );
   }

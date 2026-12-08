@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/services/garment_photo_picker.dart';
 import '../../../../data/services/try_on_service.dart';
+import '../../../core/theme/atelier_motion.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/widgets/atelier_illustration_slot.dart';
 import '../../../core/widgets/tactile_button.dart';
@@ -112,7 +113,9 @@ class _StageViewportContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
+    Widget stageChild;
     if (vm.isRunning) {
       final isCompact = viewportHeight < 290;
       final illustrationSize = (viewportHeight * 0.46).clamp(96.0, 176.0);
@@ -123,73 +126,80 @@ class _StageViewportContent extends StatelessWidget {
         TryOnProgressStage.idle => 0,
       };
 
-      return ColoredBox(
+      stageChild = ColoredBox(
+        key: const ValueKey('tryon_state_running'),
         color: colors.runway,
-        child: Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: isCompact ? 10 : 16,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AtelierIllustrationSlot(
-                  scene: AtelierScene.tryOnLoading,
-                  size: illustrationSize,
-                  compact: isCompact,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: isCompact ? 10 : 16,
                 ),
-                SizedBox(height: isCompact ? 8 : 12),
-                Semantics(
-                  container: true,
-                  liveRegion: true,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        vm.stage == TryOnProgressStage.processingGpu
-                            ? 'Bước 2/3: Đang ướm trang phục...'
-                            : 'Bước 1/3: Đang chuẩn bị trang phục...',
-                        textAlign: TextAlign.center,
-                        style: textTheme.titleSmall?.copyWith(
-                          color: colors.charcoalInk,
-                          fontWeight: FontWeight.w600,
-                        ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AtelierIllustrationSlot(
+                      scene: AtelierScene.tryOnLoading,
+                      size: illustrationSize,
+                      compact: isCompact,
+                    ),
+                    SizedBox(height: isCompact ? 8 : 12),
+                    Semantics(
+                      container: true,
+                      liveRegion: true,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            vm.stage == TryOnProgressStage.processingGpu
+                                ? 'Bước 2/3: Đang ướm trang phục...'
+                                : 'Bước 1/3: Đang chuẩn bị trang phục...',
+                            textAlign: TextAlign.center,
+                            style: textTheme.titleSmall?.copyWith(
+                              color: colors.charcoalInk,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          ExcludeSemantics(
+                            child: _ThreeDotProgressRow(activeStep: stageIndex),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 8),
-                      ExcludeSemantics(
-                        child: _ThreeDotProgressRow(activeStep: stageIndex),
-                      ),
-                    ],
-                  ),
+                    ),
+                    SizedBox(height: isCompact ? 10 : 14),
+                    TactileButton(
+                      key: const Key('cancel_tryon_button'),
+                      label: 'Hủy',
+                      variant: ClosetButtonVariant.secondary,
+                      onPressed: vm.cancelTryOn,
+                    ),
+                  ],
                 ),
-                SizedBox(height: isCompact ? 10 : 14),
-                TactileButton(
-                  key: const Key('cancel_tryon_button'),
-                  label: 'Hủy',
-                  variant: ClosetButtonVariant.secondary,
-                  onPressed: vm.cancelTryOn,
-                ),
-              ],
+              ),
             ),
-          ),
+            if (!disableAnimations)
+              const IgnorePointer(
+                child: ExcludeSemantics(child: _TryOnScanningBeam()),
+              ),
+          ],
         ),
       );
-    }
-
-    if (vm.hasResult) {
-      return BeforeAfterSlider(
+    } else if (vm.hasResult) {
+      stageChild = BeforeAfterSlider(
         key: const Key('before_after_slider'),
         beforeBytes: vm.beforeBytes!,
         afterBytes: vm.resultBytes!,
         fillParent: true,
         borderRadius: cardRadius,
       );
-    }
-
-    if (vm.mode == TryOnPersonMode.standardModel) {
-      return Image.asset(
+    } else if (vm.mode == TryOnPersonMode.standardModel) {
+      stageChild = Image.asset(
         vm.selectedModel.assetPath,
+        key: ValueKey('tryon_state_model_${vm.selectedModel.id}'),
         fit: BoxFit.cover,
         alignment: Alignment.topCenter,
         cacheWidth: 900,
@@ -199,92 +209,169 @@ class _StageViewportContent extends StatelessWidget {
           child: Text(vm.selectedModel.label, style: textTheme.bodyMedium),
         ),
       );
-    }
-
-    if (vm.personalPhoto != null) {
-      return Image.memory(
+    } else if (vm.personalPhoto != null) {
+      stageChild = Image.memory(
         vm.personalPhoto!.bytes,
+        key: ValueKey('tryon_state_personal_${vm.personalPhoto!.path}'),
         fit: BoxFit.cover,
         alignment: Alignment.topCenter,
         cacheWidth: 900,
         filterQuality: FilterQuality.medium,
         semanticLabel: 'Ảnh cá nhân bạn đã chọn',
       );
-    }
-
-    return ColoredBox(
-      color: colors.softStone,
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: colors.canvas,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: colors.hairlineSand),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.lock_outline_rounded,
-                      size: 14,
-                      color: colors.deepSage,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Lưu trên máy',
-                      style: textTheme.labelMedium?.copyWith(
+    } else {
+      stageChild = ColoredBox(
+        key: const ValueKey('tryon_state_empty'),
+        color: colors.softStone,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.canvas,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: colors.hairlineSand),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 14,
                         color: colors.deepSage,
                       ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Lưu trên máy',
+                        style: textTheme.labelMedium?.copyWith(
+                          color: colors.deepSage,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Icon(
+                  Icons.person_outline_rounded,
+                  size: 42,
+                  color: colors.warmUmber,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Chọn ảnh toàn thân rõ nét',
+                  textAlign: TextAlign.center,
+                  style: textTheme.titleSmall?.copyWith(
+                    color: colors.charcoalInk,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    TactileButton(
+                      key: const Key('pick_personal_gallery'),
+                      label: 'Thư viện',
+                      icon: const Icon(Icons.photo_library_outlined),
+                      variant: ClosetButtonVariant.secondary,
+                      onPressed: () => vm.pickPersonalPhoto(PhotoSource.gallery),
+                    ),
+                    TactileButton(
+                      key: const Key('pick_personal_camera'),
+                      label: 'Chụp mới',
+                      icon: const Icon(Icons.photo_camera_outlined),
+                      variant: ClosetButtonVariant.secondary,
+                      onPressed: () => vm.pickPersonalPhoto(PhotoSource.camera),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 12),
-              Icon(
-                Icons.person_outline_rounded,
-                size: 42,
-                color: colors.warmUmber,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Chọn ảnh toàn thân rõ nét',
-                textAlign: TextAlign.center,
-                style: textTheme.titleSmall?.copyWith(
-                  color: colors.charcoalInk,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  TactileButton(
-                    key: const Key('pick_personal_gallery'),
-                    label: 'Thư viện',
-                    icon: const Icon(Icons.photo_library_outlined),
-                    variant: ClosetButtonVariant.secondary,
-                    onPressed: () => vm.pickPersonalPhoto(PhotoSource.gallery),
-                  ),
-                  TactileButton(
-                    key: const Key('pick_personal_camera'),
-                    label: 'Chụp mới',
-                    icon: const Icon(Icons.photo_camera_outlined),
-                    variant: ClosetButtonVariant.secondary,
-                    onPressed: () => vm.pickPersonalPhoto(PhotoSource.camera),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: disableAnimations ? Duration.zero : AtelierMotion.standard,
+      switchInCurve: AtelierMotion.easeOut,
+      switchOutCurve: AtelierMotion.easeIn,
+      child: stageChild,
+    );
+  }
+}
+
+class _TryOnScanningBeam extends StatefulWidget {
+  const _TryOnScanningBeam();
+
+  @override
+  State<_TryOnScanningBeam> createState() => _TryOnScanningBeamState();
+}
+
+class _TryOnScanningBeamState extends State<_TryOnScanningBeam>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final h = constraints.maxHeight;
+        return AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final y = (h - 56) * Curves.easeInOut.transform(_controller.value);
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned(
+                  top: y,
+                  left: 0,
+                  right: 0,
+                  height: 56,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          colors.terracotta.withValues(alpha: 0.0),
+                          colors.terracotta.withValues(alpha: 0.16),
+                          colors.terracotta.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }

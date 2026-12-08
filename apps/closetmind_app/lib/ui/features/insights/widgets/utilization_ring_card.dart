@@ -45,7 +45,7 @@ class UtilizationRingCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '$percent%',
+                    '${(value * 100).round()}%',
                     style: ClosetTypography.tabular(
                       textTheme.headlineMedium?.copyWith(
                         color: colors.deepSage,

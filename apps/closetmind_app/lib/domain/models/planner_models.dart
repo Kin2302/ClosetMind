@@ -430,3 +430,25 @@ class PreferenceAnalysis {
     confirmationToken: json['confirmationToken'] as String?,
   );
 }
+
+/// Dịp mặc và ghi chú riêng cho từng ngày khi cấu hình lịch tuần hoặc vali du lịch.
+@immutable
+class PlannerDayOverride {
+  const PlannerDayOverride({
+    this.occasion = 'casual',
+    this.note = '',
+  });
+
+  final String occasion;
+  final String note;
+
+  PlannerDayOverride copyWith({
+    String? occasion,
+    String? note,
+  }) {
+    return PlannerDayOverride(
+      occasion: occasion ?? this.occasion,
+      note: note ?? this.note,
+    );
+  }
+}

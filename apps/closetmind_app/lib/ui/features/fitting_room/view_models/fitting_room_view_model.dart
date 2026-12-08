@@ -40,6 +40,7 @@ class FittingRoomViewModel extends ChangeNotifier {
   String? _noticeMessage;
   String? _closingBySelfCode;
   String? _pendingInviteCode;
+  bool _pendingOpenInviteSheet = false;
 
   FittingRoom? _activeRoom;
   List<RoomMember> _members = const [];
@@ -77,6 +78,13 @@ class FittingRoomViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   String? get noticeMessage => _noticeMessage;
   String? get pendingInviteCode => _pendingInviteCode;
+  bool get pendingOpenInviteSheet => _pendingOpenInviteSheet;
+
+  bool consumePendingOpenInviteSheet() {
+    if (!_pendingOpenInviteSheet) return false;
+    _pendingOpenInviteSheet = false;
+    return true;
+  }
 
   void queuePendingInviteCode(String rawInput) {
     final code = FittingRoomCode.extract(rawInput);
@@ -305,6 +313,7 @@ class FittingRoomViewModel extends ChangeNotifier {
     _errorMessage = null;
     _noticeMessage = null;
     _closingBySelfCode = null;
+    _pendingOpenInviteSheet = false;
     notifyListeners();
   }
 
@@ -386,6 +395,58 @@ class FittingRoomViewModel extends ChangeNotifier {
     } catch (_) {
       _errorMessage = 'Không thể tạo phòng lúc này. Vui lòng thử lại.';
       return false;
+    } finally {
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<FittingRoom?> createRoomWithOutfits({
+    required String title,
+    required List<PreloadedRoomOutfit> outfits,
+    bool allowGuestContribute = true,
+    bool openInviteOnEnter = true,
+  }) async {
+    final user = _user;
+    if (user == null) {
+      _errorMessage = 'Vui lòng đăng nhập để tạo phòng thay đồ chung.';
+      notifyListeners();
+      return null;
+    }
+    final validOutfits = outfits
+        .where((o) => o.garments.isNotEmpty)
+        .take(5)
+        .toList(growable: false);
+    if (validOutfits.isEmpty) {
+      _errorMessage = 'Chưa có món đồ hợp lệ để đưa vào Phòng chung.';
+      notifyListeners();
+      return null;
+    }
+    if (_isBusy) return null;
+
+    _isBusy = true;
+    _errorMessage = null;
+    _noticeMessage = null;
+    notifyListeners();
+
+    try {
+      final room = await _repository.createRoomWithOutfits(
+        host: user,
+        title: title,
+        outfits: validOutfits,
+        allowGuestContribute: allowGuestContribute,
+      );
+      _clearActiveRoomLocalState();
+      _enterRoom(room);
+      _pendingOpenInviteSheet = openInviteOnEnter;
+      unawaited(loadHostedRooms());
+      return room;
+    } on FittingRoomException catch (e) {
+      _errorMessage = e.message;
+      return null;
+    } catch (_) {
+      _errorMessage = 'Không thể mở Phòng thử đồ chung lúc này. Vui lòng thử lại.';
+      return null;
     } finally {
       _isBusy = false;
       notifyListeners();

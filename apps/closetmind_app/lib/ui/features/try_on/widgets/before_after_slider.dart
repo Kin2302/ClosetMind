@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/theme/atelier_motion.dart';
 import '../../../core/theme/closet_colors.dart';
 
 /// Thanh kéo so sánh ảnh Trước / Sau bám ngón tay 1:1.
@@ -14,6 +15,7 @@ class BeforeAfterSlider extends StatefulWidget {
     required this.afterBytes,
     this.initialPosition = 0.5,
     this.fillParent = false,
+    this.animateReveal = true,
     this.borderRadius = const BorderRadius.all(Radius.circular(16)),
   });
 
@@ -21,25 +23,73 @@ class BeforeAfterSlider extends StatefulWidget {
   final Uint8List afterBytes;
   final double initialPosition;
   final bool fillParent;
+  final bool animateReveal;
   final BorderRadius borderRadius;
 
   @override
   State<BeforeAfterSlider> createState() => _BeforeAfterSliderState();
 }
 
-class _BeforeAfterSliderState extends State<BeforeAfterSlider> {
+class _BeforeAfterSliderState extends State<BeforeAfterSlider>
+    with SingleTickerProviderStateMixin {
   late double _position;
   bool _isFocused = false;
+  bool _startedReveal = false;
+  bool _crossedMidpoint = false;
+  late final AnimationController _revealController;
+  late final Animation<double> _revealCurve;
 
   @override
   void initState() {
     super.initState();
-    _position = widget.initialPosition.clamp(0.05, 0.95);
+    final target = widget.initialPosition.clamp(0.05, 0.95);
+    _position = target;
+    _revealController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    );
+    _revealCurve = CurvedAnimation(
+      parent: _revealController,
+      curve: AtelierMotion.easeOut,
+    );
+    _revealController.addListener(() {
+      if (!mounted) return;
+      final end = widget.initialPosition.clamp(0.05, 0.95);
+      setState(() {
+        _position = 0.82 + (end - 0.82) * _revealCurve.value;
+      });
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_startedReveal) return;
+    _startedReveal = true;
+    if (widget.animateReveal && !MediaQuery.disableAnimationsOf(context)) {
+      _position = 0.82;
+      _revealController.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _revealController.dispose();
+    super.dispose();
   }
 
   void _updateFromLocalOffset(double dx, double width) {
     if (width <= 0) return;
+    if (_revealController.isAnimating) {
+      _revealController.stop();
+    }
     final next = (dx / width).clamp(0.05, 0.95);
+    if ((_position - 0.5) * (next - 0.5) <= 0 && !_crossedMidpoint) {
+      _crossedMidpoint = true;
+      AtelierHaptics.selection();
+    } else if ((next - 0.5).abs() > 0.08) {
+      _crossedMidpoint = false;
+    }
     if (next == _position) return;
     setState(() => _position = next);
   }
@@ -111,8 +161,10 @@ class _BeforeAfterSliderState extends State<BeforeAfterSlider> {
             behavior: HitTestBehavior.opaque,
             onTapDown: (details) =>
                 _updateFromLocalOffset(details.localPosition.dx, width),
-            onHorizontalDragStart: (details) =>
-                _updateFromLocalOffset(details.localPosition.dx, width),
+            onHorizontalDragStart: (details) {
+              AtelierHaptics.selection();
+              _updateFromLocalOffset(details.localPosition.dx, width);
+            },
             onHorizontalDragUpdate: (details) =>
                 _updateFromLocalOffset(details.localPosition.dx, width),
             child: Stack(

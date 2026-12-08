@@ -19,6 +19,7 @@ import 'package:closetmind_app/domain/models/fitting_room_models.dart';
 import 'package:closetmind_app/domain/models/garment_item.dart';
 import 'package:closetmind_app/domain/models/garment_recognition_result.dart';
 import 'package:closetmind_app/domain/models/planner_models.dart';
+import 'package:closetmind_app/domain/models/travel_packing_models.dart';
 import 'package:closetmind_app/domain/models/weather_snapshot.dart';
 import 'package:http_parser/http_parser.dart';
 
@@ -350,15 +351,30 @@ class FakeGarmentPhotoPicker implements GarmentPhotoPicker {
 }
 
 class InMemoryPlannerRepository implements PlannerRepository {
-  InMemoryPlannerRepository({this.memory = const StyleMemory(), this.plan});
+  InMemoryPlannerRepository({
+    this.memory = const StyleMemory(),
+    this.plan,
+    this.packingPlan,
+  });
 
   StyleMemory memory;
   WeeklyPlan? plan;
+  TravelPackingPlan? packingPlan;
+  final _packingCtrl = StreamController<TravelPackingPlan?>.broadcast();
   bool failCommit = false;
   bool failSavePlan = false;
+  bool failPackingMutation = false;
   int savePlanCalls = 0;
+  int savePackingCalls = 0;
   final List<({List<String> garmentIds, StyleMemory memory, WeeklyPlan? plan})>
   commits = [];
+
+  void pushPackingPlan(TravelPackingPlan? value) {
+    packingPlan = value;
+    if (!_packingCtrl.isClosed) {
+      _packingCtrl.add(value);
+    }
+  }
 
   @override
   Future<StyleMemory> loadStyleMemory(String uid) async => memory;
@@ -390,6 +406,44 @@ class InMemoryPlannerRepository implements PlannerRepository {
     this.memory = memory;
     if (plan != null) this.plan = plan;
   }
+
+  @override
+  Stream<TravelPackingPlan?> watchPackingPlan(String uid) async* {
+    yield packingPlan;
+    yield* _packingCtrl.stream;
+  }
+
+  @override
+  Future<void> savePackingPlan(String uid, TravelPackingPlan plan) async {
+    savePackingCalls++;
+    if (failPackingMutation) throw Exception('Save packing failed');
+    packingPlan = plan;
+    if (!_packingCtrl.isClosed) _packingCtrl.add(plan);
+  }
+
+  @override
+  Future<void> updatePackingCheckedItems(
+    String uid,
+    List<String> checkedItemIds,
+  ) async {
+    if (failPackingMutation) throw Exception('Update checked failed');
+    if (packingPlan == null) return;
+    packingPlan = packingPlan!.copyWith(
+      checkedItemIds: List<String>.from(checkedItemIds),
+    );
+    if (!_packingCtrl.isClosed) _packingCtrl.add(packingPlan);
+  }
+
+  @override
+  Future<void> deletePackingPlan(String uid) async {
+    if (failPackingMutation) throw Exception('Delete packing failed');
+    packingPlan = null;
+    if (!_packingCtrl.isClosed) _packingCtrl.add(null);
+  }
+
+  void dispose() {
+    _packingCtrl.close();
+  }
 }
 
 class FakeOutfitPlannerService implements OutfitPlannerService {
@@ -414,6 +468,12 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
   ];
   Object? generateFailure;
   Object? suggestFailure;
+  Object? travelGenerateFailure;
+  Object? travelSwapFailure;
+  WeeklyDayPlan? travelSwapResult;
+  final List<({String destination, List<WeeklyDayRequest> days, List<String> concepts, String? userNeeds})>
+  travelPackCalls = [];
+  final List<({String destination, int dayIndex})> travelSwapCalls = [];
 
   PlannerContext? lastContext;
   List<WeeklyDayRequest>? lastDays;
@@ -501,6 +561,107 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
     ));
     if (suggestFailure != null) throw suggestFailure!;
     return (outfits: suggestOutfits, notice: null);
+  }
+
+  @override
+  Future<TravelPackingPlan> generateTravelPack({
+    required PlannerContext context,
+    required String destination,
+    required List<WeeklyDayRequest> days,
+    required List<String> concepts,
+    String? userNeeds,
+  }) async {
+    travelPackCalls.add((
+      destination: destination,
+      days: days,
+      concepts: concepts,
+      userNeeds: userNeeds,
+    ));
+    if (travelGenerateFailure != null) throw travelGenerateFailure!;
+    final planDays = [
+      for (var i = 0; i < days.length; i++)
+        WeeklyDayPlan(
+          date: dateKey(days[i].date),
+          occasion: days[i].occasion,
+          note: days[i].note,
+          look: OutfitLook(
+            itemIds: weekOutfits[i % weekOutfits.length],
+            explanation: 'Phối du lịch ngày ${i + 1} cho $destination.',
+            styleBadges: const ['Gọn nhẹ'],
+          ),
+          weather: const DailyWeather(
+            tempMinC: 18,
+            tempMaxC: 24,
+            conditionCode: 'partly_cloudy',
+            conditionVi: 'Mát mẻ',
+          ),
+        ),
+    ];
+    final itemsById = {for (final item in context.items) item.id: item};
+    final stats = recomputePackingStats(
+      days: planDays,
+      checkedItemIds: const [],
+      itemsById: itemsById,
+    );
+    return TravelPackingPlan(
+      destination: destination,
+      country: 'Việt Nam',
+      latitude: 11.9404,
+      longitude: 108.4583,
+      vibeSummary: 'Khí hậu mát mẻ tại $destination, hợp đồ layer nhẹ.',
+      dressEtiquette: 'Trang phục lịch sự khi vào đền chùa.',
+      usedLiveSearch: true,
+      sources: const [
+        DestinationSource(
+          title: 'Cẩm nang thời tiết',
+          url: 'https://example.com/guide',
+        ),
+      ],
+      concepts: concepts,
+      userNeeds: userNeeds,
+      days: planDays,
+      packedItemIds: stats.packedItemIds,
+      checkedItemIds: const [],
+      totalOutfitSlots: stats.totalOutfitSlots,
+      savedItemCount: stats.savedItemCount,
+      packingTips: const ['Mang thêm áo khoác mỏng cho buổi tối.'],
+      agentSteps: const [
+        AgentStepTrace(
+          toolName: 'search_destination_context',
+          titleVi: 'Tìm hiểu điểm đến',
+          summaryVi: 'Đã tra cứu khí hậu & văn hóa mặc.',
+          status: 'ok',
+          latencyMs: 120,
+        ),
+      ],
+      createdAt: DateTime.now(),
+    );
+  }
+
+  @override
+  Future<({WeeklyDayPlan? day, List<AgentStepTrace> agentSteps, String? notice})>
+  swapTravelDay({
+    required PlannerContext context,
+    required TravelPackingPlan plan,
+    required int dayIndex,
+  }) async {
+    travelSwapCalls.add((destination: plan.destination, dayIndex: dayIndex));
+    if (travelSwapFailure != null) throw travelSwapFailure!;
+    if (travelSwapResult != null) {
+      return (day: travelSwapResult, agentSteps: const <AgentStepTrace>[], notice: null);
+    }
+    if (swapResult != null) {
+      return (
+        day: plan.days[dayIndex].copyWith(look: swapResult),
+        agentSteps: const <AgentStepTrace>[],
+        notice: null,
+      );
+    }
+    return (
+      day: null,
+      agentSteps: const <AgentStepTrace>[],
+      notice: 'Không còn bộ mới phù hợp cho ngày này.',
+    );
   }
 }
 
@@ -671,6 +832,73 @@ class InMemoryFittingRoomRepository implements FittingRoomRepository {
       ),
     );
     _rooms[code] = bucket;
+    return room;
+  }
+
+  @override
+  Future<FittingRoom> createRoomWithOutfits({
+    required AppUser host,
+    required String title,
+    required List<PreloadedRoomOutfit> outfits,
+    bool allowGuestContribute = true,
+  }) async {
+    final validOutfits = outfits
+        .where((o) => o.garments.isNotEmpty)
+        .take(5)
+        .toList(growable: false);
+    final room = await createRoom(
+      host: host,
+      title: title,
+      allowGuestContribute: allowGuestContribute,
+    );
+    if (validOutfits.isEmpty) return room;
+
+    final bucket = _rooms[room.roomCode]!;
+    final now = DateTime.now();
+    final hostName = room.hostName;
+    final seenIds = <String>{};
+    for (final outfit in validOutfits) {
+      for (final garment in outfit.garments.take(FittingRoom.maxBoardItems)) {
+        if (!seenIds.add(garment.id)) continue;
+        bucket.rackItems.add(
+          RoomGarmentSnapshot.fromGarmentItem(
+            garment,
+            ownerUid: host.uid,
+            ownerName: hostName,
+            addedAt: now,
+          ),
+        );
+      }
+    }
+
+    bucket.looks.clear();
+    for (var i = 0; i < validOutfits.length; i++) {
+      final outfit = validOutfits[i];
+      final positioned = <RoomGarmentSnapshot>[];
+      for (final garment in outfit.garments.take(FittingRoom.maxBoardItems)) {
+        final snap = RoomGarmentSnapshot.fromGarmentItem(
+          garment,
+          ownerUid: host.uid,
+          ownerName: hostName,
+          addedAt: now,
+        );
+        positioned.add(snap.withDefaultFrameSlot(positioned));
+      }
+      final origin = RoomGarmentSnapshot.defaultFramePosition(i);
+      bucket.looks.add(
+        RoomOutfitLook(
+          id: 'look_${i + 1}',
+          title: outfit.title.trim().isEmpty ? 'Bộ #${i + 1}' : outfit.title.trim(),
+          authorUid: host.uid,
+          authorName: hostName,
+          items: positioned,
+          frameX: origin.x,
+          frameY: origin.y,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
     return room;
   }
 

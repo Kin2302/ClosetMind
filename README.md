@@ -1,9 +1,10 @@
 # ClosetMind v2 — Tủ Đồ Thông Minh, Phối Đồ AI & Phòng Thay Đồ Chung
 
-**ClosetMind v2** là ứng dụng quản lý tủ đồ & trợ lý phối đồ cá nhân hoàn chỉnh gồm:
-- **App Flutter Android (`apps/closetmind_app`):** 5 tab chuẩn Editorial Lookbook — **Tủ đồ** (tách nền on-device bằng Google ML Kit Subject Segmentation), **Lịch tuần** (lập lịch 3–7 ngày + Bản nháp trước khi lưu), **Thử đồ AI** (Before/After + consent theo từng ảnh), **Phòng chung** (Phòng thay đồ chung Realtime 2 lớp qua mã 6 ký tự / QR), và **Thống kê** (tỷ lệ khai thác 30 ngày, món bị lãng quên, *Chi phí mỗi lần mặc*).
-- **Backend `.NET 10` AI Gateway (`src/ClosetMind.Api`):** Xác thực **Firebase ID Token** (RS256), **Per-user Rate Limiting**, `confirmationToken` **HMAC-SHA256 stateless**, **FashionPlaybook.json** (tri thức thời trang + 6 `stylePreset`), **Open-Meteo** thời tiết có cache, chuỗi `ITryOnProvider` có cache SHA-256 (**Modal Serverless GPU** → **fal.ai** → **Hugging Face Space**), và ký **Cloudinary Signed Upload / Delete**.
-- **Firebase Spark Free (`firestore.rules`, `firebase.json`):** Firebase Auth (Google Sign-In & Email/Password) + Cloud Firestore Realtime.
+**ClosetMind v2** là nền tảng quản lý tủ đồ & trợ lý phối đồ cá nhân đa nền tảng gồm:
+- **App Flutter Android (`apps/closetmind_app`):** 5 tab chuẩn Editorial Lookbook — **Tủ đồ** (tách nền on-device bằng Google ML Kit Subject Segmentation), **Lịch tuần & Vali du lịch AI** (chọn dịp & ghi chú riêng từng ngày, xếp vali AI đồng bộ hai chiều thời gian thực với Web, mở nhanh Phòng chung kèm mã QR), **Thử đồ AI** (Before/After + consent theo từng ảnh), **Phòng chung** (Phòng thay đồ chung Realtime 2 lớp qua mã 6 ký tự / QR), và **Thống kê** (tỷ lệ khai thác 30 ngày, món bị lãng quên, *Chi phí mỗi lần mặc*).
+- **Web App & Landing 3D (`apps/closetmind_web`):** React + Vite + TypeScript + Motion + Three.js (`Atelier Trunk` Vali 3D & Landing tương tác), đồng bộ tài khoản Firebase Auth / Firestore / Cloudinary với App Android và kèm bảng điều hành `/admin` giám sát provider AI.
+- **Backend `.NET 10` AI Gateway (`src/ClosetMind.Api`):** Xác thực **Firebase ID Token** (RS256), **Per-user Rate Limiting**, `confirmationToken` **HMAC-SHA256 stateless**, **Microsoft.Extensions.AI** Stylist Agent (6 `AIFunction` tools), **FashionPlaybook.json** (tri thức thời trang + 6 `stylePreset`), **Open-Meteo** thời tiết có cache, chuỗi `ITryOnProvider` có cache SHA-256 (**Modal Serverless GPU** → **fal.ai** → **Hugging Face Space**), và ký **Cloudinary Signed Upload / Delete**.
+- **Firebase Spark Free (`firestore.rules`, `firebase.json`):** Firebase Auth (Google Sign-In & Email/Password), Cloud Firestore Realtime và Firebase Hosting (`https://closetmind-9980c.web.app`).
 - **Modal Serverless GPU (`modal/fashn_vton_modal.py`):** Self-host **FASHN VTON 1.5** trên GPU L4 với `scaledown_window=90`.
 
 ---
@@ -13,12 +14,13 @@
 ```text
 ClosetMind/
 ├── apps/closetmind_app/        # App Flutter Android (Material 3 Editorial Lookbook)
+├── apps/closetmind_web/        # Web App + Landing 3D + /admin (React/Vite/TS/Three.js)
 ├── src/ClosetMind.Api/         # Web API .NET 10 (Controllers / Services / Models)
-├── tests/ClosetMind.ApiChecks/ # Bộ kiểm thử tích hợp HTTP mock (255 checks)
+├── tests/ClosetMind.ApiChecks/ # Bộ kiểm thử tích hợp HTTP mock (301 checks)
 ├── modal/fashn_vton_modal.py   # Endpoint GPU FASHN VTON 1.5 trên Modal
-├── firestore.rules             # Luật bảo mật Firestore (Tủ đồ + Phòng thay đồ chung)
-├── firebase.json / .firebaserc # Cấu hình deploy Firestore Rules
-└── Dockerfile                  # Multi-stage container .NET 10 cho Google Cloud Run
+├── firestore.rules             # Luật bảo mật Firestore (Tủ đồ, Vali & Phòng chung)
+├── firebase.json / .firebaserc # Cấu hình deploy Firestore Rules & Firebase Hosting
+└── Dockerfile                  # Multi-stage container .NET 10 (Render / Cloud Run)
 ```
 
 ---
@@ -33,9 +35,12 @@ ClosetMind/
 | `POST` | `/api/outfit-suggestions` | Bearer Firebase JWT | `ai-standard` (30/phút/user) | Gợi ý 1–3 bộ phối đồ theo `FashionPlaybook` & `styleMemory` |
 | `POST` | `/api/weekly-outfits` | Bearer Firebase JWT | `ai-standard` (30/phút/user) | Lập lịch phối đồ 3–7 ngày theo thời tiết Open-Meteo |
 | `POST` | `/api/weekly-outfits/swap-day` | Bearer Firebase JWT | `ai-standard` (30/phút/user) | Đổi riêng 1 ngày trong lịch mà không lặp món liền kề |
+| `POST` | `/api/stylist-agent/travel-pack` | Bearer Firebase JWT | `ai-standard` (30/phút/user) | AI Agent xếp Vali du lịch (tra cứu điểm đến, thời tiết & đồ capsule) |
+| `POST` | `/api/stylist-agent/travel-pack/swap-day` | Bearer Firebase JWT | `ai-standard` (30/phút/user) | Đổi riêng 1 ngày trong Vali du lịch giữ ưu tiên đồ đã xếp |
 | `POST` | `/api/try-on` | Bearer Firebase JWT | `ai-tryon` (6/phút/user) | Thử đồ ảo 2D (`PersonImage`, `GarmentImage`, `Category`, `GarmentPhotoType`) |
 | `POST` | `/api/media/upload-signature` | Bearer Firebase JWT | `ai-standard` (30/phút/user) | Cấp chữ ký Signed Upload Cloudinary (`garments` hoặc `tryon-results`) |
 | `DELETE` | `/api/media` | Bearer Firebase JWT | `ai-standard` (30/phút/user) | Xóa ảnh Cloudinary (kiểm tra anti-IDOR đúng prefix `closetmind/{uid}/`) |
+| `GET` | `/api/admin/overview` | Bearer Admin JWT | `ai-standard` (30/phút/user) | Telemetry vận hành provider AI & cache cho trang `/admin` |
 
 ---
 
@@ -121,14 +126,21 @@ dotnet user-secrets set "Cloudinary:ApiSecret" "<API_SECRET>" --project src/Clos
 
 ## Kiểm thử tự động (4 mức)
 
-### 1. Backend `.NET 10` (Build + Mock `ClosetMind.ApiChecks`)
+### 1. Backend `.NET 10` (Build + Mock `ClosetMind.ApiChecks`: 301 checks)
 ```powershell
 dotnet restore ClosetMind.slnx
 dotnet build ClosetMind.slnx -c Release
 dotnet run -c Release --no-build --project tests/ClosetMind.ApiChecks
 ```
 
-### 2. App Flutter (`analyze` + `flutter test` + `apk`)
+### 2. Web App (`apps/closetmind_web`: TypeScript + Vite + Vitest 52 tests)
+```powershell
+cd apps/closetmind_web
+npm run build
+npx vitest run src
+```
+
+### 3. App Flutter (`apps/closetmind_app`: `analyze` + `flutter test` 123 tests + `apk`)
 ```powershell
 cd apps/closetmind_app
 flutter analyze
@@ -136,14 +148,18 @@ flutter test
 flutter build apk --debug
 ```
 
-### 3. Deploy Firestore Rules
+### 4. Deploy Firestore Rules & Firebase Hosting
 ```powershell
-firebase deploy --only firestore:rules --project <FIREBASE_PROJECT_ID>
+firebase deploy --only firestore:rules,hosting --project <FIREBASE_PROJECT_ID>
 ```
 
 ---
 
-## Triển khai Modal Serverless GPU & Google Cloud Run
+## Triển khai Production (Free Tier) & Dự phòng Google Cloud Run
+
+- **Backend `.NET 10` (Render Free Tier Docker):** `https://closetmind-jkn9.onrender.com`
+- **Web App (Firebase Hosting Spark Free):** `https://closetmind-9980c.web.app`
+- **Virtual Try-On GPU:** Modal Serverless GPU (`FASHN VTON 1.5` trên L4, scale-to-zero)
 
 ### Modal Serverless GPU (`FASHN VTON 1.5`)
 ```powershell

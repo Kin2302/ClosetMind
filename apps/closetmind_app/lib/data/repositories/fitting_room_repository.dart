@@ -21,6 +21,13 @@ abstract class FittingRoomRepository {
     required bool allowGuestContribute,
   });
 
+  Future<FittingRoom> createRoomWithOutfits({
+    required AppUser host,
+    required String title,
+    required List<PreloadedRoomOutfit> outfits,
+    bool allowGuestContribute = true,
+  });
+
   Future<FittingRoom> joinRoom({
     required String roomCode,
     required AppUser user,
@@ -265,6 +272,109 @@ class FirestoreFittingRoomRepository implements FittingRoomRepository {
     throw const FittingRoomException(
       'Không thể tạo mã phòng lúc này. Vui lòng thử lại.',
     );
+  }
+
+  @override
+  Future<FittingRoom> createRoomWithOutfits({
+    required AppUser host,
+    required String title,
+    required List<PreloadedRoomOutfit> outfits,
+    bool allowGuestContribute = true,
+  }) async {
+    final validOutfits = outfits
+        .where((o) => o.garments.isNotEmpty)
+        .take(5)
+        .toList(growable: false);
+    final room = await createRoom(
+      host: host,
+      title: title,
+      allowGuestContribute: allowGuestContribute,
+    );
+    if (validOutfits.isEmpty) return room;
+
+    final now = DateTime.now();
+    final hostName = _safeName(host);
+    final uniqueGarments = <String, RoomGarmentSnapshot>{};
+    for (final outfit in validOutfits) {
+      for (final garment in outfit.garments.take(FittingRoom.maxBoardItems)) {
+        uniqueGarments.putIfAbsent(
+          garment.id,
+          () => RoomGarmentSnapshot.fromGarmentItem(
+            garment,
+            ownerUid: host.uid,
+            ownerName: hostName,
+            addedAt: now,
+          ),
+        );
+      }
+    }
+
+    if (uniqueGarments.isNotEmpty) {
+      final rackBatch = _firestore.batch();
+      for (final snap in uniqueGarments.values) {
+        rackBatch.set(_rackCol(room.roomCode).doc(snap.entryId), snap.toRackMap());
+      }
+      await rackBatch.commit();
+    }
+
+    for (var i = 0; i < validOutfits.length; i++) {
+      final outfit = validOutfits[i];
+      final trimmedTitle = outfit.title.trim();
+      final fallbackTitle = 'Bộ #${i + 1}';
+      final baseTitle = trimmedTitle.isEmpty ? fallbackTitle : trimmedTitle;
+      final safeLookTitle =
+          baseTitle.length > 40 ? baseTitle.substring(0, 40) : baseTitle;
+
+      final positionedItems = <RoomGarmentSnapshot>[];
+      for (final garment in outfit.garments.take(FittingRoom.maxBoardItems)) {
+        final snap = RoomGarmentSnapshot.fromGarmentItem(
+          garment,
+          ownerUid: host.uid,
+          ownerName: hostName,
+          addedAt: now,
+        );
+        positionedItems.add(snap.withDefaultFrameSlot(positionedItems));
+      }
+
+      final origin = RoomGarmentSnapshot.defaultFramePosition(i);
+      final lookId = 'look_${i + 1}';
+      final itemsPayload = [
+        for (final item in positionedItems) item.toBoardMap(),
+      ];
+
+      if (i == 0) {
+        await _looksCol(room.roomCode).doc('look_1').update({
+          'title': safeLookTitle,
+          'frameX': origin.x,
+          'frameY': origin.y,
+          'items': itemsPayload,
+          'updatedAt': Timestamp.fromDate(now),
+        });
+        continue;
+      }
+
+      final emptyLook = RoomOutfitLook(
+        id: lookId,
+        title: safeLookTitle,
+        authorUid: host.uid,
+        authorName: hostName,
+        items: const [],
+        tryOnPreview: null,
+        frameX: origin.x,
+        frameY: origin.y,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await _looksCol(room.roomCode).doc(lookId).set(emptyLook.toMap());
+      if (itemsPayload.isNotEmpty) {
+        await _looksCol(room.roomCode).doc(lookId).update({
+          'items': itemsPayload,
+          'updatedAt': Timestamp.fromDate(now),
+        });
+      }
+    }
+
+    return room;
   }
 
   @override

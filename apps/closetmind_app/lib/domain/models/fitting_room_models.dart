@@ -129,6 +129,27 @@ class RoomGarmentSnapshot {
   }
 
   /// Computes a clean anatomical default slot inside an Outfit Frame (0.0..1.0).
+  static ({double x, double y}) defaultFramePosition(int index) {
+    final safeIdx = max(0, index);
+    return (
+      x: 120.0 + (safeIdx % 3) * 356.0,
+      y: 110.0 + (safeIdx ~/ 3) * 520.0,
+    );
+  }
+
+  RoomGarmentSnapshot withDefaultFrameSlot(
+    List<RoomGarmentSnapshot> existing,
+  ) {
+    if (posX != null && posY != null) return this;
+    final slot = defaultFrameSlotFor(category, existing: existing);
+    return copyWith(
+      posX: slot.posX,
+      posY: slot.posY,
+      scale: scale ?? slot.scale,
+      zIndex: zIndex ?? slot.zIndex,
+    );
+  }
+
   static CanvasStickerLayout defaultFrameSlotFor(
     String category, {
     List<RoomGarmentSnapshot> existing = const [],
@@ -431,6 +452,17 @@ class RoomOutfitLook {
       updatedAt: _readTimestamp(map['updatedAt']) ?? DateTime.now(),
     );
   }
+}
+
+@immutable
+class PreloadedRoomOutfit {
+  const PreloadedRoomOutfit({
+    required this.title,
+    required this.garments,
+  });
+
+  final String title;
+  final List<GarmentItem> garments;
 }
 
 @immutable

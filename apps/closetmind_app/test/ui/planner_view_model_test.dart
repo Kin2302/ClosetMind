@@ -2,6 +2,7 @@ import 'package:closetmind_app/data/services/closet_api_client.dart';
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/domain/models/garment_item.dart';
 import 'package:closetmind_app/domain/models/planner_models.dart';
+import 'package:closetmind_app/domain/models/travel_packing_models.dart';
 import 'package:closetmind_app/ui/features/planner/view_models/planner_view_model.dart';
 import 'package:closetmind_app/ui/features/try_on/view_models/try_on_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -501,6 +502,92 @@ void main() {
       final ok = tryOnVm.selectOutfitByIds([_shirt, _chinos, _sneakers]);
       expect(ok, isTrue);
       expect(tryOnVm.selectedGarments.map((e) => e.id), containsAll([_shirt, _chinos]));
+    });
+  });
+
+  group('Per-day overrides & Travel Packing', () {
+    test('setDayOverride gửi đúng dịp và ghi chú riêng từng ngày khi generateWeek', () async {
+      final s = await _setup();
+      s.vm.setDayCount(3);
+      s.vm.setDayOverride(0, occasion: 'work', note: 'Họp đầu tuần');
+      s.vm.setDayOverride(1, occasion: 'party', note: 'Tiệc tối');
+      await s.vm.generateWeek(now: DateTime(2026, 12, 8));
+
+      expect(s.service.lastDays, hasLength(3));
+      expect(s.service.lastDays![0].occasion, 'work');
+      expect(s.service.lastDays![0].note, 'Họp đầu tuần');
+      expect(s.service.lastDays![1].occasion, 'party');
+      expect(s.service.lastDays![1].note, 'Tiệc tối');
+    });
+
+    test('generateTravelPack, swapTravelDay, optimistic check & rollback, inline edit và detachRealtime', () async {
+      final s = await _setup();
+      s.vm.setMode(PlannerMode.travel);
+      s.vm.setTravelDestination('Đà Lạt');
+      s.vm.setTravelDayCount(3);
+      await s.vm.generateTravelPack(now: DateTime(2026, 12, 8));
+
+      expect(s.vm.travelPlan, isNotNull);
+      expect(s.vm.travelPlan!.destination, 'Đà Lạt');
+      expect(s.repo.savePackingCalls, 1);
+
+      final firstItem = s.vm.travelPlan!.packedItemIds.first;
+      await s.vm.toggleTravelCheckedItem(firstItem);
+      expect(s.vm.travelPlan!.checkedItemIds, contains(firstItem));
+
+      // Lỗi mạng -> hoàn lại trạng thái tích đồ cũ.
+      s.repo.failPackingMutation = true;
+      await s.vm.toggleTravelCheckedItem(firstItem);
+      expect(s.vm.travelPlan!.checkedItemIds, contains(firstItem));
+      expect(s.vm.errorMessage, isNotNull);
+      s.repo.failPackingMutation = false;
+
+      // Đổi riêng 1 ngày trong vali.
+      s.service.travelSwapResult = const WeeklyDayPlan(
+        date: '2026-12-08',
+        occasion: 'casual',
+        look: OutfitLook(
+          itemIds: [_shirt, _chinos],
+          explanation: 'Bộ mới',
+        ),
+      );
+      await s.vm.swapTravelDay(0);
+      expect(s.vm.travelPlan!.days[0].itemIds, [_shirt, _chinos]);
+
+      // Inline edit trong chế độ Vali du lịch cập nhật lại danh sách đồ cần xếp.
+      s.vm.startEditingGarment(_shirt);
+      s.vm.replaceGarmentInSelectedDay(_shirt, _tee);
+      expect(await s.vm.finishInlineEdit(), isTrue);
+      expect(s.vm.travelPlan!.days[0].itemIds, [_tee, _chinos]);
+      expect(s.vm.travelPlan!.packedItemIds, contains(_tee));
+
+      // buildRoomOutfitsForCurrentMode tạo danh sách tối đa 5 bộ.
+      final roomOutfits = s.vm.buildRoomOutfitsForCurrentMode();
+      expect(roomOutfits.length, 3);
+
+      // Stream realtime từ Web cập nhật xuống Android và dừng khi detachRealtime.
+      s.repo.pushPackingPlan(
+        TravelPackingPlan(
+          destination: 'Hội An',
+          days: s.vm.travelPlan!.days,
+          packedItemIds: s.vm.travelPlan!.packedItemIds,
+          createdAt: DateTime(2026, 12, 8),
+        ),
+      );
+      await pumpEventQueue();
+      expect(s.vm.travelPlan!.destination, 'Hội An');
+
+      await s.vm.detachRealtime();
+      s.repo.pushPackingPlan(
+        TravelPackingPlan(
+          destination: 'Sa Pa',
+          days: s.vm.travelPlan!.days,
+          packedItemIds: s.vm.travelPlan!.packedItemIds,
+          createdAt: DateTime(2026, 12, 8),
+        ),
+      );
+      await pumpEventQueue();
+      expect(s.vm.travelPlan!.destination, 'Hội An');
     });
   });
 }

@@ -18,6 +18,7 @@ class PlannerConfigSheet extends StatefulWidget {
 
 class _PlannerConfigSheetState extends State<PlannerConfigSheet> {
   late final TextEditingController _noteController;
+  bool _perDayExpanded = false;
 
   @override
   void initState() {
@@ -95,12 +96,16 @@ class _PlannerConfigSheetState extends State<PlannerConfigSheet> {
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
               Row(
                 children: [
                   Expanded(
@@ -192,8 +197,19 @@ class _PlannerConfigSheetState extends State<PlannerConfigSheet> {
                   hintText: 'Ví dụ: tuần này có buổi thuyết trình',
                 ),
               ),
-              const SizedBox(height: 10),
-              TactileButton(
+              const SizedBox(height: 6),
+              _WeeklyPerDayOverrideSection(
+                expanded: _perDayExpanded,
+                onToggle: () => setState(() => _perDayExpanded = !_perDayExpanded),
+                vm: vm,
+              ),
+            ],
+          ),
+        ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: TactileButton(
                 key: const Key('generate_week_button'),
                 label: vm.plan == null ? 'Tạo lịch tuần' : 'Tạo lại lịch tuần',
                 icon: const Icon(Icons.calendar_month_outlined),
@@ -206,9 +222,178 @@ class _PlannerConfigSheetState extends State<PlannerConfigSheet> {
                         vm.generateWeek();
                       },
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeklyPerDayOverrideSection extends StatelessWidget {
+  const _WeeklyPerDayOverrideSection({
+    required this.expanded,
+    required this.onToggle,
+    required this.vm,
+  });
+
+  final bool expanded;
+  final VoidCallback onToggle;
+  final PlannerViewModel vm;
+
+  static const _shortWeekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+    final today = DateTime.now();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.softStone.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.hairlineSand),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            key: const Key('weekly_per_day_toggle'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Tùy chỉnh riêng từng ngày',
+                          style: textTheme.titleSmall,
+                        ),
+                        Text(
+                          'Chọn dịp mặc hoặc ghi chú riêng cho ngày đặc biệt',
+                          style: textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: colors.warmUmber,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            Divider(height: 1, color: colors.hairlineSand),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              child: Column(
+                children: [
+                  for (var i = 0; i < vm.dayCount; i++) ...[
+                    if (i > 0) const SizedBox(height: 10),
+                    _PerDayOverrideRow(
+                      dayIndex: i,
+                      dateLabel: () {
+                        final dt = DateTime(
+                          today.year,
+                          today.month,
+                          today.day + i,
+                        );
+                        final wd = _shortWeekdays[dt.weekday - 1];
+                        return 'Ngày ${i + 1} · $wd ${dt.day}/${dt.month}';
+                      }(),
+                      dayOverride: vm.dayOverrides[i],
+                      onOccasionChanged: (occ) =>
+                          vm.setDayOverride(i, occasion: occ),
+                      onNoteChanged: (note) => vm.setDayOverride(i, note: note),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PerDayOverrideRow extends StatelessWidget {
+  const _PerDayOverrideRow({
+    required this.dayIndex,
+    required this.dateLabel,
+    required this.dayOverride,
+    required this.onOccasionChanged,
+    required this.onNoteChanged,
+  });
+
+  final int dayIndex;
+  final String dateLabel;
+  final PlannerDayOverride dayOverride;
+  final ValueChanged<String> onOccasionChanged;
+  final ValueChanged<String> onNoteChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: colors.canvas,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colors.hairlineSand),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(dateLabel, style: textTheme.labelLarge)),
+              DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  key: Key('weekly_day_occasion_$dayIndex'),
+                  value: WardrobeCatalog.occasionLabels.containsKey(
+                    dayOverride.occasion,
+                  )
+                      ? dayOverride.occasion
+                      : 'casual',
+                  isDense: true,
+                  items: [
+                    for (final entry in WardrobeCatalog.occasionLabels.entries)
+                      DropdownMenuItem<String>(
+                        value: entry.key,
+                        child: Text(entry.value, style: textTheme.bodySmall),
+                      ),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) onOccasionChanged(val);
+                  },
+                ),
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 6),
+          TextFormField(
+            key: Key('weekly_day_note_$dayIndex'),
+            initialValue: dayOverride.note,
+            maxLength: 120,
+            onChanged: onNoteChanged,
+            decoration: const InputDecoration(
+              isDense: true,
+              counterText: '',
+              hintText: 'Ghi chú riêng (VD: gặp khách hàng, tiệc tối...)',
+            ),
+          ),
+        ],
       ),
     );
   }

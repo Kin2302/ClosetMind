@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../../../domain/models/fitting_room_models.dart';
+import '../../../core/theme/atelier_motion.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/theme/closet_typography.dart';
 import '../../../core/widgets/tactile_button.dart';
@@ -760,7 +761,7 @@ class _MoodboardCanvasState extends State<MoodboardCanvas> {
   }
 }
 
-class _OutfitFrameNode extends StatelessWidget {
+class _OutfitFrameNode extends StatefulWidget {
   const _OutfitFrameNode({
     required this.look,
     required this.isActive,
@@ -844,9 +845,52 @@ class _OutfitFrameNode extends StatelessWidget {
   final VoidCallback? onDeleteLook;
 
   @override
+  State<_OutfitFrameNode> createState() => _OutfitFrameNodeState();
+}
+
+class _OutfitFrameNodeState extends State<_OutfitFrameNode> {
+  String? _burstEmoji;
+  int _burstSeq = 0;
+
+  void _handleVoteTap(String reaction) {
+    if (widget.myReaction != reaction) {
+      AtelierHaptics.light();
+      setState(() {
+        _burstEmoji = reaction == 'heart' ? '❤️' : '🔥';
+        _burstSeq++;
+      });
+    } else {
+      AtelierHaptics.selection();
+    }
+    widget.onVote(reaction);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final look = widget.look;
+    final isActive = widget.isActive;
+    final isLeading = widget.isLeading;
+    final isDropHovered = widget.isDropHovered;
+    final isHost = widget.isHost;
+    final isRoomOpen = widget.isRoomOpen;
+    final canDelete = widget.canDelete;
+    final heartCount = widget.heartCount;
+    final fireCount = widget.fireCount;
+    final myReaction = widget.myReaction;
+    final commentCount = widget.commentCount;
+    final mode = widget.mode;
+    final onSelectFrame = widget.onSelectFrame;
+    final onModeChanged = widget.onModeChanged;
+    final onHeaderDragStart = widget.onHeaderDragStart;
+    final onHeaderDragUpdate = widget.onHeaderDragUpdate;
+    final onHeaderDragEnd = widget.onHeaderDragEnd;
+    final onOpenComments = widget.onOpenComments;
+    final onOpenTryOn = widget.onOpenTryOn;
+    final onDeleteLook = widget.onDeleteLook;
+
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     final sortedItems = [...look.items]
       ..sort((a, b) => (a.zIndex ?? 0).compareTo(b.zIndex ?? 0));
@@ -855,7 +899,10 @@ class _OutfitFrameNode extends StatelessWidget {
         ? colors.terracotta
         : (isLeading || isActive ? colors.terracotta : colors.hairlineSand);
 
-    return Column(
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -864,10 +911,10 @@ class _OutfitFrameNode extends StatelessWidget {
           excludeFromSemantics: true,
           behavior: HitTestBehavior.opaque,
           onTap: onSelectFrame,
-          onPanStart: onHeaderDragStart != null ? (_) => onHeaderDragStart!() : null,
+          onPanStart: onHeaderDragStart != null ? (_) => onHeaderDragStart() : null,
           onPanUpdate:
-              onHeaderDragUpdate != null ? (d) => onHeaderDragUpdate!(d.delta) : null,
-          onPanEnd: onHeaderDragEnd != null ? (_) => onHeaderDragEnd!() : null,
+              onHeaderDragUpdate != null ? (d) => onHeaderDragUpdate(d.delta) : null,
+          onPanEnd: onHeaderDragEnd != null ? (_) => onHeaderDragEnd() : null,
           child: SizedBox(
             height: kOutfitFrameHeaderHeight,
             child: Row(
@@ -980,7 +1027,7 @@ class _OutfitFrameNode extends StatelessWidget {
                 label: '❤️ $heartCount',
                 semanticLabel: 'Thích ${look.title} ($heartCount)',
                 selected: myReaction == 'heart',
-                onTap: isRoomOpen ? () => onVote('heart') : null,
+                onTap: isRoomOpen ? () => _handleVoteTap('heart') : null,
               ),
               const SizedBox(width: 4),
               _FramePillButton(
@@ -988,7 +1035,7 @@ class _OutfitFrameNode extends StatelessWidget {
                 label: '🔥 $fireCount',
                 semanticLabel: 'Chất ${look.title} ($fireCount)',
                 selected: myReaction == 'fire',
-                onTap: isRoomOpen ? () => onVote('fire') : null,
+                onTap: isRoomOpen ? () => _handleVoteTap('fire') : null,
               ),
               const SizedBox(width: 4),
               _FramePillButton(
@@ -1015,6 +1062,19 @@ class _OutfitFrameNode extends StatelessWidget {
           ),
         ),
       ],
+    ),
+        if (!disableAnimations && _burstEmoji != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: _ReactionBurstLayer(
+                  emoji: _burstEmoji!,
+                  burstSeq: _burstSeq,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1039,13 +1099,13 @@ class _OutfitFrameNode extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Kéo thả hoặc chạm đồ\nđể phối vào ${look.title}',
+                'Kéo thả hoặc chạm đồ\nđể phối vào ${widget.look.title}',
                 textAlign: TextAlign.center,
                 style: textTheme.bodySmall?.copyWith(color: colors.warmUmber),
               ),
               const SizedBox(height: 4),
               Text(
-                'Phối bởi ${look.authorName} · 0/${FittingRoom.maxBoardItems} món',
+                'Phối bởi ${widget.look.authorName} · 0/${FittingRoom.maxBoardItems} món',
                 style: ClosetTypography.tabular(
                   textTheme.labelSmall?.copyWith(color: colors.warmUmber),
                 ),
@@ -1072,7 +1132,7 @@ class _OutfitFrameNode extends StatelessWidget {
           ),
         ),
         for (final item in sortedItems)
-          if (draggingEntryId != item.entryId)
+          if (widget.draggingEntryId != item.entryId)
             _buildStickerInsideFrame(context, item),
       ],
     );
@@ -1084,16 +1144,16 @@ class _OutfitFrameNode extends StatelessWidget {
   ) {
     final slot = RoomGarmentSnapshot.defaultFrameSlotFor(
       item.category,
-      existing: look.items,
+      existing: widget.look.items,
     );
     final normX = (item.posX ?? slot.posX).clamp(0.08, 0.92);
     final normY = (item.posY ?? slot.posY).clamp(0.08, 0.92);
-    final keyId = '${look.id}_${item.entryId}';
-    final scale = resizingStickerKey == keyId && resizingScale != null
-        ? resizingScale!
+    final keyId = '${widget.look.id}_${item.entryId}';
+    final scale = widget.resizingStickerKey == keyId && widget.resizingScale != null
+        ? widget.resizingScale!
         : (item.scale ?? slot.scale);
     final size = 108.0 * scale;
-    final isSelected = selectedEntryId == item.entryId;
+    final isSelected = widget.selectedEntryId == item.entryId;
 
     return Positioned(
       left: normX * kOutfitFrameWidth - size / 2,
@@ -1102,18 +1162,18 @@ class _OutfitFrameNode extends StatelessWidget {
         garment: item,
         size: size,
         selected: isSelected,
-        canEdit: isRoomOpen,
-        onTap: () => onSelectSticker(item.entryId),
-        onDragStart: () => onStickerDragStart(item),
-        onDragUpdate: onStickerDragUpdate,
-        onDragEnd: () => onStickerDragEnd(item),
-        onResizeStart: () => onResizeStart(item),
-        onResizeUpdate: onResizeUpdate,
-        onResizeEnd: () => onResizeEnd(item),
-        onBringToFront: () => onBringToFront(item.entryId),
-        onSecondaryMove: () => onMoveToScratchpad(item),
+        canEdit: widget.isRoomOpen,
+        onTap: () => widget.onSelectSticker(item.entryId),
+        onDragStart: () => widget.onStickerDragStart(item),
+        onDragUpdate: widget.onStickerDragUpdate,
+        onDragEnd: () => widget.onStickerDragEnd(item),
+        onResizeStart: () => widget.onResizeStart(item),
+        onResizeUpdate: widget.onResizeUpdate,
+        onResizeEnd: () => widget.onResizeEnd(item),
+        onBringToFront: () => widget.onBringToFront(item.entryId),
+        onSecondaryMove: () => widget.onMoveToScratchpad(item),
         secondaryMoveLabel: 'Ra nháp',
-        onRemove: () => onRemoveItem(item.entryId),
+        onRemove: () => widget.onRemoveItem(item.entryId),
       ),
     );
   }
@@ -1121,7 +1181,7 @@ class _OutfitFrameNode extends StatelessWidget {
   Widget _buildAiBody(BuildContext context) {
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
-    final preview = look.tryOnPreview;
+    final preview = widget.look.tryOnPreview;
 
     if (preview == null) {
       return Center(
@@ -1137,19 +1197,19 @@ class _OutfitFrameNode extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                isHost
-                    ? 'Chưa có ảnh mặc thử AI cho ${look.title}'
-                    : 'Chưa có ảnh mặc thử AI cho ${look.title}.\nChỉ chủ phòng mới chiếu ảnh AI lên khung này — bạn vẫn có thể bấm "Thử riêng" bên dưới.',
+                widget.isHost
+                    ? 'Chưa có ảnh mặc thử AI cho ${widget.look.title}'
+                    : 'Chưa có ảnh mặc thử AI cho ${widget.look.title}.\nChỉ chủ phòng mới chiếu ảnh AI lên khung này — bạn vẫn có thể bấm "Thử riêng" bên dưới.',
                 textAlign: TextAlign.center,
                 style: textTheme.bodySmall?.copyWith(color: colors.warmUmber),
               ),
-              if (isHost && isRoomOpen) ...[
+              if (widget.isHost && widget.isRoomOpen) ...[
                 const SizedBox(height: 12),
                 TactileButton(
                   label: 'Mặc thử ngay',
                   icon: const Icon(Icons.auto_awesome_rounded, size: 16),
                   variant: ClosetButtonVariant.aiAccent,
-                  onPressed: onOpenTryOn,
+                  onPressed: widget.onOpenTryOn,
                 ),
               ],
             ],
@@ -1176,7 +1236,7 @@ class _OutfitFrameNode extends StatelessWidget {
                   ),
                 ),
               ),
-              if (fromCache)
+              if (widget.fromCache)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
@@ -1185,11 +1245,11 @@ class _OutfitFrameNode extends StatelessWidget {
                   ),
                   child: Text('Cache', style: textTheme.labelSmall),
                 ),
-              if (isHost && onClearTryOn != null)
+              if (widget.isHost && widget.onClearTryOn != null)
                 IconButton(
                   tooltip: 'Gỡ ảnh thử đồ',
                   constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                  onPressed: onClearTryOn,
+                  onPressed: widget.onClearTryOn,
                   icon: Icon(
                     Icons.delete_outline_rounded,
                     size: 18,
@@ -1202,14 +1262,14 @@ class _OutfitFrameNode extends StatelessWidget {
           Expanded(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: localBeforeBytes != null && localResultBytes != null
+              child: widget.localBeforeBytes != null && widget.localResultBytes != null
                   ? BeforeAfterSlider(
-                      beforeBytes: localBeforeBytes!,
-                      afterBytes: localResultBytes!,
+                      beforeBytes: widget.localBeforeBytes!,
+                      afterBytes: widget.localResultBytes!,
                     )
                   : Image.network(
                       preview.resultImageUrl,
-                      semanticLabel: 'Ảnh mặc thử AI ${look.title}',
+                      semanticLabel: 'Ảnh mặc thử AI ${widget.look.title}',
                       fit: BoxFit.contain,
                       errorBuilder: (_, _, _) => Center(
                         child: Text(
@@ -1566,50 +1626,146 @@ class _FramePillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       button: true,
       enabled: onTap != null,
       selected: selected,
       label: semanticLabel,
-      child: Material(
-        color: selected ? colors.terracottaWash : colors.canvas,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: selected ? colors.terracotta : colors.hairlineSand,
+      child: AnimatedScale(
+        scale: selected ? 1.04 : 1.0,
+        duration: disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 160),
+        curve: AtelierMotion.easeOut,
+        child: Material(
+          color: selected ? colors.terracottaWash : colors.canvas,
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: selected ? colors.terracotta : colors.hairlineSand,
+            ),
           ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ExcludeSemantics(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 7),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (icon != null) ...[
-                      Icon(icon, size: 15, color: colors.charcoalInk),
-                      const SizedBox(width: 4),
-                    ],
-                    Text(
-                      label,
-                      style: ClosetTypography.tabular(
-                        textTheme.labelMedium?.copyWith(
-                          color: selected
-                              ? colors.deepTerracottaInk
-                              : colors.charcoalInk,
-                          fontWeight: FontWeight.w600,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: ExcludeSemantics(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (icon != null) ...[
+                        Icon(icon, size: 15, color: colors.charcoalInk),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        label,
+                        style: ClosetTypography.tabular(
+                          textTheme.labelMedium?.copyWith(
+                            color: selected
+                                ? colors.deepTerracottaInk
+                                : colors.charcoalInk,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReactionBurstLayer extends StatefulWidget {
+  const _ReactionBurstLayer({
+    required this.emoji,
+    required this.burstSeq,
+  });
+
+  final String emoji;
+  final int burstSeq;
+
+  @override
+  State<_ReactionBurstLayer> createState() => _ReactionBurstLayerState();
+}
+
+class _ReactionBurstLayerState extends State<_ReactionBurstLayer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    )..forward(from: 0.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ReactionBurstLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.burstSeq != oldWidget.burstSeq) {
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        if (_controller.isDismissed || _controller.isCompleted) {
+          return const SizedBox.shrink();
+        }
+        final t = _controller.value;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            _particle(t, startX: 44, dx: -14, delay: 0.0, size: 22),
+            _particle(t, startX: 74, dx: 12, delay: 0.10, size: 24),
+            _particle(t, startX: 58, dx: 2, delay: 0.18, size: 18),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _particle(
+    double t, {
+    required double startX,
+    required double dx,
+    required double delay,
+    required double size,
+  }) {
+    final local = ((t - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+    if (local <= 0.0 || local >= 1.0) return const SizedBox.shrink();
+    final eased = AtelierMotion.easeOut.transform(local);
+    final opacity = (local < 0.25 ? local / 0.25 : 1.0 - ((local - 0.25) / 0.75))
+        .clamp(0.0, 1.0);
+    final scale = 0.65 + 0.45 * math.sin(local * math.pi);
+    return Positioned(
+      left: startX + dx * eased,
+      bottom: 48 + 92 * eased,
+      child: Opacity(
+        opacity: opacity,
+        child: Transform.scale(
+          scale: scale,
+          child: Text(widget.emoji, style: TextStyle(fontSize: size)),
         ),
       ),
     );

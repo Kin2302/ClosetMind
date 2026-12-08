@@ -40,6 +40,7 @@ void main() {
       InMemoryPlannerRepository repo,
       FakeOutfitPlannerService service,
       InMemoryWardrobeRepository wardrobe,
+      InMemoryFittingRoomRepository fittingRoomRepo,
     })
   >
   pumpPlanner(
@@ -66,9 +67,11 @@ void main() {
     );
     final repo = InMemoryPlannerRepository();
     final service = customService ?? FakeOutfitPlannerService();
+    final fittingRoomRepo = InMemoryFittingRoomRepository();
     addTearDown(() {
       auth.dispose();
       wardrobe.dispose();
+      repo.dispose();
     });
 
     await tester.pumpWidget(
@@ -78,12 +81,18 @@ void main() {
         weatherClient: FakeWeatherClient(),
         plannerRepository: repo,
         plannerService: service,
+        fittingRoomRepository: fittingRoomRepo,
       ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Lịch tuần'));
     await tester.pumpAndSettle();
-    return (repo: repo, service: service, wardrobe: wardrobe);
+    return (
+      repo: repo,
+      service: service,
+      wardrobe: wardrobe,
+      fittingRoomRepo: fittingRoomRepo,
+    );
   }
 
   testWidgets('Tủ chưa đủ đồ: hướng dẫn thêm đồ thay vì cho tạo lịch', (
@@ -256,4 +265,52 @@ void main() {
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     handle.dispose();
   });
+
+  testWidgets(
+    'Vali du lịch AI: chuyển tab, cẩm nang + quy trình AI, tích xếp đồ & mở Phòng chung kèm mã QR',
+    (tester) async {
+      final env = await pumpPlanner(tester);
+      // Mở mục gấp gọn tùy chỉnh riêng từng ngày trong cấu hình tuần.
+      await tapKey(tester, 'weekly_per_day_toggle');
+      expect(find.byKey(const Key('weekly_day_occasion_0')), findsOneWidget);
+      expect(find.byKey(const Key('weekly_day_note_0')), findsOneWidget);
+
+      // Đóng sheet cấu hình tuần tự mở.
+      Navigator.of(tester.element(find.text('Cấu hình lịch tuần'))).pop();
+      await tester.pumpAndSettle();
+
+      await tapKey(tester, 'planner_mode_travel');
+      expect(find.byKey(const Key('empty_open_travel_config_button')), findsOneWidget);
+
+      await tapKey(tester, 'empty_open_travel_config_button');
+      expect(find.text('Thiết lập Vali Du lịch'), findsOneWidget);
+
+      await tapKey(tester, 'generate_travel_pack_button');
+      expect(env.service.travelPackCalls, hasLength(1));
+      expect(find.byKey(const Key('travel_postcard_card')), findsOneWidget);
+
+      // Mở phần gấp gọn quy trình AI trong Cẩm nang.
+      await tapKey(tester, 'travel_agent_trace_toggle');
+      expect(find.textContaining('Tìm hiểu điểm đến'), findsOneWidget);
+
+      // Chuyển sang Lịch ngày và thấy thẻ phối đồ.
+      await tapKey(tester, 'travel_tab_days');
+      expect(find.byKey(const Key('travel_swap_day_button')), findsOneWidget);
+
+      // Chuyển sang Xếp đồ và tích 1 món.
+      await tapKey(tester, 'travel_tab_packing');
+      final firstId = env.repo.packingPlan!.packedItemIds.first;
+      await tapKey(tester, 'packing_item_$firstId');
+      expect(env.repo.packingPlan!.checkedItemIds, contains(firstId));
+
+      final travelHandle = tester.ensureSemantics();
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      travelHandle.dispose();
+
+      // Bấm Mời bạn duyệt đồ -> chuyển sang Phòng chung và tự mở sheet Mã QR.
+      await tapKey(tester, 'travel_open_room_button');
+      expect(find.text('Mời bạn vào phòng'), findsOneWidget);
+    },
+  );
 }

@@ -1,5 +1,6 @@
 import '../../domain/models/garment_item.dart';
 import '../../domain/models/planner_models.dart';
+import '../../domain/models/travel_packing_models.dart';
 import 'closet_api_client.dart';
 
 /// Dữ liệu chung gửi kèm mọi yêu cầu phối đồ.
@@ -80,6 +81,21 @@ abstract class OutfitPlannerService {
     String? confirmationToken,
     required List<List<String>> excluded,
   });
+
+  Future<TravelPackingPlan> generateTravelPack({
+    required PlannerContext context,
+    required String destination,
+    required List<WeeklyDayRequest> days,
+    required List<String> concepts,
+    String? userNeeds,
+  });
+
+  Future<({WeeklyDayPlan? day, List<AgentStepTrace> agentSteps, String? notice})>
+  swapTravelDay({
+    required PlannerContext context,
+    required TravelPackingPlan plan,
+    required int dayIndex,
+  });
 }
 
 class ApiOutfitPlannerService implements OutfitPlannerService {
@@ -89,6 +105,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
 
   // Groq phía Backend chờ tối đa 60 giây nên app chờ lâu hơn một chút.
   static const Duration _aiTimeout = Duration(seconds: 65);
+  static const Duration _travelTimeout = Duration(seconds: 75);
 
   Map<String, dynamic>? _location(PlannerContext context) {
     final city = context.location;
@@ -204,5 +221,143 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
           if (entry is Map<String, dynamic>) OutfitLook.fromJson(entry),
     ];
     return (outfits: outfits, notice: response['notice'] as String?);
+  }
+
+  @override
+  Future<TravelPackingPlan> generateTravelPack({
+    required PlannerContext context,
+    required String destination,
+    required List<WeeklyDayRequest> days,
+    required List<String> concepts,
+    String? userNeeds,
+  }) async {
+    final cleanDest = destination.trim();
+    final safeDest = cleanDest.length > 120
+        ? cleanDest.substring(0, 120)
+        : cleanDest;
+    final cleanConcepts = concepts
+        .map((c) => c.trim())
+        .where((c) => c.isNotEmpty)
+        .take(kMaxPackingConcepts)
+        .toList(growable: false);
+    final cleanNeeds = (userNeeds ?? '').trim();
+    final safeNeeds = cleanNeeds.length > 240
+        ? cleanNeeds.substring(0, 240)
+        : cleanNeeds;
+
+    final response = await _api.postJson(
+      '/api/stylist-agent/travel-pack',
+      {
+        'destination': safeDest,
+        'days': [for (final day in days) day.toJson()],
+        'concepts': cleanConcepts,
+        if (safeNeeds.isNotEmpty) 'userNeeds': safeNeeds,
+        ...context.toJson(),
+      },
+      timeout: _travelTimeout,
+    );
+
+    final notesByDate = {for (final day in days) dateKey(day.date): day.note};
+    return TravelPackingPlan.fromBackendJson(
+      response,
+      fallbackDestination: safeDest,
+      concepts: cleanConcepts,
+      userNeeds: safeNeeds.isEmpty ? null : safeNeeds,
+      notesByDate: notesByDate,
+    );
+  }
+
+  @override
+  Future<({WeeklyDayPlan? day, List<AgentStepTrace> agentSteps, String? notice})>
+  swapTravelDay({
+    required PlannerContext context,
+    required TravelPackingPlan plan,
+    required int dayIndex,
+  }) async {
+    final target = plan.days[dayIndex];
+    final validIds = context.itemIds;
+    final currentItemIds = target.itemIds
+        .where(validIds.contains)
+        .toList(growable: false);
+    final preferredPackedItemIds = plan.packedItemIds
+        .where(validIds.contains)
+        .take(30)
+        .toList(growable: false);
+    final excludedOutfits = target.skippedOutfits
+        .map((ids) => ids.where(validIds.contains).toList(growable: false))
+        .where((ids) => ids.length >= 2)
+        .take(WeeklyDayPlan.maxSkipped)
+        .toList(growable: false);
+
+    List<String>? neighborIds(int idx) {
+      if (idx < 0 || idx >= plan.days.length) return null;
+      final ids = plan.days[idx].itemIds
+          .where(validIds.contains)
+          .toList(growable: false);
+      return ids.isEmpty ? null : ids;
+    }
+
+    final previousDayItemIds = neighborIds(dayIndex - 1);
+    final nextDayItemIds = neighborIds(dayIndex + 1);
+    final lat = plan.latitude;
+    final lng = plan.longitude;
+    final summary = plan.vibeSummary.trim();
+    final safeSummary = summary.length > 400
+        ? summary.substring(0, 400)
+        : summary;
+
+    final response = await _api.postJson(
+      '/api/stylist-agent/travel-pack/swap-day',
+      {
+        'destination': plan.destination,
+        if (lat != null && lng != null)
+          'location': {'latitude': lat, 'longitude': lng},
+        'targetDay': WeeklyDayRequest(
+          date: target.dateTime ?? DateTime.now(),
+          occasion: target.occasion,
+          note: target.note,
+        ).toJson(),
+        'concepts': plan.concepts,
+        if (plan.userNeeds != null && plan.userNeeds!.trim().isNotEmpty)
+          'userNeeds': plan.userNeeds!.trim(),
+        if (safeSummary.isNotEmpty) 'destinationSummary': safeSummary,
+        ...context.toJson(),
+        'currentItemIds': currentItemIds.length >= 2
+            ? currentItemIds
+            : target.itemIds,
+        'preferredPackedItemIds': preferredPackedItemIds,
+        'excludedOutfits': excludedOutfits,
+        'previousDayItemIds': ?previousDayItemIds,
+        'nextDayItemIds': ?nextDayItemIds,
+      },
+      timeout: _travelTimeout,
+    );
+
+    final rawDay = response['day'];
+    final day = rawDay is Map
+        ? WeeklyDayPlan.fromBackend(
+            Map<String, dynamic>.from(rawDay),
+            note: target.note,
+          )
+        : null;
+
+    final rawSteps = response['agentSteps'];
+    final steps = <AgentStepTrace>[];
+    if (rawSteps is List) {
+      for (final entry in rawSteps) {
+        final parsed = AgentStepTrace.tryParse(entry);
+        if (parsed != null) {
+          steps.add(parsed);
+          if (steps.length >= kMaxAgentSteps) break;
+        }
+      }
+    }
+
+    final rawNotice = response['notice'];
+    final notice = rawNotice is String && rawNotice.trim().isNotEmpty
+        ? rawNotice.trim()
+        : null;
+
+    return (day: day, agentSteps: steps, notice: notice);
   }
 }

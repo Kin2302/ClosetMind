@@ -214,4 +214,76 @@ void main() {
     expect(context.itemIds, isNot(contains('item-229')));
     expect(context.itemIds, isNot(contains('item-228')));
   });
+
+  test('generateTravelPack và swapTravelDay gửi đúng đường dẫn & payload', () async {
+    final calls = <String, Map<String, dynamic>>{};
+    final service = _service((req) async {
+      calls[req.url.path] = jsonDecode(req.body) as Map<String, dynamic>;
+      if (req.url.path == '/api/stylist-agent/travel-pack') {
+        return _json({
+          'destination': {
+            'resolvedName': 'Đà Lạt',
+            'country': 'Việt Nam',
+            'coordinates': {'latitude': 11.94, 'longitude': 108.45},
+            'vibeSummary': 'Se lạnh buổi tối.',
+            'usedLiveSearch': true,
+          },
+          'days': [
+            {
+              'date': '2026-12-10',
+              'occasion': 'casual',
+              'itemIds': ['sample_top_white_tee', 'sample_pants_black_trousers'],
+              'explanation': 'Ấm áp.',
+            },
+          ],
+          'packingSummary': {
+            'packedItemIds': ['sample_top_white_tee', 'sample_pants_black_trousers'],
+            'totalOutfitSlots': 2,
+            'savedItemCount': 0,
+            'packingTips': ['Mang áo khoác nhẹ'],
+          },
+        });
+      }
+      return _json({
+        'day': {
+          'date': '2026-12-10',
+          'occasion': 'casual',
+          'itemIds': ['sample_top_cream_shirt', 'sample_pants_beige_chinos'],
+          'explanation': 'Đổi bộ mới.',
+        },
+        'status': 'ok',
+      });
+    });
+
+    final pack = await service.generateTravelPack(
+      context: _context(),
+      destination: 'Đà Lạt',
+      days: [
+        WeeklyDayRequest(
+          date: DateTime(2026, 12, 10),
+          occasion: 'casual',
+          note: 'Uống cà phê',
+        ),
+      ],
+      concepts: const ['Cà phê gỗ Vintage'],
+      userNeeds: 'Tránh giày cao gót',
+    );
+    expect(calls.containsKey('/api/stylist-agent/travel-pack'), isTrue);
+    expect(calls['/api/stylist-agent/travel-pack']!['destination'], 'Đà Lạt');
+    expect(pack.destination, 'Đà Lạt');
+    expect(pack.days.single.note, 'Uống cà phê');
+
+    final swapped = await service.swapTravelDay(
+      context: _context(),
+      plan: pack,
+      dayIndex: 0,
+    );
+    expect(calls.containsKey('/api/stylist-agent/travel-pack/swap-day'), isTrue);
+    expect(
+      calls['/api/stylist-agent/travel-pack/swap-day']!['preferredPackedItemIds'],
+      ['sample_top_white_tee', 'sample_pants_black_trousers'],
+    );
+    expect(swapped.day, isNotNull);
+    expect(swapped.day!.itemIds.first, 'sample_top_cream_shirt');
+  });
 }

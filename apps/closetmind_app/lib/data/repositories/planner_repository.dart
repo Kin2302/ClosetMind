@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/models/planner_models.dart';
+import '../../domain/models/travel_packing_models.dart';
 
 abstract class PlannerRepository {
   Future<StyleMemory> loadStyleMemory(String uid);
@@ -16,6 +17,14 @@ abstract class PlannerRepository {
     required StyleMemory memory,
     WeeklyPlan? plan,
   });
+
+  Stream<TravelPackingPlan?> watchPackingPlan(String uid);
+  Future<void> savePackingPlan(String uid, TravelPackingPlan plan);
+  Future<void> updatePackingCheckedItems(
+    String uid,
+    List<String> checkedItemIds,
+  );
+  Future<void> deletePackingPlan(String uid);
 }
 
 class FirestorePlannerRepository implements PlannerRepository {
@@ -36,6 +45,12 @@ class FirestorePlannerRepository implements PlannerRepository {
       .collection('users')
       .doc(uid)
       .collection('weeklyPlans')
+      .doc('current');
+
+  DocumentReference<Map<String, dynamic>> _packingDoc(String uid) => _firestore
+      .collection('users')
+      .doc(uid)
+      .collection('packingPlans')
       .doc('current');
 
   @override
@@ -81,4 +96,38 @@ class FirestorePlannerRepository implements PlannerRepository {
     }
     await batch.commit();
   }
+
+  @override
+  Stream<TravelPackingPlan?> watchPackingPlan(String uid) async* {
+    yield* _packingDoc(uid).snapshots().map((snap) {
+      if (!snap.exists) return null;
+      return TravelPackingPlan.tryParseFirestore(snap.data());
+    });
+  }
+
+  @override
+  Future<void> savePackingPlan(String uid, TravelPackingPlan plan) =>
+      _packingDoc(uid).set(plan.toFirestoreMap());
+
+  @override
+  Future<void> updatePackingCheckedItems(
+    String uid,
+    List<String> checkedItemIds,
+  ) {
+    final unique = <String>[];
+    final seen = <String>{};
+    for (final raw in checkedItemIds) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty || !seen.add(trimmed)) continue;
+      unique.add(trimmed);
+      if (unique.length >= kMaxPackingItems) break;
+    }
+    return _packingDoc(uid).update({
+      'checkedItemIds': unique,
+      'updatedAt': Timestamp.now(),
+    });
+  }
+
+  @override
+  Future<void> deletePackingPlan(String uid) => _packingDoc(uid).delete();
 }

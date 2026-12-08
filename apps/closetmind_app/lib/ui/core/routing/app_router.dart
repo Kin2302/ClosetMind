@@ -15,6 +15,7 @@ import '../../features/insights/views/insights_screen.dart';
 import '../../features/planner/view_models/planner_view_model.dart';
 import '../../features/planner/views/planner_screen.dart';
 import '../../features/try_on/views/try_on_screen.dart';
+import '../theme/atelier_motion.dart';
 import '../widgets/floating_nav_dock.dart';
 
 /// Extracts a 6-character room invite code from deep links such as
@@ -93,9 +94,20 @@ GoRouter buildAppRouter(
       ),
       GoRoute(
         path: '/login',
-        builder: (context, state) => const LoginScreen(),
+        pageBuilder: (context, state) => AtelierPageTransitions.fadeScalePage(
+          context: context,
+          key: state.pageKey,
+          beginScale: 0.96,
+          child: const LoginScreen(),
+        ),
       ),
-      StatefulShellRoute.indexedStack(
+      StatefulShellRoute(
+        navigatorContainerBuilder: (context, navigationShell, children) {
+          return _AnimatedBranchContainer(
+            currentIndex: navigationShell.currentIndex,
+            children: children,
+          );
+        },
         builder: (context, state, navigationShell) {
           return _ClosetShellScaffold(navigationShell: navigationShell);
         },
@@ -146,59 +158,45 @@ GoRouter buildAppRouter(
         path: '/closet/cabinet/:category',
         pageBuilder: (context, state) {
           final category = state.pathParameters['category'] ?? 'top';
-          final disableAnimations = MediaQuery.disableAnimationsOf(context);
-          final duration = disableAnimations
-              ? Duration.zero
-              : const Duration(milliseconds: 260);
-          return CustomTransitionPage<void>(
+          return AtelierPageTransitions.fadeScalePage(
+            context: context,
             key: state.pageKey,
-            transitionDuration: duration,
-            reverseTransitionDuration: disableAnimations
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
+            beginScale: 0.88,
             child: CabinetInsideScreen(category: category),
-            transitionsBuilder: (context, animation, secondaryAnimation, child) {
-              if (disableAnimations) return child;
-              final curved = CurvedAnimation(
-                parent: animation,
-                curve: Curves.easeOutCubic,
-                reverseCurve: Curves.easeInCubic,
-              );
-              final fadeCurved = CurvedAnimation(
-                parent: animation,
-                curve: const Interval(0.0, 0.65, curve: Curves.easeOut),
-                reverseCurve: Curves.easeIn,
-              );
-              return FadeTransition(
-                opacity: fadeCurved,
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.86, end: 1.0).animate(curved),
-                  child: child,
-                ),
-              );
-            },
           );
         },
       ),
       GoRoute(
         path: '/closet/add',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final category = state.uri.queryParameters['category'];
-          return GarmentEditorScreen(initialCategory: category);
+          return AtelierPageTransitions.modalRisePage(
+            context: context,
+            key: state.pageKey,
+            child: GarmentEditorScreen(initialCategory: category),
+          );
         },
       ),
       GoRoute(
         path: '/closet/item/:id',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final id = state.pathParameters['id'] ?? '';
-          return GarmentDetailScreen(garmentId: id);
+          return AtelierPageTransitions.fadeSlidePage(
+            context: context,
+            key: state.pageKey,
+            child: GarmentDetailScreen(garmentId: id),
+          );
         },
       ),
       GoRoute(
         path: '/closet/item/:id/edit',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final id = state.pathParameters['id'] ?? '';
-          return GarmentEditorScreen(garmentId: id);
+          return AtelierPageTransitions.modalRisePage(
+            context: context,
+            key: state.pageKey,
+            child: GarmentEditorScreen(garmentId: id),
+          );
         },
       ),
     ],
@@ -212,6 +210,7 @@ class _ClosetShellScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final hideNavDock =
         (navigationShell.currentIndex == 3 &&
             context.select<FittingRoomViewModel, bool>(
@@ -225,17 +224,169 @@ class _ClosetShellScaffold extends StatelessWidget {
     return Scaffold(
       extendBody: true,
       body: navigationShell,
-      bottomNavigationBar: hideNavDock
-          ? null
-          : FloatingNavDock(
-              currentIndex: navigationShell.currentIndex,
-              onSelect: (index) {
-                navigationShell.goBranch(
-                  index,
-                  initialLocation: index == navigationShell.currentIndex,
-                );
-              },
+      bottomNavigationBar: AnimatedSwitcher(
+        duration: disableAnimations ? Duration.zero : AtelierMotion.fast,
+        switchInCurve: AtelierMotion.easeOut,
+        switchOutCurve: AtelierMotion.easeIn,
+        transitionBuilder: (child, animation) {
+          if (disableAnimations) return child;
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.35),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
             ),
+          );
+        },
+        child: hideNavDock
+            ? const SizedBox.shrink(key: ValueKey('dock_hidden'))
+            : FloatingNavDock(
+                key: const ValueKey('dock_visible'),
+                currentIndex: navigationShell.currentIndex,
+                onSelect: (index) {
+                  navigationShell.goBranch(
+                    index,
+                    initialLocation: index == navigationShell.currentIndex,
+                  );
+                },
+              ),
+      ),
+    );
+  }
+}
+
+class _AnimatedBranchContainer extends StatefulWidget {
+  const _AnimatedBranchContainer({
+    required this.currentIndex,
+    required this.children,
+  });
+
+  final int currentIndex;
+  final List<Widget> children;
+
+  @override
+  State<_AnimatedBranchContainer> createState() =>
+      _AnimatedBranchContainerState();
+}
+
+class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final CurvedAnimation _curved;
+  int? _previousIndex;
+  double _direction = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: AtelierMotion.fast,
+      value: 1.0,
+    );
+    _curved = CurvedAnimation(
+      parent: _controller,
+      curve: AtelierMotion.easeOut,
+    );
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed && _previousIndex != null) {
+        if (mounted) {
+          setState(() => _previousIndex = null);
+        }
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedBranchContainer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentIndex != oldWidget.currentIndex) {
+      final disableAnimations = MediaQuery.disableAnimationsOf(context);
+      if (disableAnimations) {
+        _previousIndex = null;
+        _controller.value = 1.0;
+        return;
+      }
+      _previousIndex = oldWidget.currentIndex;
+      _direction = widget.currentIndex > oldWidget.currentIndex ? 1.0 : -1.0;
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < widget.children.length; i++)
+          _buildBranch(i, widget.children[i]),
+      ],
+    );
+  }
+
+  Widget _buildBranch(int index, Widget child) {
+    final isActive = index == widget.currentIndex;
+    final isOutgoing = index == _previousIndex;
+
+    if (!isActive && !isOutgoing) {
+      return Offstage(
+        offstage: true,
+        child: TickerMode(enabled: false, child: child),
+      );
+    }
+
+    if (isOutgoing) {
+      return IgnorePointer(
+        child: TickerMode(
+          enabled: false,
+          child: AnimatedBuilder(
+            animation: _curved,
+            builder: (context, inner) {
+              final t = _curved.value;
+              return Opacity(
+                opacity: (1.0 - t).clamp(0.0, 1.0),
+                child: FractionalTranslation(
+                  translation: Offset(-0.04 * _direction * t, 0),
+                  child: inner,
+                ),
+              );
+            },
+            child: child,
+          ),
+        ),
+      );
+    }
+
+    if (_previousIndex == null) {
+      return TickerMode(enabled: true, child: child);
+    }
+
+    return TickerMode(
+      enabled: true,
+      child: AnimatedBuilder(
+        animation: _curved,
+        builder: (context, inner) {
+          final t = _curved.value;
+          return Opacity(
+            opacity: t.clamp(0.0, 1.0),
+            child: FractionalTranslation(
+              translation: Offset(0.05 * _direction * (1.0 - t), 0),
+              child: inner,
+            ),
+          );
+        },
+        child: child,
+      ),
     );
   }
 }

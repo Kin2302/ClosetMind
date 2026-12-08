@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../theme/atelier_motion.dart';
 import '../theme/closet_colors.dart';
 
 /// Floating frosted-glass bottom navigation dock with 5 fixed tabs (Active Pill style).
@@ -146,7 +147,10 @@ class _DockButton extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            onTap: onTap,
+            onTap: () {
+              if (!selected) AtelierHaptics.selection();
+              onTap();
+            },
             borderRadius: BorderRadius.circular(999),
             child: ExcludeSemantics(
               child: AnimatedContainer(

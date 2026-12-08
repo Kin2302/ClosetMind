@@ -6,17 +6,21 @@ import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/server_config_store.dart';
 import '../../../../domain/models/planner_models.dart';
 import '../../../../domain/models/wardrobe_catalog.dart';
+import '../../../core/theme/atelier_motion.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/theme/closet_typography.dart';
 import '../../../core/widgets/atelier_illustration_slot.dart';
 import '../../../core/widgets/server_config_sheet.dart';
 import '../../../core/widgets/tactile_button.dart';
+import '../../fitting_room/view_models/fitting_room_view_model.dart';
 import '../../try_on/view_models/try_on_view_model.dart';
 import '../view_models/planner_view_model.dart';
 import '../widgets/inline_hanger_tray.dart';
 import '../widgets/outfit_editorial_card.dart';
 import '../widgets/planner_config_sheet.dart';
 import '../widgets/quick_suggestion_sheet.dart';
+import '../widgets/travel_pack_config_sheet.dart';
+import '../widgets/travel_pack_section.dart';
 
 const _weekdayNames = [
   'Thứ Hai',
@@ -38,6 +42,7 @@ class PlannerScreen extends StatefulWidget {
 
 class _PlannerScreenState extends State<PlannerScreen> {
   String? _autoOpenedForUid;
+  bool _isOpeningRoom = false;
 
   void _openSheet(Widget sheet) {
     showModalBottomSheet<void>(
@@ -177,6 +182,55 @@ class _PlannerScreenState extends State<PlannerScreen> {
     context.go('/try-on');
   }
 
+  Future<void> _openQuickFittingRoom(PlannerViewModel vm) async {
+    if (_isOpeningRoom || vm.isBusy) return;
+    final outfits = vm.buildRoomOutfitsForCurrentMode();
+    if (outfits.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Chưa có món đồ hợp lệ để đưa vào Phòng chung.'),
+          ),
+        );
+      return;
+    }
+
+    final fittingRoomVm = context.read<FittingRoomViewModel>();
+    final title = vm.mode == PlannerMode.travel && vm.travelPlan != null
+        ? 'Vali ${vm.travelPlan!.destination} (${vm.travelPlan!.days.length} ngày)'
+        : 'Phối đồ tuần (${vm.plan?.days.length ?? outfits.length} ngày)';
+
+    setState(() => _isOpeningRoom = true);
+    try {
+      final room = await fittingRoomVm.createRoomWithOutfits(
+        title: title,
+        outfits: outfits,
+        allowGuestContribute: true,
+        openInviteOnEnter: true,
+      );
+      if (!mounted) return;
+      if (room == null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                fittingRoomVm.errorMessage ??
+                    'Không thể mở Phòng thử đồ chung lúc này.',
+              ),
+            ),
+          );
+        return;
+      }
+      context.go('/fitting-room');
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningRoom = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<PlannerViewModel>();
@@ -191,6 +245,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
         }
       });
     } else if (uid != null &&
+        vm.mode == PlannerMode.weekly &&
         _autoOpenedForUid != uid &&
         !vm.isLoading &&
         vm.canMakeOutfit &&
@@ -223,14 +278,25 @@ class _PlannerScreenState extends State<PlannerScreen> {
                     Expanded(
                       child: Semantics(
                         header: true,
-                        child: Text('Lịch tuần', style: textTheme.headlineLarge),
+                        child: Text(
+                          vm.mode == PlannerMode.travel
+                              ? 'Vali du lịch'
+                              : 'Lịch tuần',
+                          style: textTheme.headlineLarge,
+                        ),
                       ),
                     ),
                     _HeaderCircleButton(
                       key: const Key('planner_config_button'),
-                      tooltip: 'Cấu hình lịch tuần',
+                      tooltip: vm.mode == PlannerMode.travel
+                          ? 'Thiết lập Vali du lịch'
+                          : 'Cấu hình lịch tuần',
                       icon: Icons.tune_rounded,
-                      onPressed: () => _openSheet(const PlannerConfigSheet()),
+                      onPressed: () => _openSheet(
+                        vm.mode == PlannerMode.travel
+                            ? const TravelPackConfigSheet()
+                            : const PlannerConfigSheet(),
+                      ),
                     ),
                     const SizedBox(width: 6),
                     _HeaderCircleButton(
@@ -240,6 +306,11 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       onPressed: () => _openSheet(const QuickSuggestionSheet()),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                _PlannerModeSwitcher(
+                  mode: vm.mode,
+                  onSelect: vm.setMode,
                 ),
                 if (vm.errorMessage != null) ...[
                   const SizedBox(height: 10),
@@ -256,34 +327,74 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   ),
                 ],
                 const SizedBox(height: 14),
-                if (vm.isLoading)
-                  Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(28),
-                      child: Semantics(
-                        container: true,
-                        liveRegion: true,
-                        child: const CircularProgressIndicator(
-                          semanticsLabel: 'Đang tải lịch tuần',
-                        ),
+                AnimatedSwitcher(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : AtelierMotion.fast,
+                  switchInCurve: AtelierMotion.easeOut,
+                  switchOutCurve: AtelierMotion.easeIn,
+                  transitionBuilder: (child, animation) {
+                    if (disableAnimations) return child;
+                    final isTravel = vm.mode == PlannerMode.travel;
+                    final offset = isTravel
+                        ? const Offset(0.05, 0)
+                        : const Offset(-0.05, 0);
+                    return FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: offset,
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
                       ),
-                    ),
-                  )
-                else if (vm.isGenerating)
-                  const _GeneratingStoryStage()
-                else if (!vm.canMakeOutfit)
-                  const _NeedMoreGarments()
-                else if (vm.plan == null)
-                  _EmptyPlannerStage(
-                    onOpenConfig: () => _openSheet(const PlannerConfigSheet()),
-                    onOpenQuick: () => _openSheet(const QuickSuggestionSheet()),
-                  )
-                else
-                  _PlanSection(
-                    vm: vm,
-                    onOpenRationale: _openRationaleSheet,
-                    onTryOn: _openTryOn,
+                    );
+                  },
+                  child: KeyedSubtree(
+                    key: ValueKey(vm.mode),
+                    child: vm.isLoading
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(28),
+                              child: Semantics(
+                                container: true,
+                                liveRegion: true,
+                                child: const CircularProgressIndicator(
+                                  semanticsLabel: 'Đang tải lịch tuần',
+                                ),
+                              ),
+                            ),
+                          )
+                        : vm.mode == PlannerMode.travel
+                        ? TravelPackSection(
+                            vm: vm,
+                            isOpeningRoom: _isOpeningRoom,
+                            onOpenConfig: () =>
+                                _openSheet(const TravelPackConfigSheet()),
+                            onOpenRationale: _openRationaleSheet,
+                            onTryOn: _openTryOn,
+                            onOpenRoom: () => _openQuickFittingRoom(vm),
+                          )
+                        : vm.isGenerating
+                        ? const _GeneratingStoryStage()
+                        : !vm.canMakeOutfit
+                        ? const _NeedMoreGarments()
+                        : vm.plan == null
+                        ? _EmptyPlannerStage(
+                            onOpenConfig: () =>
+                                _openSheet(const PlannerConfigSheet()),
+                            onOpenQuick: () =>
+                                _openSheet(const QuickSuggestionSheet()),
+                          )
+                        : _PlanSection(
+                            vm: vm,
+                            isOpeningRoom: _isOpeningRoom,
+                            onOpenRationale: _openRationaleSheet,
+                            onTryOn: _openTryOn,
+                            onOpenRoom: () => _openQuickFittingRoom(vm),
+                          ),
                   ),
+                ),
               ],
             ),
           ),
@@ -558,21 +669,157 @@ class _NeedMoreGarments extends StatelessWidget {
   }
 }
 
-class _PlanSection extends StatelessWidget {
-  const _PlanSection({
-    required this.vm,
-    required this.onOpenRationale,
-    required this.onTryOn,
+class _PlannerModeSwitcher extends StatelessWidget {
+  const _PlannerModeSwitcher({
+    required this.mode,
+    required this.onSelect,
   });
 
-  final PlannerViewModel vm;
-  final ValueChanged<WeeklyDayPlan> onOpenRationale;
-  final ValueChanged<List<String>> onTryOn;
+  final PlannerMode mode;
+  final ValueChanged<PlannerMode> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: colors.warmPebble,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: colors.hairlineSand),
+      ),
+      child: Row(
+        children: [
+          _ModeTabButton(
+            key: const Key('planner_mode_weekly'),
+            icon: Icons.calendar_today_outlined,
+            label: 'Lịch tuần',
+            selected: mode == PlannerMode.weekly,
+            onTap: () {
+              if (mode != PlannerMode.weekly) AtelierHaptics.selection();
+              onSelect(PlannerMode.weekly);
+            },
+          ),
+          _ModeTabButton(
+            key: const Key('planner_mode_travel'),
+            icon: Icons.luggage_outlined,
+            label: 'Vali du lịch',
+            selected: mode == PlannerMode.travel,
+            onTap: () {
+              if (mode != PlannerMode.travel) AtelierHaptics.selection();
+              onSelect(PlannerMode.travel);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModeTabButton extends StatelessWidget {
+  const _ModeTabButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: Material(
+          color: selected ? colors.espressoBlack : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: ExcludeSemantics(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 17,
+                        color: selected ? colors.canvas : colors.warmUmber,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.labelLarge?.copyWith(
+                            color: selected ? colors.canvas : colors.charcoalInk,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlanSection extends StatefulWidget {
+  const _PlanSection({
+    required this.vm,
+    required this.isOpeningRoom,
+    required this.onOpenRationale,
+    required this.onTryOn,
+    required this.onOpenRoom,
+  });
+
+  final PlannerViewModel vm;
+  final bool isOpeningRoom;
+  final ValueChanged<WeeklyDayPlan> onOpenRationale;
+  final ValueChanged<List<String>> onTryOn;
+  final VoidCallback onOpenRoom;
+
+  @override
+  State<_PlanSection> createState() => _PlanSectionState();
+}
+
+class _PlanSectionState extends State<_PlanSection> {
+  int _lastIndex = 0;
+  double _slideDirection = 1.0;
+
+  @override
+  void didUpdateWidget(covariant _PlanSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextIndex = widget.vm.selectedDay;
+    if (nextIndex != _lastIndex) {
+      _slideDirection = nextIndex > _lastIndex ? 1.0 : -1.0;
+      _lastIndex = nextIndex;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = widget.vm;
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final plan = vm.plan!;
     final index = vm.selectedDay.clamp(0, plan.days.length - 1);
     final day = plan.days[index];
@@ -607,7 +854,10 @@ class _PlanSection extends StatelessWidget {
                     day: plan.days[i],
                     selected: i == index,
                     worn: vm.isDayWorn(i),
-                    onTap: () => vm.selectDay(i),
+                    onTap: () {
+                      if (i != index) AtelierHaptics.selection();
+                      vm.selectDay(i);
+                    },
                   ),
                 ],
               ],
@@ -615,129 +865,164 @@ class _PlanSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  date == null
-                      ? day.date
-                      : '${_weekdayNames[date.weekday - 1]}, ${date.day}/${date.month} · ${WardrobeCatalog.occasionLabel(day.occasion)}',
-                  style: textTheme.headlineMedium,
-                ),
+        AnimatedSwitcher(
+          duration: disableAnimations ? Duration.zero : AtelierMotion.fast,
+          switchInCurve: AtelierMotion.easeOut,
+          switchOutCurve: AtelierMotion.easeIn,
+          transitionBuilder: (child, animation) {
+            if (disableAnimations) return child;
+            return FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0.06 * _slideDirection, 0),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
               ),
-            ),
-            if (day.weather != null)
+            );
+          },
+          child: Column(
+            key: ValueKey('${index}_${day.date}'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    weatherIcon(day.weather!.conditionCode),
-                    size: 16,
-                    color: colors.warmUmber,
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        date == null
+                            ? day.date
+                            : '${_weekdayNames[date.weekday - 1]}, ${date.day}/${date.month} · ${WardrobeCatalog.occasionLabel(day.occasion)}',
+                        style: textTheme.headlineMedium,
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    day.weather!.rangeText,
-                    style: ClosetTypography.tabular(textTheme.bodySmall),
-                  ),
+                  if (day.weather != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          weatherIcon(day.weather!.conditionCode),
+                          size: 16,
+                          color: colors.warmUmber,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          day.weather!.rangeText,
+                          style: ClosetTypography.tabular(textTheme.bodySmall),
+                        ),
+                      ],
+                    ),
                 ],
               ),
-          ],
-        ),
-        if (day.note != null && day.note!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text('Ghi chú: ${day.note}', style: textTheme.bodySmall),
-          ),
-        const SizedBox(height: 10),
-        if (isSwapping)
-          const LinearProgressIndicator(
-            minHeight: 3,
-            semanticsLabel: 'Đang đổi bộ đồ',
-          ),
-        if (look == null)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: colors.softStone,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              'Bộ này có món đã bị xóa khỏi tủ. Hãy tạo lại lịch tuần.',
-              style: textTheme.bodyMedium,
-            ),
-          )
-        else ...[
-          OutfitEditorialCard(
-            look: look,
-            itemsById: vm.itemsById,
-            hasAdjacentRepeat: day.hasAdjacentRepeat,
-            interactive: true,
-            showInlineRationale: false,
-            isManuallyEdited: day.isManuallyEdited,
-            selectedGarmentId: vm.editingGarmentId,
-            removableGarmentIds: removableIds,
-            onTapGarment: vm.startEditingGarment,
-            onRemoveGarment: vm.removeGarmentFromSelectedDay,
-            onOpenRationale: () => onOpenRationale(day),
-            onTapAddGarment: () => vm.startAddingGarment(),
-          ),
-          if (!vm.isInlineEditing) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                TactileButton(
-                  key: const Key('swap_day_button'),
-                  label: 'Đổi AI',
-                  icon: const Icon(Icons.swap_horiz_rounded),
-                  variant: ClosetButtonVariant.aiAccent,
-                  isLoading: isSwapping,
-                  onPressed: vm.isBusy ? null : () => vm.swapDay(index),
+              if (day.note != null && day.note!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text('Ghi chú: ${day.note}', style: textTheme.bodySmall),
                 ),
-                TactileButton(
-                  key: const Key('try_on_day_button'),
-                  label: 'Thử AI',
-                  icon: const Icon(Icons.checkroom_outlined),
-                  variant: ClosetButtonVariant.secondary,
-                  onPressed: () => onTryOn(look.itemIds),
+              const SizedBox(height: 10),
+              if (isSwapping)
+                const LinearProgressIndicator(
+                  minHeight: 3,
+                  semanticsLabel: 'Đang đổi bộ đồ',
                 ),
-                TactileButton(
-                  key: const Key('like_day_button'),
-                  label: vm.isLiked(look.itemIds) ? 'Bỏ thích' : 'Thích',
-                  icon: Icon(
-                    vm.isLiked(look.itemIds)
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
+              if (look == null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: colors.softStone,
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  variant: ClosetButtonVariant.secondary,
-                  onPressed: () => vm.toggleLike(look.itemIds),
-                ),
-                if (!vm.hasUnsavedDraft && day.wornAt != null)
-                  const TactileButton(
-                    key: Key('worn_day_done'),
-                    label: 'Đã mặc',
-                    icon: Icon(Icons.check_circle_outline),
-                    variant: ClosetButtonVariant.secondary,
-                    onPressed: null,
-                  )
-                else if (!vm.hasUnsavedDraft && isToday)
-                  TactileButton(
-                    key: const Key('worn_day_button'),
-                    label: 'Đã mặc',
-                    icon: const Icon(Icons.check_rounded),
-                    variant: ClosetButtonVariant.secondary,
-                    isLoading: vm.isMutating,
-                    onPressed: vm.isBusy ? null : () => vm.markDayWorn(index),
+                  child: Text(
+                    'Bộ này có món đã bị xóa khỏi tủ. Hãy tạo lại lịch tuần.',
+                    style: textTheme.bodyMedium,
                   ),
+                )
+              else ...[
+                OutfitEditorialCard(
+                  look: look,
+                  itemsById: vm.itemsById,
+                  hasAdjacentRepeat: day.hasAdjacentRepeat,
+                  interactive: true,
+                  showInlineRationale: false,
+                  isManuallyEdited: day.isManuallyEdited,
+                  selectedGarmentId: vm.editingGarmentId,
+                  removableGarmentIds: removableIds,
+                  onTapGarment: vm.startEditingGarment,
+                  onRemoveGarment: vm.removeGarmentFromSelectedDay,
+                  onOpenRationale: () => widget.onOpenRationale(day),
+                  onTapAddGarment: () => vm.startAddingGarment(),
+                ),
+                if (!vm.isInlineEditing) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      TactileButton(
+                        key: const Key('swap_day_button'),
+                        label: 'Đổi AI',
+                        icon: const Icon(Icons.swap_horiz_rounded),
+                        variant: ClosetButtonVariant.aiAccent,
+                        isLoading: isSwapping,
+                        onPressed: vm.isBusy ? null : () => vm.swapDay(index),
+                      ),
+                      TactileButton(
+                        key: const Key('try_on_day_button'),
+                        label: 'Thử AI',
+                        icon: const Icon(Icons.checkroom_outlined),
+                        variant: ClosetButtonVariant.secondary,
+                        onPressed: () => widget.onTryOn(look.itemIds),
+                      ),
+                      TactileButton(
+                        key: const Key('like_day_button'),
+                        label: vm.isLiked(look.itemIds) ? 'Bỏ thích' : 'Thích',
+                        icon: Icon(
+                          vm.isLiked(look.itemIds)
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                        ),
+                        variant: ClosetButtonVariant.secondary,
+                        onPressed: () => vm.toggleLike(look.itemIds),
+                      ),
+                      if (!vm.hasUnsavedDraft && day.wornAt != null)
+                        const TactileButton(
+                          key: Key('worn_day_done'),
+                          label: 'Đã mặc',
+                          icon: Icon(Icons.check_circle_outline),
+                          variant: ClosetButtonVariant.secondary,
+                          onPressed: null,
+                        )
+                      else if (!vm.hasUnsavedDraft && isToday)
+                        TactileButton(
+                          key: const Key('worn_day_button'),
+                          label: 'Đã mặc',
+                          icon: const Icon(Icons.check_rounded),
+                          variant: ClosetButtonVariant.secondary,
+                          isLoading: vm.isMutating,
+                          onPressed:
+                              vm.isBusy ? null : () => vm.markDayWorn(index),
+                        ),
+                      TactileButton(
+                        key: const Key('weekly_open_room_button'),
+                        label: 'Mời duyệt đồ',
+                        icon: const Icon(Icons.groups_outlined),
+                        variant: ClosetButtonVariant.secondary,
+                        isLoading: widget.isOpeningRoom,
+                        onPressed: vm.isBusy || widget.isOpeningRoom
+                            ? null
+                            : widget.onOpenRoom,
+                      ),
+                    ],
+                  ),
+                ],
               ],
-            ),
-          ],
-        ],
+            ],
+          ),
+        ),
       ],
     );
   }

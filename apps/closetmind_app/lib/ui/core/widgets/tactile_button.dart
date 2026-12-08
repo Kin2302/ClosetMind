@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/atelier_motion.dart';
 import '../theme/closet_colors.dart';
 
 enum ClosetButtonVariant { primary, secondary, ghost, aiAccent, destructive }
@@ -78,7 +79,12 @@ class _TactileButtonState extends State<TactileButton> {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: _enabled ? widget.onPressed : null,
+        onTap: _enabled
+            ? () {
+                AtelierHaptics.light();
+                widget.onPressed!();
+              }
+            : null,
         onHighlightChanged: (active) {
           if (_enabled && mounted) {
             setState(() => _pressed = active);
@@ -140,8 +146,8 @@ class _TactileButtonState extends State<TactileButton> {
       enabled: _enabled,
       child: AnimatedScale(
         scale: _pressed ? 0.97 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
+        duration: AtelierMotion.tap,
+        curve: AtelierMotion.easeOut,
         child: child,
       ),
     );
