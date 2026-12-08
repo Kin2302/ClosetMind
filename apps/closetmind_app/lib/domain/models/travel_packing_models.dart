@@ -30,6 +30,21 @@ const int kMaxPackingConcepts = 5;
 const int kMaxPackingSources = 3;
 const int kMaxPackingTips = 5;
 const int kMaxAgentSteps = 6;
+const String kDefaultPackingMode = 'balanced';
+
+const Map<String, String> kPackingModes = {
+  'minimal': 'Xách tay gọn nhẹ',
+  'balanced': 'Cân bằng',
+  'variety': 'Đa dạng chụp ảnh',
+};
+
+String packingModeLabel(String? mode) =>
+    kPackingModes[mode] ?? kPackingModes[kDefaultPackingMode]!;
+
+String normalizePackingMode(String? mode) =>
+    mode != null && kPackingModes.containsKey(mode)
+        ? mode
+        : kDefaultPackingMode;
 
 const Map<String, int> _kPackingCategoryOrder = {
   'outerwear': 0,
@@ -148,6 +163,64 @@ class AgentStepTrace {
 }
 
 @immutable
+class DestinationTravelProfile {
+  const DestinationTravelProfile({
+    this.climateNuance = '',
+    this.terrainAndFootwear = '',
+    this.culturalDressCode,
+    this.photoPalette = const [],
+    this.essentialHints = const [],
+  });
+
+  final String climateNuance;
+  final String terrainAndFootwear;
+  final String? culturalDressCode;
+  final List<String> photoPalette;
+  final List<String> essentialHints;
+
+  bool get isEmpty =>
+      climateNuance.isEmpty &&
+      terrainAndFootwear.isEmpty &&
+      (culturalDressCode == null || culturalDressCode!.isEmpty) &&
+      photoPalette.isEmpty &&
+      essentialHints.isEmpty;
+
+  Map<String, dynamic> toMap() => {
+    'climateNuance': _clampString(climateNuance.trim(), 400),
+    'terrainAndFootwear': _clampString(terrainAndFootwear.trim(), 400),
+    'culturalDressCode': _sanitizeNullableString(culturalDressCode, 400),
+    'photoPalette': _readDistinctStrings(photoPalette, maxItems: 8, maxLen: 60),
+    'essentialHints': _readDistinctStrings(
+      essentialHints,
+      maxItems: 8,
+      maxLen: 120,
+    ),
+  };
+
+  static DestinationTravelProfile? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final profile = DestinationTravelProfile(
+      climateNuance: _sanitizeNullableString(raw['climateNuance'], 400) ?? '',
+      terrainAndFootwear:
+          _sanitizeNullableString(raw['terrainAndFootwear'], 400) ?? '',
+      culturalDressCode:
+          _sanitizeNullableString(raw['culturalDressCode'], 400),
+      photoPalette: _readDistinctStrings(
+        raw['photoPalette'],
+        maxItems: 8,
+        maxLen: 60,
+      ),
+      essentialHints: _readDistinctStrings(
+        raw['essentialHints'],
+        maxItems: 8,
+        maxLen: 120,
+      ),
+    );
+    return profile.isEmpty ? null : profile;
+  }
+}
+
+@immutable
 class TravelPackingPlan {
   const TravelPackingPlan({
     required this.destination,
@@ -167,6 +240,8 @@ class TravelPackingPlan {
     this.savedItemCount = 0,
     this.packingTips = const [],
     this.agentSteps = const [],
+    this.packingMode = kDefaultPackingMode,
+    this.travelProfile,
     this.notice,
     required this.createdAt,
   });
@@ -188,6 +263,8 @@ class TravelPackingPlan {
   final int savedItemCount;
   final List<String> packingTips;
   final List<AgentStepTrace> agentSteps;
+  final String packingMode;
+  final DestinationTravelProfile? travelProfile;
   final String? notice;
   final DateTime createdAt;
 
@@ -209,6 +286,8 @@ class TravelPackingPlan {
     int? savedItemCount,
     List<String>? packingTips,
     List<AgentStepTrace>? agentSteps,
+    String? packingMode,
+    DestinationTravelProfile? travelProfile,
     String? notice,
     DateTime? createdAt,
   }) {
@@ -230,6 +309,8 @@ class TravelPackingPlan {
       savedItemCount: savedItemCount ?? this.savedItemCount,
       packingTips: packingTips ?? this.packingTips,
       agentSteps: agentSteps ?? this.agentSteps,
+      packingMode: packingMode ?? this.packingMode,
+      travelProfile: travelProfile ?? this.travelProfile,
       notice: notice ?? this.notice,
       createdAt: createdAt ?? this.createdAt,
     );
@@ -297,6 +378,8 @@ class TravelPackingPlan {
         maxLen: 240,
       ),
       'agentSteps': cleanSteps,
+      'packingMode': normalizePackingMode(packingMode),
+      'travelProfile': travelProfile?.toMap(),
       'notice': _sanitizeNullableString(notice, 1000),
       'createdAt': isoCreated.length >= 10
           ? isoCreated
@@ -389,6 +472,8 @@ class TravelPackingPlan {
         maxLen: 240,
       ),
       agentSteps: agentSteps,
+      packingMode: normalizePackingMode(map['packingMode'] as String?),
+      travelProfile: DestinationTravelProfile.tryParse(map['travelProfile']),
       notice: _sanitizeNullableString(map['notice'], 1000),
       createdAt:
           DateTime.tryParse((map['createdAt'] as String?)?.trim() ?? '') ??
@@ -402,6 +487,7 @@ class TravelPackingPlan {
     required List<String> concepts,
     required String? userNeeds,
     required Map<String, String?> notesByDate,
+    String packingMode = kDefaultPackingMode,
   }) {
     final dest = json['destination'] is Map
         ? Map<String, dynamic>.from(json['destination'] as Map)
@@ -492,6 +578,8 @@ class TravelPackingPlan {
         maxLen: 240,
       ),
       agentSteps: agentSteps,
+      packingMode: normalizePackingMode(packingMode),
+      travelProfile: DestinationTravelProfile.tryParse(dest['travelProfile']),
       notice: _sanitizeNullableString(json['notice'], 1000),
       createdAt: DateTime.now(),
     );

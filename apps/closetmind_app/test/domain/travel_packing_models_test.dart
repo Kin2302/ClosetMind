@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('TravelPackingPlan & recomputePackingStats', () {
-    test('toFirestoreMap emits exact 20 keys within firestore.rules bounds', () {
+    test('toFirestoreMap emits exact 22 keys within firestore.rules bounds', () {
       final plan = TravelPackingPlan(
         destination: 'Đà Lạt',
         country: 'Việt Nam',
@@ -63,6 +63,14 @@ void main() {
             latencyMs: 120,
           ),
         ],
+        packingMode: 'minimal',
+        travelProfile: const DestinationTravelProfile(
+          climateNuance: 'Se lạnh sáng tối',
+          terrainAndFootwear: 'Nhiều dốc, ưu tiên sneaker',
+          culturalDressCode: 'Kín đáo khi vào thiền viện',
+          photoPalette: ['Kem', 'Nâu đất'],
+          essentialHints: ['Áo khoác gió'],
+        ),
         notice: null,
         createdAt: DateTime.utc(2026, 12, 8, 9, 0),
       );
@@ -86,6 +94,8 @@ void main() {
         'savedItemCount',
         'packingTips',
         'agentSteps',
+        'packingMode',
+        'travelProfile',
         'notice',
         'createdAt',
         'updatedAt',
@@ -97,6 +107,8 @@ void main() {
         'sample_pants_black_trousers',
       ]);
       expect(map['checkedItemIds'], ['sample_top_white_tee']);
+      expect(map['packingMode'], 'minimal');
+      expect((map['travelProfile'] as Map)['climateNuance'], 'Se lạnh sáng tối');
 
       final parsed = TravelPackingPlan.tryParseFirestore(map);
       expect(parsed, isNotNull);
@@ -104,6 +116,8 @@ void main() {
       expect(parsed.days.length, 1);
       expect(parsed.checkedItemIds, ['sample_top_white_tee']);
       expect(parsed.agentSteps.single.toolName, 'search_destination_context');
+      expect(parsed.packingMode, 'minimal');
+      expect(parsed.travelProfile?.photoPalette, ['Kem', 'Nâu đất']);
     });
 
     test('fromBackendJson preserves per-day notes and parses summary', () {

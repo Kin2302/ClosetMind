@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/planner_models.dart';
 import '../../../../domain/models/wardrobe_catalog.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/widgets/tactile_button.dart';
 import '../view_models/planner_view_model.dart';
+import 'anchor_item_picker.dart';
 import 'style_memory_sheet.dart';
 
 /// Bottom sheet cấu hình lịch tuần (⚙️): số ngày, dịp mặc, gu phối, thành phố & ghi chú.
@@ -149,6 +151,7 @@ class _PlannerConfigSheetState extends State<PlannerConfigSheet> {
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
+                runSpacing: 6,
                 children: [
                   for (final entry in WardrobeCatalog.occasionLabels.entries)
                     ChoiceChip(
@@ -257,36 +260,42 @@ class _WeeklyPerDayOverrideSection extends StatelessWidget {
       ),
       child: Column(
         children: [
-          InkWell(
-            key: const Key('weekly_per_day_toggle'),
-            borderRadius: BorderRadius.circular(14),
-            onTap: onToggle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Tùy chỉnh riêng từng ngày',
-                          style: textTheme.titleSmall,
-                        ),
-                        Text(
-                          'Chọn dịp mặc hoặc ghi chú riêng cho ngày đặc biệt',
-                          style: textTheme.bodySmall,
-                        ),
-                      ],
+          Semantics(
+            button: true,
+            expanded: expanded,
+            child: InkWell(
+              key: const Key('weekly_per_day_toggle'),
+              borderRadius: BorderRadius.circular(14),
+              onTap: onToggle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Tùy chỉnh riêng từng ngày',
+                            style: textTheme.titleSmall,
+                          ),
+                          Text(
+                            'Chọn dịp mặc hoặc ghi chú riêng cho ngày đặc biệt',
+                            style: textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Icon(
-                    expanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: colors.warmUmber,
-                  ),
-                ],
+                    ExcludeSemantics(
+                      child: Icon(
+                        expanded
+                            ? Icons.expand_less_rounded
+                            : Icons.expand_more_rounded,
+                        color: colors.warmUmber,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -309,10 +318,13 @@ class _WeeklyPerDayOverrideSection extends StatelessWidget {
                         final wd = _shortWeekdays[dt.weekday - 1];
                         return 'Ngày ${i + 1} · $wd ${dt.day}/${dt.month}';
                       }(),
+                      items: vm.items,
                       dayOverride: vm.dayOverrides[i],
                       onOccasionChanged: (occ) =>
                           vm.setDayOverride(i, occasion: occ),
                       onNoteChanged: (note) => vm.setDayOverride(i, note: note),
+                      onAnchorsChanged: (ids) =>
+                          vm.setDayOverride(i, anchorItemIds: ids),
                     ),
                   ],
                 ],
@@ -329,16 +341,20 @@ class _PerDayOverrideRow extends StatelessWidget {
   const _PerDayOverrideRow({
     required this.dayIndex,
     required this.dateLabel,
+    required this.items,
     required this.dayOverride,
     required this.onOccasionChanged,
     required this.onNoteChanged,
+    required this.onAnchorsChanged,
   });
 
   final int dayIndex;
   final String dateLabel;
+  final List<GarmentItem> items;
   final PlannerDayOverride dayOverride;
   final ValueChanged<String> onOccasionChanged;
   final ValueChanged<String> onNoteChanged;
+  final ValueChanged<List<String>> onAnchorsChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -358,25 +374,28 @@ class _PerDayOverrideRow extends StatelessWidget {
           Row(
             children: [
               Expanded(child: Text(dateLabel, style: textTheme.labelLarge)),
-              DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  key: Key('weekly_day_occasion_$dayIndex'),
-                  value: WardrobeCatalog.occasionLabels.containsKey(
-                    dayOverride.occasion,
-                  )
-                      ? dayOverride.occasion
-                      : 'casual',
-                  isDense: true,
-                  items: [
-                    for (final entry in WardrobeCatalog.occasionLabels.entries)
-                      DropdownMenuItem<String>(
-                        value: entry.key,
-                        child: Text(entry.value, style: textTheme.bodySmall),
-                      ),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) onOccasionChanged(val);
-                  },
+              Semantics(
+                label: 'Dịp mặc cho $dateLabel',
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: Key('weekly_day_occasion_$dayIndex'),
+                    value: WardrobeCatalog.occasionLabels.containsKey(
+                      dayOverride.occasion,
+                    )
+                        ? dayOverride.occasion
+                        : 'casual',
+                    itemHeight: 48,
+                    items: [
+                      for (final entry in WardrobeCatalog.occasionLabels.entries)
+                        DropdownMenuItem<String>(
+                          value: entry.key,
+                          child: Text(entry.value, style: textTheme.bodySmall),
+                        ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) onOccasionChanged(val);
+                    },
+                  ),
                 ),
               ),
             ],
@@ -392,6 +411,13 @@ class _PerDayOverrideRow extends StatelessWidget {
               counterText: '',
               hintText: 'Ghi chú riêng (VD: gặp khách hàng, tiệc tối...)',
             ),
+          ),
+          const SizedBox(height: 8),
+          AnchorItemPicker(
+            items: items,
+            selectedIds: dayOverride.anchorItemIds,
+            compact: true,
+            onChanged: onAnchorsChanged,
           ),
         ],
       ),

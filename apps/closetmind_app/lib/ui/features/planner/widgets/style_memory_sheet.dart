@@ -104,6 +104,22 @@ class _StyleMemorySheetState extends State<StyleMemorySheet> {
                 style: textTheme.bodySmall,
               ),
               section(
+                'Gu giới tính',
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final entry in PlannerCatalog.genderPreferences.entries)
+                      ChoiceChip(
+                        key: Key('gender_pref_chip_${entry.key}'),
+                        label: Text(entry.value),
+                        selected: memory.genderPreference == entry.key,
+                        onSelected: (_) => vm.setGenderPreference(entry.key),
+                      ),
+                  ],
+                ),
+              ),
+              section(
                 'Bộ đã thích (${liked.length}/${StyleMemory.maxLikedOutfits})',
                 liked.isEmpty
                     ? Text('Chưa có bộ nào. Bấm "Thích bộ này" ở lịch hoặc Phối nhanh.', style: textTheme.bodySmall)

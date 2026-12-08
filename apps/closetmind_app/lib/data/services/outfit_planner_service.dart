@@ -40,16 +40,23 @@ class PlannerContext {
 }
 
 class WeeklyDayRequest {
-  const WeeklyDayRequest({required this.date, required this.occasion, this.note});
+  const WeeklyDayRequest({
+    required this.date,
+    required this.occasion,
+    this.note,
+    this.anchorItemIds = const [],
+  });
 
   final DateTime date;
   final String occasion;
   final String? note;
+  final List<String> anchorItemIds;
 
   Map<String, dynamic> toJson() => {
     'date': dateKey(date),
     'occasion': occasion,
     if (note != null && note!.isNotEmpty) 'note': note,
+    if (anchorItemIds.isNotEmpty) 'anchorItemIds': anchorItemIds,
   };
 }
 
@@ -72,6 +79,7 @@ abstract class OutfitPlannerService {
     required PlannerContext context,
     required String occasion,
     required String preferences,
+    List<String> anchorItemIds = const [],
   });
 
   Future<({List<OutfitLook> outfits, String? notice})> suggest({
@@ -79,6 +87,7 @@ abstract class OutfitPlannerService {
     required String occasion,
     required String preferences,
     String? confirmationToken,
+    List<String> anchorItemIds = const [],
     required List<List<String>> excluded,
   });
 
@@ -88,6 +97,7 @@ abstract class OutfitPlannerService {
     required List<WeeklyDayRequest> days,
     required List<String> concepts,
     String? userNeeds,
+    String packingMode = kDefaultPackingMode,
   });
 
   Future<({WeeklyDayPlan? day, List<AgentStepTrace> agentSteps, String? notice})>
@@ -178,24 +188,38 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
     String occasion,
     String preferences,
     String? token,
+    List<String> anchorItemIds,
     List<List<String>> excluded,
-  ) => {
-    'occasion': occasion,
-    if (preferences.isNotEmpty) 'preferences': preferences,
-    'confirmationToken': ?token,
-    'excludedOutfits': excluded,
-    ...context.toJson(),
-  };
+  ) {
+    final loc = _location(context);
+    return {
+      'occasion': occasion,
+      if (preferences.isNotEmpty) 'preferences': preferences,
+      'confirmationToken': ?token,
+      'location': ?loc,
+      if (anchorItemIds.isNotEmpty) 'anchorItemIds': anchorItemIds,
+      'excludedOutfits': excluded,
+      ...context.toJson(),
+    };
+  }
 
   @override
   Future<PreferenceAnalysis> analyzePreferences({
     required PlannerContext context,
     required String occasion,
     required String preferences,
+    List<String> anchorItemIds = const [],
   }) async {
     final response = await _api.postJson(
       '/api/outfit-suggestions/preferences',
-      _suggestionBody(context, occasion, preferences, null, const []),
+      _suggestionBody(
+        context,
+        occasion,
+        preferences,
+        null,
+        anchorItemIds,
+        const [],
+      ),
       timeout: _aiTimeout,
     );
     return PreferenceAnalysis.fromJson(response);
@@ -207,11 +231,19 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
     required String occasion,
     required String preferences,
     String? confirmationToken,
+    List<String> anchorItemIds = const [],
     required List<List<String>> excluded,
   }) async {
     final response = await _api.postJson(
       '/api/outfit-suggestions',
-      _suggestionBody(context, occasion, preferences, confirmationToken, excluded),
+      _suggestionBody(
+        context,
+        occasion,
+        preferences,
+        confirmationToken,
+        anchorItemIds,
+        excluded,
+      ),
       timeout: _aiTimeout,
     );
     final raw = response['outfits'];
@@ -230,6 +262,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
     required List<WeeklyDayRequest> days,
     required List<String> concepts,
     String? userNeeds,
+    String packingMode = kDefaultPackingMode,
   }) async {
     final cleanDest = destination.trim();
     final safeDest = cleanDest.length > 120
@@ -244,6 +277,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
     final safeNeeds = cleanNeeds.length > 240
         ? cleanNeeds.substring(0, 240)
         : cleanNeeds;
+    final safePackingMode = normalizePackingMode(packingMode);
 
     final response = await _api.postJson(
       '/api/stylist-agent/travel-pack',
@@ -252,6 +286,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         'days': [for (final day in days) day.toJson()],
         'concepts': cleanConcepts,
         if (safeNeeds.isNotEmpty) 'userNeeds': safeNeeds,
+        'packingMode': safePackingMode,
         ...context.toJson(),
       },
       timeout: _travelTimeout,
@@ -264,6 +299,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
       concepts: cleanConcepts,
       userNeeds: safeNeeds.isEmpty ? null : safeNeeds,
       notesByDate: notesByDate,
+      packingMode: safePackingMode,
     );
   }
 
@@ -321,6 +357,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         if (plan.userNeeds != null && plan.userNeeds!.trim().isNotEmpty)
           'userNeeds': plan.userNeeds!.trim(),
         if (safeSummary.isNotEmpty) 'destinationSummary': safeSummary,
+        'packingMode': normalizePackingMode(plan.packingMode),
         ...context.toJson(),
         'currentItemIds': currentItemIds.length >= 2
             ? currentItemIds

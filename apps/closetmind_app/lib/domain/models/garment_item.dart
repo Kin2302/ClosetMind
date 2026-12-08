@@ -68,6 +68,9 @@ class GarmentItem {
       'details': details,
       'styleTags': styleTags,
       'occasions': occasions,
+      'isFavorite': isFavorite,
+      'wearCount': wearCount,
+      if (lastWornAt != null) 'lastWornAt': lastWornAt!.toUtc().toIso8601String(),
     };
   }
 

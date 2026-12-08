@@ -33,9 +33,12 @@ import {
   MAX_LIKED_OUTFITS,
   MAX_PREFERRED_COLORS,
   MAX_SKIPPED_OUTFITS,
+  parseDateKey,
   presetLabel,
   sameIdSet,
   sanitizeStyleMemory,
+  toDateKey,
+  type GenderPreferenceKey,
   type PlannerOccasion,
   type StyleMemory,
   type StylePresetKey,
@@ -43,6 +46,7 @@ import {
   type WeeklyPlan,
 } from '../data/plannerModels';
 import {
+  commitQuickOutfitWorn,
   commitWeeklyDayWorn,
   loadStyleMemory,
   loadWeeklyPlan,
@@ -50,8 +54,10 @@ import {
   saveWeeklyPlan,
 } from '../data/plannerRepo';
 import {
+  DEFAULT_PACKING_MODE,
   MAX_PACKING_CONCEPTS,
   recomputePackingStats,
+  type PackingModeKey,
   type TravelPackingPlan,
 } from '../data/packingModels';
 import {
@@ -78,6 +84,7 @@ import { TravelPackConfigDrawer } from '../components/app/TravelPackConfigDrawer
 import { TravelPackPanel } from '../components/app/TravelPackPanel';
 import { TravelSuitcaseStage } from '../components/app/TravelSuitcaseStage';
 import type { SuitcaseTagId } from '../components/app/suitcaseHelpers';
+import { QuickSuggestDrawer } from '../components/app/QuickSuggestDrawer';
 
 export interface PlannerPagePreviewProps {
   initialItems: GarmentItem[];
@@ -126,7 +133,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const [activeSuitcaseTag, setActiveSuitcaseTag] = useState<SuitcaseTagId | null>(null);
   const [travelConfigOpen, setTravelConfigOpen] = useState(false);
   const [travelDestination, setTravelDestination] = useState('Đà Lạt');
+  const [travelStartDate, setTravelStartDate] = useState(() => toDateKey(new Date()));
   const [travelDayCount, setTravelDayCount] = useState(4);
+  const [travelPackingMode, setTravelPackingMode] = useState<PackingModeKey>(DEFAULT_PACKING_MODE);
   const [travelDefaultOccasion, setTravelDefaultOccasion] = useState<PlannerOccasion>('casual');
   const [travelDayOverrides, setTravelDayOverrides] = useState<PlannerDayOverride[]>(() =>
     Array.from({ length: 7 }, () => ({ occasion: 'casual', note: '' })),
@@ -135,6 +144,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const [travelUserNeeds, setTravelUserNeeds] = useState('');
   const [isGeneratingTravel, setIsGeneratingTravel] = useState(false);
   const [isOpeningRoom, setIsOpeningRoom] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
 
   const [loading, setLoading] = useState(!isPreview);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -666,6 +676,8 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           checkedItemIds: [],
           totalOutfitSlots: stats.totalOutfitSlots,
           savedItemCount: stats.savedItemCount,
+          packingMode: travelPackingMode,
+          travelProfile: null,
           packingTips: ['Mang thêm áo khoác mỏng dễ phối lớp.'],
           agentSteps: [
             {
@@ -689,6 +701,8 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           concepts: travelConcepts,
           userNeeds: travelUserNeeds,
           styleMemory: memory,
+          startDate: parseDateKey(travelStartDate) ?? undefined,
+          packingMode: travelPackingMode,
         });
       }
 
@@ -1129,6 +1143,15 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
 
           {activeMode === 'weekly' ? (
             <>
+              <button
+                type="button"
+                onClick={() => setQuickOpen(true)}
+                disabled={isGenerating}
+                className="btn-secondary !min-h-[44px]"
+              >
+                <Sparkles className="h-4 w-4 text-terra-ink" aria-hidden="true" />
+                <span>Phối nhanh</span>
+              </button>
               {activePlan && (
                 <button
                   type="button"
@@ -1548,6 +1571,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         onSelectPreset={(stylePreset: StylePresetKey) =>
           void persistMemory({ ...memory, stylePreset })
         }
+        onSelectGenderPreference={(genderPreference: GenderPreferenceKey) =>
+          void persistMemory({ ...memory, genderPreference })
+        }
         onTogglePreferredColor={handleTogglePreferredColor}
         onRemoveLikedOutfit={(targetIds) =>
           void persistMemory({
@@ -1571,8 +1597,12 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         onClose={() => setTravelConfigOpen(false)}
         destination={travelDestination}
         onDestinationChange={setTravelDestination}
+        startDate={travelStartDate}
+        onStartDateChange={setTravelStartDate}
         dayCount={travelDayCount}
         onDayCountChange={setTravelDayCount}
+        packingMode={travelPackingMode}
+        onPackingModeChange={setTravelPackingMode}
         defaultOccasion={travelDefaultOccasion}
         onDefaultOccasionChange={handleTravelDefaultOccasionChange}
         dayOverrides={travelDayOverrides}
@@ -1585,9 +1615,94 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         onSelectPreset={(stylePreset: StylePresetKey) =>
           void persistMemory({ ...memory, stylePreset })
         }
+        wardrobeItems={items}
         canMakeOutfit={wardrobeReady}
         isGenerating={isGeneratingTravel}
         onGenerate={() => void handleGenerateTravelPack()}
+      />
+
+      {/* Quick Outfit Suggestion Drawer */}
+      <QuickSuggestDrawer
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        isPreview={isPreview}
+        items={items}
+        itemsById={itemsById}
+        memory={memory}
+        canMakeOutfit={wardrobeReady}
+        hasWeeklyPlan={Boolean(activePlan)}
+        isMutating={isMutating}
+        onToggleLike={(itemIds) => {
+          const valid = itemIds.filter((id) => itemsById.has(id));
+          if (valid.length < 2) return;
+          const rest = memory.likedOutfits.filter((e) => !sameIdSet(e, valid));
+          const liked = isOutfitLiked(memory, valid) ? rest : [valid, ...rest];
+          void persistMemory({ ...memory, likedOutfits: liked });
+        }}
+        onMarkWorn={async (look) => {
+          if (isPreview || !user) {
+            showToast('Đã ghi nhận lượt mặc hôm nay (xem thử).');
+            return true;
+          }
+          const validIds = look.itemIds.filter((id) => itemsById.has(id));
+          if (validIds.length < 2) return false;
+          setIsMutating(true);
+          try {
+            const nextMemory = sanitizeStyleMemory(
+              {
+                ...memory,
+                likedOutfits: [
+                  validIds,
+                  ...memory.likedOutfits.filter((e) => !sameIdSet(e, validIds)),
+                ],
+                avoidedItemIds: memory.avoidedItemIds.filter(
+                  (id) => !validIds.includes(id),
+                ),
+              },
+              new Set(itemsById.keys()),
+            );
+            await commitQuickOutfitWorn(user.uid, {
+              garmentIds: validIds,
+              memory: nextMemory,
+            });
+            setMemory(nextMemory);
+            showToast('Đã ghi nhận lượt mặc hôm nay.');
+            return true;
+          } catch {
+            setErrorMessage('Không thể ghi nhận lượt mặc lúc này. Vui lòng thử lại.');
+            return false;
+          } finally {
+            setIsMutating(false);
+          }
+        }}
+        onSendToTryOn={(itemIds) => {
+          writeTryOnHandoffIds(itemIds);
+          navigate('/app/try-on');
+        }}
+        onApplyToSelectedDay={async (look) => {
+          if (!activePlan || selectedDayIndex >= activePlan.days.length) return;
+          const days = activePlan.days.map((d, idx) =>
+            idx === selectedDayIndex
+              ? {
+                  ...d,
+                  look,
+                  hasAdjacentRepeat: false,
+                  isManuallyEdited: false,
+                  wornAt: null,
+                }
+              : d,
+          );
+          const updated: WeeklyPlan = { ...activePlan, days };
+          if (hasUnsavedDraft) {
+            setDraftPlan(updated);
+          } else {
+            setSavedPlan(updated);
+            if (!isPreview && user) {
+              await saveWeeklyPlan(user.uid, updated);
+            }
+          }
+          showToast('Đã áp dụng bộ phối nhanh cho ngày đang chọn.');
+        }}
       />
 
       {/* Bottom Toast */}

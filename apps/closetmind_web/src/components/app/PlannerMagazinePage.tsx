@@ -25,6 +25,7 @@ import {
   canRemoveGarmentFromOutfit,
   formatTempRange,
   formatVietnameseDayLabel,
+  formatWeatherExtras,
   MAX_OUTFIT_ITEMS,
   pruneDayAgainstWardrobe,
   sortOutfitGarments,
@@ -473,6 +474,14 @@ export function PlannerMagazinePage({
                             Khả năng mưa {day.weather.precipitationProbability}%
                           </p>
                         )}
+                        {(() => {
+                          const extras = formatWeatherExtras(day.weather);
+                          return extras ? (
+                            <p className="m-0 text-xs text-umber tabular-nums">
+                              {extras}
+                            </p>
+                          ) : null;
+                        })()}
                       </div>
                     </div>
                     <p className="m-0 font-serif text-xl font-medium text-ink tabular-nums">

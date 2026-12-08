@@ -26,6 +26,7 @@ import {
   type WeeklyDayPlan,
 } from '../../data/plannerModels';
 import {
+  PACKING_MODE_LABELS,
   recomputePackingStats,
   type TravelPackingPlan,
 } from '../../data/packingModels';
@@ -311,6 +312,9 @@ export function TravelPackPanel({
                           <span className="rounded-full border border-sand bg-alabaster px-2.5 py-0.5 text-[11px] font-medium text-umber tabular-nums">
                             {plan.days.length} ngày
                           </span>
+                          <span className="rounded-full border border-sand bg-alabaster px-2.5 py-0.5 text-[11px] font-medium text-umber">
+                            {PACKING_MODE_LABELS[plan.packingMode]}
+                          </span>
                         </div>
 
                         <p className="mt-3 mb-0 text-sm leading-relaxed text-ink">
@@ -338,6 +342,52 @@ export function TravelPackPanel({
                             <strong className="text-ink">Lưu ý trang phục:</strong>{' '}
                             {plan.dressEtiquette}
                           </p>
+                        )}
+
+                        {plan.travelProfile && (
+                          <div className="mt-3.5 rounded-2xl border border-sand/80 bg-alabaster p-3.5 space-y-2 text-xs">
+                            <p className="m-0 font-semibold text-ink">
+                              Cẩm nang điểm đến 5 chiều
+                            </p>
+                            {plan.travelProfile.climateNuance && (
+                              <p className="m-0 text-umber">
+                                <strong className="text-ink">Khí hậu &amp; độ ẩm:</strong>{' '}
+                                {plan.travelProfile.climateNuance}
+                              </p>
+                            )}
+                            {plan.travelProfile.terrainAndFootwear && (
+                              <p className="m-0 text-umber">
+                                <strong className="text-ink">Địa hình &amp; giày:</strong>{' '}
+                                {plan.travelProfile.terrainAndFootwear}
+                              </p>
+                            )}
+                            {plan.travelProfile.culturalDressCode && (
+                              <p className="m-0 text-umber">
+                                <strong className="text-ink">Văn hóa mặc:</strong>{' '}
+                                {plan.travelProfile.culturalDressCode}
+                              </p>
+                            )}
+                            {plan.travelProfile.photoPalette.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                <span className="font-semibold text-ink">Bảng màu lên ảnh:</span>
+                                {plan.travelProfile.photoPalette.map((color) => (
+                                  <span
+                                    key={color}
+                                    className="rounded-full border border-sand bg-surface px-2.5 py-0.5 text-[11px] text-ink"
+                                  >
+                                    {color}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {plan.travelProfile.essentialHints.length > 0 && (
+                              <ul className="m-0 list-disc space-y-0.5 pl-4 text-umber">
+                                {plan.travelProfile.essentialHints.map((hint) => (
+                                  <li key={hint}>{hint}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
                         )}
 
                         {plan.packingTips.length > 0 && (

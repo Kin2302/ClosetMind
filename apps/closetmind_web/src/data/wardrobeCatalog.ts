@@ -98,6 +98,10 @@ export const OCCASION_LABELS: Record<string, string> = {
   study: 'Đi học',
   work: 'Đi làm',
   casual: 'Đi chơi',
+  date: 'Hẹn hò',
+  formal_event: 'Dự tiệc',
+  active: 'Thể thao',
+  cultural: 'Lễ chùa / Văn hóa',
 };
 
 export function categoryLabel(code: string): string {

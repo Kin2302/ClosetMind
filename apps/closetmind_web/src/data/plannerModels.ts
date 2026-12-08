@@ -4,6 +4,21 @@ import type { GarmentItem } from './sampleGarments';
 export const DEFAULT_STYLE_PRESET = 'auto' as const;
 export const DEFAULT_CITY_ID = 'hcm' as const;
 export const NO_WEATHER_CITY_ID = 'none' as const;
+export const DEFAULT_GENDER_PREFERENCE = 'any' as const;
+
+export type GenderPreferenceKey = 'any' | 'men' | 'women';
+
+export const GENDER_PREFERENCE_ORDER: readonly GenderPreferenceKey[] = [
+  'any',
+  'men',
+  'women',
+];
+
+export const GENDER_PREFERENCE_LABELS: Record<GenderPreferenceKey, string> = {
+  any: 'Mọi kiểu',
+  men: 'Đồ nam',
+  women: 'Đồ nữ',
+};
 
 export type StylePresetKey =
   | 'auto'
@@ -67,6 +82,7 @@ export const VALID_STYLE_MEMORY_COLORS = [
 export const ALLOWED_STYLE_MEMORY_KEYS = [
   'stylePreset',
   'cityId',
+  'genderPreference',
   'likedOutfits',
   'preferredColors',
   'preferredStyleTags',
@@ -93,7 +109,15 @@ export const MAX_PLAN_NOTICE_LENGTH = 500;
 
 export const TRY_ON_HANDOFF_STORAGE_KEY = 'closetmind:pendingTryOnItemIds';
 
-export const PLANNER_OCCASIONS = ['study', 'work', 'casual'] as const;
+export const PLANNER_OCCASIONS = [
+  'study',
+  'work',
+  'casual',
+  'date',
+  'formal_event',
+  'active',
+  'cultural',
+] as const;
 export type PlannerOccasion = (typeof PLANNER_OCCASIONS)[number];
 
 export const ADD_CATEGORY_ORDER = [
@@ -109,6 +133,7 @@ export const ADD_CATEGORY_ORDER = [
 export interface StyleMemory {
   stylePreset: StylePresetKey;
   cityId: string;
+  genderPreference: GenderPreferenceKey;
   likedOutfits: string[][];
   preferredColors: string[];
   preferredStyleTags: string[];
@@ -121,6 +146,10 @@ export interface DailyWeather {
   precipitationProbability: number | null;
   conditionCode: string;
   conditionVi: string;
+  apparentTempMinC?: number | null;
+  apparentTempMaxC?: number | null;
+  windSpeedMaxKmh?: number | null;
+  uvIndexMax?: number | null;
 }
 
 export interface OutfitLook {
@@ -151,6 +180,7 @@ export function createDefaultStyleMemory(): StyleMemory {
   return {
     stylePreset: DEFAULT_STYLE_PRESET,
     cityId: DEFAULT_CITY_ID,
+    genderPreference: DEFAULT_GENDER_PREFERENCE,
     likedOutfits: [],
     preferredColors: [],
     preferredStyleTags: [],
@@ -172,6 +202,10 @@ export function cityLabel(id: string): string {
 
 export function isValidStylePreset(key: string): key is StylePresetKey {
   return Object.prototype.hasOwnProperty.call(STYLE_PRESETS, key);
+}
+
+export function isValidGenderPreference(key: string): key is GenderPreferenceKey {
+  return Object.prototype.hasOwnProperty.call(GENDER_PREFERENCE_LABELS, key);
 }
 
 export function presetLabel(key: string): string {
@@ -339,6 +373,9 @@ export function toBackendOutfitItem(item: GarmentItem) {
     details: item.details,
     styleTags: item.styleTags,
     occasions: item.occasions,
+    isFavorite: item.isFavorite,
+    wearCount: item.wearCount,
+    ...(item.lastWornAt ? { lastWornAt: item.lastWornAt.toISOString() } : {}),
   };
 }
 
@@ -381,9 +418,14 @@ export function sanitizeStyleMemory(
       ? memory.cityId
       : DEFAULT_CITY_ID;
 
+  const genderPreference = isValidGenderPreference(memory.genderPreference)
+    ? memory.genderPreference
+    : DEFAULT_GENDER_PREFERENCE;
+
   return {
     stylePreset,
     cityId,
+    genderPreference,
     likedOutfits: liked,
     preferredColors,
     preferredStyleTags,
@@ -401,6 +443,7 @@ export function styleMemoryToRequestJson(
     preferredStyleTags: clean.preferredStyleTags,
     preferredColors: clean.preferredColors,
     avoidedItemIds: clean.avoidedItemIds,
+    genderPreference: clean.genderPreference,
   };
 }
 
@@ -412,6 +455,7 @@ export function styleMemoryToFirestore(
   return {
     stylePreset: clean.stylePreset,
     cityId: clean.cityId,
+    genderPreference: clean.genderPreference,
     likedOutfits: clean.likedOutfits.map((ids) => ({ ids })),
     preferredColors: clean.preferredColors,
     preferredStyleTags: clean.preferredStyleTags,
@@ -448,11 +492,19 @@ export function styleMemoryFromFirestore(
         ? data.stylePreset
         : DEFAULT_STYLE_PRESET,
     cityId: typeof data.cityId === 'string' ? data.cityId : DEFAULT_CITY_ID,
+    genderPreference:
+      typeof data.genderPreference === 'string' && isValidGenderPreference(data.genderPreference)
+        ? data.genderPreference
+        : DEFAULT_GENDER_PREFERENCE,
     likedOutfits,
     preferredColors: readStringArray(data.preferredColors),
     preferredStyleTags: readStringArray(data.preferredStyleTags),
     avoidedItemIds: readStringArray(data.avoidedItemIds),
   });
+}
+
+function readOptionalFiniteNumber(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
 }
 
 export function parseDailyWeather(raw: unknown): DailyWeather | null {
@@ -465,17 +517,46 @@ export function parseDailyWeather(raw: unknown): DailyWeather | null {
     typeof rec.precipitationProbability === 'number'
       ? Math.round(rec.precipitationProbability)
       : null;
+  const apparentTempMinC = readOptionalFiniteNumber(rec.apparentTempMinC);
+  const apparentTempMaxC = readOptionalFiniteNumber(rec.apparentTempMaxC);
+  const windSpeedMaxKmh = readOptionalFiniteNumber(rec.windSpeedMaxKmh);
+  const uvIndexMax = readOptionalFiniteNumber(rec.uvIndexMax);
   return {
     tempMinC,
     tempMaxC,
     precipitationProbability: precip,
     conditionCode: typeof rec.conditionCode === 'string' ? rec.conditionCode : '',
     conditionVi: typeof rec.conditionVi === 'string' ? rec.conditionVi : '',
+    ...(apparentTempMinC !== null ? { apparentTempMinC } : {}),
+    ...(apparentTempMaxC !== null ? { apparentTempMaxC } : {}),
+    ...(windSpeedMaxKmh !== null ? { windSpeedMaxKmh } : {}),
+    ...(uvIndexMax !== null ? { uvIndexMax } : {}),
   };
 }
 
 export function formatTempRange(weather: DailyWeather): string {
   return `${Math.round(weather.tempMinC)}–${Math.round(weather.tempMaxC)}°`;
+}
+
+export function formatWeatherExtras(weather: DailyWeather): string | null {
+  const parts: string[] = [];
+  if (
+    weather.apparentTempMinC != null &&
+    weather.apparentTempMaxC != null &&
+    (Math.abs(weather.apparentTempMinC - weather.tempMinC) >= 2 ||
+      Math.abs(weather.apparentTempMaxC - weather.tempMaxC) >= 2)
+  ) {
+    parts.push(
+      `Cảm giác ${Math.round(weather.apparentTempMinC)}–${Math.round(weather.apparentTempMaxC)}°`,
+    );
+  }
+  if (weather.windSpeedMaxKmh != null && weather.windSpeedMaxKmh >= 10) {
+    parts.push(`Gió ${Math.round(weather.windSpeedMaxKmh)} km/h`);
+  }
+  if (weather.uvIndexMax != null && weather.uvIndexMax >= 3) {
+    parts.push(`UV ${Math.round(weather.uvIndexMax)}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 export function weeklyDayToFirestore(day: WeeklyDayPlan): Record<string, unknown> {
@@ -493,6 +574,16 @@ export function weeklyDayToFirestore(day: WeeklyDayPlan): Record<string, unknown
           precipitationProbability: day.weather.precipitationProbability,
           conditionCode: day.weather.conditionCode,
           conditionVi: day.weather.conditionVi,
+          ...(day.weather.apparentTempMinC != null
+            ? { apparentTempMinC: day.weather.apparentTempMinC }
+            : {}),
+          ...(day.weather.apparentTempMaxC != null
+            ? { apparentTempMaxC: day.weather.apparentTempMaxC }
+            : {}),
+          ...(day.weather.windSpeedMaxKmh != null
+            ? { windSpeedMaxKmh: day.weather.windSpeedMaxKmh }
+            : {}),
+          ...(day.weather.uvIndexMax != null ? { uvIndexMax: day.weather.uvIndexMax } : {}),
         }
       : null,
     hasAdjacentRepeat: day.hasAdjacentRepeat,
@@ -605,4 +696,24 @@ export function sortOutfitGarments(
     const rankB = DISPLAY_CATEGORY_RANK[b.category] ?? 99;
     return rankA - rankB;
   });
+}
+
+const MAIN_OUTFIT_CATEGORIES = new Set(['top', 'pants', 'skirt', 'dress', 'shoes']);
+
+export function extractMainOutfitIds(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, GarmentItem>,
+): string[] | null {
+  const main = distinctStrings(ids).filter((id) => {
+    const cat = byId.get(id)?.category;
+    return cat != null && MAIN_OUTFIT_CATEGORIES.has(cat);
+  });
+  if (main.length < 2 || main.length > 3) return null;
+  const cats = new Set(main.map((id) => byId.get(id)!.category));
+  const isDress = main.length === 2 && cats.has('dress') && cats.has('shoes');
+  const isSeparates =
+    cats.has('top') &&
+    (cats.has('pants') || cats.has('skirt')) &&
+    (main.length === 2 || cats.has('shoes'));
+  return isDress || isSeparates ? main : null;
 }

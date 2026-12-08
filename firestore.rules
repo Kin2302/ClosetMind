@@ -41,6 +41,7 @@ rules_version = '2';
 //   - preferredColors: list of color codes (required, <= 5 items)
 //   - preferredStyleTags: list (required, <= 10 items)
 //   - avoidedItemIds: list (required, <= 20 items)
+//   - genderPreference: string | null (optional, 'any' | 'men' | 'women')
 //   - updatedAt: timestamp (required)
 //
 // Document: users/{uid}/weeklyPlans/current
@@ -71,6 +72,8 @@ rules_version = '2';
 //   - savedItemCount: int (required, 0..100)
 //   - packingTips: list (required, <= 5 items)
 //   - agentSteps: list (required, <= 6 items)
+//   - packingMode: string | null (optional, 'minimal' | 'balanced' | 'variety')
+//   - travelProfile: map | null (optional, { climateNuance, terrainAndFootwear, culturalDressCode, photoPalette, essentialHints })
 //   - notice: string | null (optional, <= 1000 chars)
 //   - createdAt: string (required, ISO 8601 date string, 10..64 chars)
 //   - updatedAt: timestamp (required)
@@ -353,6 +356,7 @@ service cloud.firestore {
           'preferredColors',
           'preferredStyleTags',
           'avoidedItemIds',
+          'genderPreference',
           'updatedAt'
         ]) &&
         hasRequiredFields(data, [
@@ -371,6 +375,7 @@ service cloud.firestore {
         data.preferredColors.hasOnly(validColors) &&
         isValidList(data.preferredStyleTags, 10) &&
         isValidList(data.avoidedItemIds, 20) &&
+        (!('genderPreference' in data) || data.genderPreference == null || data.genderPreference in ['any', 'men', 'women']) &&
         data.updatedAt is timestamp;
     }
 
@@ -385,7 +390,7 @@ service cloud.firestore {
         day.itemIds is list && day.itemIds.size() <= 10 &&
         (note == null || (note is string && note.size() <= 500)) &&
         exp is string && exp.size() <= 1000 &&
-        (w == null || (w is map && w.keys().size() <= 5));
+        (w == null || (w is map && w.keys().size() <= 9));
     }
 
     function isValidWeeklyDays(days) {
@@ -457,12 +462,31 @@ service cloud.firestore {
         (sources.size() <= 2 || isValidPackingSource(sources[2]));
     }
 
+    function isValidTravelProfile(p) {
+      let cdc = p.get('culturalDressCode', null);
+      return p is map &&
+        p.keys().hasOnly([
+          'climateNuance',
+          'terrainAndFootwear',
+          'culturalDressCode',
+          'photoPalette',
+          'essentialHints'
+        ]) &&
+        p.get('climateNuance', '') is string && p.get('climateNuance', '').size() <= 400 &&
+        p.get('terrainAndFootwear', '') is string && p.get('terrainAndFootwear', '').size() <= 400 &&
+        (cdc == null || (cdc is string && cdc.size() <= 400)) &&
+        p.get('photoPalette', []) is list && p.get('photoPalette', []).size() <= 8 &&
+        p.get('essentialHints', []) is list && p.get('essentialHints', []).size() <= 8;
+    }
+
     function isValidPackingPlan(data) {
       let country = data.get('country', null);
       let lat = data.get('latitude', null);
       let lng = data.get('longitude', null);
       let etq = data.get('dressEtiquette', null);
       let needs = data.get('userNeeds', null);
+      let pm = data.get('packingMode', null);
+      let tp = data.get('travelProfile', null);
       let notice = data.get('notice', null);
       return data.keys().hasOnly([
           'destination',
@@ -482,6 +506,8 @@ service cloud.firestore {
           'savedItemCount',
           'packingTips',
           'agentSteps',
+          'packingMode',
+          'travelProfile',
           'notice',
           'createdAt',
           'updatedAt'
@@ -519,6 +545,8 @@ service cloud.firestore {
         data.savedItemCount is int && data.savedItemCount >= 0 && data.savedItemCount <= 100 &&
         data.packingTips is list && data.packingTips.size() <= 5 &&
         data.agentSteps is list && data.agentSteps.size() <= 6 &&
+        (pm == null || pm in ['minimal', 'balanced', 'variety']) &&
+        (tp == null || isValidTravelProfile(tp)) &&
         (notice == null || (notice is string && notice.size() <= 1000)) &&
         data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
         data.updatedAt is timestamp;

@@ -29,7 +29,31 @@ extension PlannerViewModelTravel on PlannerViewModel {
     _notify();
   }
 
-  void setTravelDayOverride(int index, {String? occasion, String? note}) {
+  void setTravelStartDate(DateTime date) {
+    final now = DateTime.now();
+    final minDate = DateTime(now.year, now.month, now.day);
+    final maxDate = minDate.add(const Duration(days: 365));
+    var clean = DateTime(date.year, date.month, date.day);
+    if (clean.isBefore(minDate)) clean = minDate;
+    if (clean.isAfter(maxDate)) clean = maxDate;
+    if (_travelStartDate == clean) return;
+    _travelStartDate = clean;
+    _notify();
+  }
+
+  void setTravelPackingMode(String mode) {
+    final normalized = normalizePackingMode(mode);
+    if (normalized == _travelPackingMode) return;
+    _travelPackingMode = normalized;
+    _notify();
+  }
+
+  void setTravelDayOverride(
+    int index, {
+    String? occasion,
+    String? note,
+    List<String>? anchorItemIds,
+  }) {
     if (index < 0 || index >= _travelDayOverrides.length) return;
     final current = _travelDayOverrides[index];
     final nextNote = note == null
@@ -38,6 +62,9 @@ extension PlannerViewModelTravel on PlannerViewModel {
     _travelDayOverrides[index] = current.copyWith(
       occasion: occasion ?? current.occasion,
       note: nextNote,
+      anchorItemIds: anchorItemIds == null
+          ? null
+          : _sanitizeAnchors(anchorItemIds),
     );
     _notify();
   }
@@ -89,7 +116,7 @@ extension PlannerViewModelTravel on PlannerViewModel {
       return;
     }
 
-    final today = now ?? DateTime.now();
+    final start = now ?? travelStartDate;
     _clearInlineEditState();
     _isGeneratingTravel = true;
     _errorMessage = null;
@@ -103,17 +130,21 @@ extension PlannerViewModelTravel on PlannerViewModel {
         days: [
           for (var i = 0; i < _travelDayCount; i++)
             WeeklyDayRequest(
-              date: DateTime(today.year, today.month, today.day + i),
+              date: DateTime(start.year, start.month, start.day + i),
               occasion: _travelDayOverrides[i].occasion,
               note: _travelDayOverrides[i].note.trim().isEmpty
                   ? null
                   : _travelDayOverrides[i].note.trim(),
+              anchorItemIds: _sanitizeAnchors(
+                _travelDayOverrides[i].anchorItemIds,
+              ),
             ),
         ],
         concepts: _travelConcepts,
         userNeeds: _travelUserNeeds.trim().isEmpty
             ? null
             : _travelUserNeeds.trim(),
+        packingMode: _travelPackingMode,
       );
       if (_uid != uid) return;
       if (generated.days.isEmpty) {

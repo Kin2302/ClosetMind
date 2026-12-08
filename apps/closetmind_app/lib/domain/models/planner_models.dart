@@ -18,6 +18,13 @@ class PlannerCatalog {
   static const String defaultPreset = 'auto';
   static const String defaultCityId = 'hcm';
   static const String noWeatherCityId = 'none';
+  static const String defaultGenderPreference = 'any';
+
+  static const Map<String, String> genderPreferences = {
+    'any': 'Mọi kiểu',
+    'men': 'Đồ nam',
+    'women': 'Đồ nữ',
+  };
 
   /// Đúng 6 key của `FashionPlaybook.json` phía Backend.
   static const Map<String, String> stylePresets = {
@@ -52,6 +59,9 @@ class PlannerCatalog {
       id == noWeatherCityId ? 'Không dùng thời tiết' : (cityById(id)?.label ?? 'TP. Hồ Chí Minh');
 
   static String presetLabel(String key) => stylePresets[key] ?? stylePresets[defaultPreset]!;
+
+  static String genderPreferenceLabel(String key) =>
+      genderPreferences[key] ?? genderPreferences[defaultGenderPreference]!;
 }
 
 List<String> _strings(Object? raw) {
@@ -83,6 +93,7 @@ class StyleMemory {
   const StyleMemory({
     this.stylePreset = PlannerCatalog.defaultPreset,
     this.cityId = PlannerCatalog.defaultCityId,
+    this.genderPreference = PlannerCatalog.defaultGenderPreference,
     this.likedOutfits = const [],
     this.preferredColors = const [],
     this.preferredStyleTags = const [],
@@ -102,6 +113,7 @@ class StyleMemory {
 
   final String stylePreset;
   final String cityId;
+  final String genderPreference;
 
   /// Mới nhất ở đầu danh sách; mỗi bộ 2–6 ID.
   final List<List<String>> likedOutfits;
@@ -114,6 +126,7 @@ class StyleMemory {
   StyleMemory copyWith({
     String? stylePreset,
     String? cityId,
+    String? genderPreference,
     List<List<String>>? likedOutfits,
     List<String>? preferredColors,
     List<String>? preferredStyleTags,
@@ -122,6 +135,7 @@ class StyleMemory {
     return StyleMemory(
       stylePreset: stylePreset ?? this.stylePreset,
       cityId: cityId ?? this.cityId,
+      genderPreference: genderPreference ?? this.genderPreference,
       likedOutfits: likedOutfits ?? this.likedOutfits,
       preferredColors: preferredColors ?? this.preferredColors,
       preferredStyleTags: preferredStyleTags ?? this.preferredStyleTags,
@@ -149,6 +163,9 @@ class StyleMemory {
       cityId: cityId == PlannerCatalog.noWeatherCityId || PlannerCatalog.cityById(cityId) != null
           ? cityId
           : PlannerCatalog.defaultCityId,
+      genderPreference: PlannerCatalog.genderPreferences.containsKey(genderPreference)
+          ? genderPreference
+          : PlannerCatalog.defaultGenderPreference,
       likedOutfits: liked,
       preferredColors: _distinct(preferredColors.where(_colorCodes.contains)).take(maxColors).toList(),
       preferredStyleTags: tags.take(maxTags).toList(),
@@ -164,6 +181,7 @@ class StyleMemory {
       'preferredStyleTags': clean.preferredStyleTags,
       'preferredColors': clean.preferredColors,
       'avoidedItemIds': clean.avoidedItemIds,
+      'genderPreference': clean.genderPreference,
     };
   }
 
@@ -171,6 +189,7 @@ class StyleMemory {
   Map<String, dynamic> toMap() => {
     'stylePreset': stylePreset,
     'cityId': cityId,
+    'genderPreference': genderPreference,
     'likedOutfits': [
       for (final ids in likedOutfits) {'ids': ids},
     ],
@@ -191,6 +210,7 @@ class StyleMemory {
     return StyleMemory(
       stylePreset: (map['stylePreset'] as String?) ?? PlannerCatalog.defaultPreset,
       cityId: (map['cityId'] as String?) ?? PlannerCatalog.defaultCityId,
+      genderPreference: (map['genderPreference'] as String?) ?? PlannerCatalog.defaultGenderPreference,
       likedOutfits: liked,
       preferredColors: _strings(map['preferredColors']),
       preferredStyleTags: _strings(map['preferredStyleTags']),
@@ -207,6 +227,10 @@ class DailyWeather {
     required this.conditionCode,
     required this.conditionVi,
     this.precipitationProbability,
+    this.apparentTempMinC,
+    this.apparentTempMaxC,
+    this.windSpeedMaxKmh,
+    this.uvIndexMax,
   });
 
   final double tempMinC;
@@ -214,8 +238,29 @@ class DailyWeather {
   final int? precipitationProbability;
   final String conditionCode;
   final String conditionVi;
+  final double? apparentTempMinC;
+  final double? apparentTempMaxC;
+  final double? windSpeedMaxKmh;
+  final double? uvIndexMax;
 
   String get rangeText => '${tempMinC.round()}–${tempMaxC.round()}°';
+
+  String? get detailLine {
+    final parts = <String>[];
+    if (apparentTempMinC != null &&
+        apparentTempMaxC != null &&
+        ((apparentTempMinC! - tempMinC).abs() >= 2 ||
+            (apparentTempMaxC! - tempMaxC).abs() >= 2)) {
+      parts.add('Cảm giác ${apparentTempMinC!.round()}–${apparentTempMaxC!.round()}°');
+    }
+    if (windSpeedMaxKmh != null && windSpeedMaxKmh! >= 10) {
+      parts.add('Gió ${windSpeedMaxKmh!.round()} km/h');
+    }
+    if (uvIndexMax != null && uvIndexMax! >= 3) {
+      parts.add('UV ${uvIndexMax!.round()}');
+    }
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 
   Map<String, dynamic> toMap() => {
     'tempMinC': tempMinC,
@@ -223,6 +268,10 @@ class DailyWeather {
     'precipitationProbability': precipitationProbability,
     'conditionCode': conditionCode,
     'conditionVi': conditionVi,
+    'apparentTempMinC': ?apparentTempMinC,
+    'apparentTempMaxC': ?apparentTempMaxC,
+    'windSpeedMaxKmh': ?windSpeedMaxKmh,
+    'uvIndexMax': ?uvIndexMax,
   };
 
   static DailyWeather? tryParse(Object? raw) {
@@ -236,6 +285,10 @@ class DailyWeather {
       precipitationProbability: (raw['precipitationProbability'] as num?)?.toInt(),
       conditionCode: (raw['conditionCode'] as String?) ?? '',
       conditionVi: (raw['conditionVi'] as String?) ?? '',
+      apparentTempMinC: (raw['apparentTempMinC'] as num?)?.toDouble(),
+      apparentTempMaxC: (raw['apparentTempMaxC'] as num?)?.toDouble(),
+      windSpeedMaxKmh: (raw['windSpeedMaxKmh'] as num?)?.toDouble(),
+      uvIndexMax: (raw['uvIndexMax'] as num?)?.toDouble(),
     );
   }
 }
@@ -437,18 +490,22 @@ class PlannerDayOverride {
   const PlannerDayOverride({
     this.occasion = 'casual',
     this.note = '',
+    this.anchorItemIds = const [],
   });
 
   final String occasion;
   final String note;
+  final List<String> anchorItemIds;
 
   PlannerDayOverride copyWith({
     String? occasion,
     String? note,
+    List<String>? anchorItemIds,
   }) {
     return PlannerDayOverride(
       occasion: occasion ?? this.occasion,
       note: note ?? this.note,
+      anchorItemIds: anchorItemIds ?? this.anchorItemIds,
     );
   }
 }

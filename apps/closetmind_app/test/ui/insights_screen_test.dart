@@ -120,7 +120,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Phối nhanh hôm nay'), findsWidgets);
-    expect(find.textContaining('Ưu tiên phối chiếc'), findsOneWidget);
+    expect(find.text('Đổi món (1/2)'), findsOneWidget);
   });
 
   testWidgets('Ẩn Chi phí mỗi lần mặc khi không có món nào ghi giá mua', (tester) async {

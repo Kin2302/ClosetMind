@@ -8,13 +8,17 @@ import {
   canRemoveGarmentFromOutfit,
   cityLabel,
   createDefaultStyleMemory,
+  extractMainOutfitIds,
+  formatWeatherExtras,
   isValidOutfitIds,
   MAX_AVOIDED_ITEMS,
   MAX_BACKEND_ITEMS,
   MAX_LIKED_OUTFITS,
   MAX_PREFERRED_COLORS,
+  parseDailyWeather,
   pickBackendItems,
   PLANNER_CITIES,
+  PLANNER_OCCASIONS,
   presetLabel,
   sanitizeStyleMemory,
   STYLE_PRESET_ORDER,
@@ -36,7 +40,7 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
     expect(presetLabel('old_money')).toBe('Cổ điển tinh tế');
   });
 
-  it('serializes styleMemory strictly within firestore.rules 7 keys and limits', () => {
+  it('serializes styleMemory strictly within firestore.rules 8 keys and limits', () => {
     const allowedKeys = new Set<string>(ALLOWED_STYLE_MEMORY_KEYS);
     const tooManyLiked = Array.from({ length: 14 }, (_, i) => [
       `top_${i}`,
@@ -49,6 +53,7 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
       ...createDefaultStyleMemory(),
       stylePreset: 'minimalist' as const,
       cityId: 'hanoi',
+      genderPreference: 'men' as const,
       likedOutfits: [...tooManyLiked, ['single_only']],
       preferredColors: tooManyColors,
       preferredStyleTags: ['tối giản', 'thanh lịch'],
@@ -57,11 +62,12 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
 
     const payload = styleMemoryToFirestore(raw);
     const keys = Object.keys(payload);
-    expect(keys).toHaveLength(7);
+    expect(keys).toHaveLength(8);
     for (const key of keys) {
       expect(allowedKeys.has(key)).toBe(true);
     }
     expect(payload.updatedAt).toBeInstanceOf(Timestamp);
+    expect(payload.genderPreference).toBe('men');
     expect(payload.likedOutfits).toHaveLength(MAX_LIKED_OUTFITS);
     expect((payload.likedOutfits as Array<{ ids: string[] }>)[0]).toHaveProperty('ids');
     expect(payload.preferredColors).toHaveLength(MAX_PREFERRED_COLORS);
@@ -71,6 +77,7 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
     const parsed = styleMemoryFromFirestore(payload);
     expect(parsed.stylePreset).toBe('minimalist');
     expect(parsed.cityId).toBe('hanoi');
+    expect(parsed.genderPreference).toBe('men');
     expect(parsed.likedOutfits).toHaveLength(MAX_LIKED_OUTFITS);
     expect(parsed.preferredColors).toEqual(['black', 'white', 'beige', 'brown', 'blue']);
   });
@@ -81,6 +88,7 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
       {
         stylePreset: 'korean_soft',
         cityId: 'dalat',
+        genderPreference: 'women',
         likedOutfits: [
           ['g1', 'g2'],
           ['g1', 'deleted_item'],
@@ -160,6 +168,34 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
     const dto = toBackendOutfitItem(base);
     expect(dto.itemId).toBe(base.id);
     expect('id' in dto).toBe(false);
+    expect(dto.isFavorite).toBe(base.isFavorite);
+    expect(dto.wearCount).toBe(base.wearCount);
+
+    expect(PLANNER_OCCASIONS).toHaveLength(7);
+
+    const weather = parseDailyWeather({
+      tempMinC: 25,
+      tempMaxC: 33,
+      precipitationProbability: 20,
+      conditionCode: 'clear',
+      conditionVi: 'Nắng nóng',
+      apparentTempMinC: 27,
+      apparentTempMaxC: 36,
+      windSpeedMaxKmh: 16,
+      uvIndexMax: 9,
+    });
+    expect(weather).not.toBeNull();
+    expect(formatWeatherExtras(weather!)).toBe('Cảm giác 27–36° · Gió 16 km/h · UV 9');
+
+    const byId = new Map(
+      buildSampleGarments(new Date('2026-12-06T00:00:00.000Z')).map((s) => [s.id, s]),
+    );
+    expect(
+      extractMainOutfitIds(
+        ['sample_top_cream_shirt', 'sample_pants_black_trousers', 'sample_outer_beige_trench'],
+        byId,
+      ),
+    ).toEqual(['sample_top_cream_shirt', 'sample_pants_black_trousers']);
 
     const many = Array.from({ length: 220 }, (_, i) => ({
       ...base,

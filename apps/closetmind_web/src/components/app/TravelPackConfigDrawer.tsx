@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronDown, Compass, Loader2, MapPin, X } from 'lucide-react';
+import type { GarmentItem } from '../../data/sampleGarments';
 import { OCCASION_LABELS } from '../../data/wardrobeCatalog';
 import {
   formatVietnameseDayLabel,
+  parseDateKey,
   PLANNER_OCCASIONS,
   STYLE_PRESET_ORDER,
   STYLE_PRESETS,
@@ -13,9 +15,13 @@ import {
 } from '../../data/plannerModels';
 import {
   MAX_PACKING_CONCEPTS,
+  PACKING_MODE_LABELS,
+  PACKING_MODE_ORDER,
   POPULAR_TRAVEL_DESTINATIONS,
   TRAVEL_CONCEPT_PRESETS,
+  type PackingModeKey,
 } from '../../data/packingModels';
+import { AnchorGarmentPicker } from './AnchorGarmentPicker';
 import type { PlannerDayOverride } from './PlannerConfigDrawer';
 
 export function TravelPackConfigDrawer({
@@ -23,8 +29,12 @@ export function TravelPackConfigDrawer({
   onClose,
   destination,
   onDestinationChange,
+  startDate,
+  onStartDateChange,
   dayCount,
   onDayCountChange,
+  packingMode,
+  onPackingModeChange,
   defaultOccasion,
   onDefaultOccasionChange,
   dayOverrides,
@@ -35,6 +45,7 @@ export function TravelPackConfigDrawer({
   onUserNeedsChange,
   stylePreset,
   onSelectPreset,
+  wardrobeItems,
   canMakeOutfit,
   isGenerating,
   onGenerate,
@@ -43,8 +54,12 @@ export function TravelPackConfigDrawer({
   onClose: () => void;
   destination: string;
   onDestinationChange: (val: string) => void;
+  startDate: string;
+  onStartDateChange: (dateKey: string) => void;
   dayCount: number;
   onDayCountChange: (count: number) => void;
+  packingMode: PackingModeKey;
+  onPackingModeChange: (mode: PackingModeKey) => void;
   defaultOccasion: PlannerOccasion;
   onDefaultOccasionChange: (occ: PlannerOccasion) => void;
   dayOverrides: readonly PlannerDayOverride[];
@@ -55,12 +70,28 @@ export function TravelPackConfigDrawer({
   onUserNeedsChange: (val: string) => void;
   stylePreset: StylePresetKey;
   onSelectPreset: (preset: StylePresetKey) => void;
+  wardrobeItems: readonly GarmentItem[];
   canMakeOutfit: boolean;
   isGenerating: boolean;
   onGenerate: () => void;
 }) {
   const prefersReduced = useReducedMotion();
   const [perDayExpanded, setPerDayExpanded] = useState(false);
+
+  const now = new Date();
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = toDateKey(todayLocal);
+  const maxLocal = new Date(
+    todayLocal.getFullYear(),
+    todayLocal.getMonth(),
+    todayLocal.getDate() + 365,
+  );
+  const maxDateKey = toDateKey(maxLocal);
+  const parsedStart = parseDateKey(startDate) ?? todayLocal;
+  const diffDays = Math.round(
+    (parsedStart.getTime() - todayLocal.getTime()) / (1000 * 60 * 60 * 24),
+  );
+  const isFarFuture = diffDays > 14;
 
   useEffect(() => {
     if (!open) return;
@@ -176,25 +207,78 @@ export function TravelPackConfigDrawer({
                 </div>
               </div>
 
-              {/* Trip length */}
+              {/* Departure Date & Trip length */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="travel-start-date-input"
+                    className="mb-2 block text-sm font-medium text-ink"
+                  >
+                    Ngày khởi hành
+                  </label>
+                  <input
+                    id="travel-start-date-input"
+                    type="date"
+                    min={todayKey}
+                    max={maxDateKey}
+                    value={startDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (parseDateKey(val)) onStartDateChange(val);
+                    }}
+                    className="min-h-[44px] w-full rounded-xl border border-sand bg-surface px-3.5 text-sm text-ink"
+                  />
+                </div>
+
+                <div>
+                  <p className="mt-0 mb-2 text-sm font-medium text-ink">Số ngày chuyến đi</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[3, 4, 5, 6, 7].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => onDayCountChange(n)}
+                        aria-pressed={dayCount === n}
+                        className={`min-h-[44px] rounded-full border px-3.5 text-sm font-medium transition-colors cursor-pointer ${
+                          dayCount === n
+                            ? 'border-espresso bg-espresso text-alabaster'
+                            : 'border-sand bg-surface text-umber hover:text-ink'
+                        }`}
+                      >
+                        {n} ngày
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {isFarFuture && (
+                <p className="m-0 rounded-xl border border-terra/25 bg-terra-wash px-3.5 py-2 text-xs text-terra-ink">
+                  Chuyến đi xa &gt;14 ngày · AI tự phối theo khí hậu theo mùa.
+                </p>
+              )}
+
+              {/* Packing Mode */}
               <div>
-                <p className="mt-0 mb-2 text-sm font-medium text-ink">Số ngày chuyến đi</p>
+                <p className="mt-0 mb-2 text-sm font-medium text-ink">Chế độ xếp vali</p>
                 <div className="flex flex-wrap gap-2">
-                  {[3, 4, 5, 6, 7].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => onDayCountChange(n)}
-                      aria-pressed={dayCount === n}
-                      className={`min-h-[44px] rounded-full border px-4 text-sm font-medium transition-colors cursor-pointer ${
-                        dayCount === n
-                          ? 'border-espresso bg-espresso text-alabaster'
-                          : 'border-sand bg-surface text-umber hover:text-ink'
-                      }`}
-                    >
-                      {n} ngày
-                    </button>
-                  ))}
+                  {PACKING_MODE_ORDER.map((modeKey) => {
+                    const active = packingMode === modeKey;
+                    return (
+                      <button
+                        key={modeKey}
+                        type="button"
+                        onClick={() => onPackingModeChange(modeKey)}
+                        aria-pressed={active}
+                        className={`min-h-[44px] rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'border-espresso bg-espresso text-alabaster'
+                            : 'border-sand bg-surface text-umber hover:text-ink'
+                        }`}
+                      >
+                        {PACKING_MODE_LABELS[modeKey]}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -294,8 +378,11 @@ export function TravelPackConfigDrawer({
                   {perDayExpanded && (
                     <div className="space-y-3 border-t border-sand px-4 py-4">
                       {Array.from({ length: dayCount }, (_, i) => {
-                        const d = new Date();
-                        d.setDate(d.getDate() + i);
+                        const d = new Date(
+                          parsedStart.getFullYear(),
+                          parsedStart.getMonth(),
+                          parsedStart.getDate() + i,
+                        );
                         const dayMeta = formatVietnameseDayLabel(toDateKey(d));
                         const current = dayOverrides[i] ?? {
                           occasion: defaultOccasion,
@@ -342,6 +429,14 @@ export function TravelPackConfigDrawer({
                               }
                               placeholder="Hoạt động riêng ngày này (VD: đi chùa, ăn tối)"
                               className="min-h-[40px] w-full rounded-lg border border-sand bg-surface px-3 text-xs text-ink placeholder:text-umber"
+                            />
+                            <AnchorGarmentPicker
+                              items={wardrobeItems}
+                              selectedIds={current.anchorItemIds ?? []}
+                              compact
+                              onChange={(anchorItemIds) =>
+                                onDayOverrideChange(i, { anchorItemIds })
+                              }
                             />
                           </div>
                         );

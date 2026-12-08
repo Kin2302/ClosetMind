@@ -88,10 +88,13 @@ class PlannerViewModel extends ChangeNotifier {
   );
   List<String> _travelConcepts = ['Cà phê gỗ Vintage'];
   String _travelUserNeeds = '';
+  DateTime? _travelStartDate;
+  String _travelPackingMode = kDefaultPackingMode;
 
   // Phối nhanh hôm nay.
   String _quickOccasion = 'casual';
   String _quickPreferences = '';
+  List<String> _quickAnchorItemIds = const [];
   PreferenceAnalysis? _analysis;
   List<OutfitLook> _quickOutfits = const [];
   final List<List<String>> _quickExcluded = [];
@@ -146,9 +149,19 @@ class PlannerViewModel extends ChangeNotifier {
       List.unmodifiable(_travelDayOverrides);
   List<String> get travelConcepts => List.unmodifiable(_travelConcepts);
   String get travelUserNeeds => _travelUserNeeds;
+  DateTime get travelStartDate {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final raw = _travelStartDate;
+    if (raw == null) return today;
+    final clean = DateTime(raw.year, raw.month, raw.day);
+    return clean.isBefore(today) ? today : clean;
+  }
+  String get travelPackingMode => _travelPackingMode;
 
   String get quickOccasion => _quickOccasion;
   String get quickPreferences => _quickPreferences;
+  List<String> get quickAnchorItemIds => List.unmodifiable(_quickAnchorItemIds);
   PreferenceAnalysis? get analysis => _analysis;
   List<OutfitLook> get quickOutfits => _quickOutfits;
   bool get isQuickBusy => _isQuickBusy;
@@ -200,6 +213,7 @@ class PlannerViewModel extends ChangeNotifier {
     _errorMessage = null;
     _noticeMessage = null;
     _clearInlineEditState();
+    _quickAnchorItemIds = const [];
     _analysis = null;
     _quickOutfits = const [];
     _quickExcluded.clear();
@@ -290,7 +304,12 @@ class PlannerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDayOverride(int index, {String? occasion, String? note}) {
+  void setDayOverride(
+    int index, {
+    String? occasion,
+    String? note,
+    List<String>? anchorItemIds,
+  }) {
     if (index < 0 || index >= _dayOverrides.length) return;
     final current = _dayOverrides[index];
     final nextNote = note == null
@@ -299,6 +318,9 @@ class PlannerViewModel extends ChangeNotifier {
     _dayOverrides[index] = current.copyWith(
       occasion: occasion ?? current.occasion,
       note: nextNote,
+      anchorItemIds: anchorItemIds == null
+          ? null
+          : _sanitizeAnchors(anchorItemIds),
     );
     notifyListeners();
   }
@@ -347,6 +369,14 @@ class PlannerViewModel extends ChangeNotifier {
   Future<void> setCity(String cityId) {
     if (cityId == _memory.cityId) return Future.value();
     return _commitMemory(_memory.copyWith(cityId: cityId));
+  }
+
+  Future<void> setGenderPreference(String value) {
+    if (!PlannerCatalog.genderPreferences.containsKey(value) ||
+        value == _memory.genderPreference) {
+      return Future.value();
+    }
+    return _commitMemory(_memory.copyWith(genderPreference: value));
   }
 
   Future<void> toggleColor(String color) {
@@ -433,6 +463,19 @@ class PlannerViewModel extends ChangeNotifier {
     for (final ids in sets)
       if (ids.length >= 2 && ids.length <= 6 && ids.every(valid.contains)) ids,
   ];
+
+  List<String> _sanitizeAnchors(Iterable<String> raw) {
+    final byId = itemsById;
+    final out = <String>[];
+    for (final id in raw) {
+      if (out.contains(id)) continue;
+      final item = byId[id];
+      if (item == null || item.category == 'unknown') continue;
+      out.add(id);
+      if (out.length >= 2) break;
+    }
+    return List.unmodifiable(out);
+  }
 
   List<List<String>> _capLast(List<List<String>> sets, int max) =>
       sets.length <= max ? sets : sets.sublist(sets.length - max);

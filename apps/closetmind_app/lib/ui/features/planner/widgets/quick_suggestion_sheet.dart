@@ -6,6 +6,7 @@ import '../../../../domain/models/wardrobe_catalog.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/widgets/tactile_button.dart';
 import '../view_models/planner_view_model.dart';
+import 'anchor_item_picker.dart';
 import 'outfit_editorial_card.dart';
 
 /// Sheet "Phối nhanh hôm nay": AI hiểu mong muốn → người dùng xác nhận → gợi ý ≤3 bộ.
@@ -64,6 +65,7 @@ class _QuickSuggestionSheetState extends State<QuickSuggestionSheet> {
               const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
+                runSpacing: 6,
                 children: [
                   for (final entry in WardrobeCatalog.occasionLabels.entries)
                     ChoiceChip(
@@ -72,6 +74,18 @@ class _QuickSuggestionSheetState extends State<QuickSuggestionSheet> {
                       onSelected: (_) => vm.setQuickOccasion(entry.key),
                     ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              AnchorItemPicker(
+                items: vm.items,
+                selectedIds: vm.quickAnchorItemIds,
+                label: 'Ghim món muốn mặc (tối đa 2)',
+                onChanged: (next) {
+                  vm.clearQuickAnchorItems();
+                  for (final id in next) {
+                    vm.toggleQuickAnchorItem(id);
+                  }
+                },
               ),
               const SizedBox(height: 12),
               TextField(

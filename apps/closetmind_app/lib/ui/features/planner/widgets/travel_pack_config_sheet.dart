@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/planner_models.dart';
 import '../../../../domain/models/travel_packing_models.dart';
 import '../../../../domain/models/wardrobe_catalog.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/widgets/tactile_button.dart';
 import '../view_models/planner_view_model.dart';
+import 'anchor_item_picker.dart';
 
 /// Bottom sheet thiết lập Vali Du lịch AI: điểm đến, số ngày, concept, nhu cầu riêng và dịp từng ngày.
 class TravelPackConfigSheet extends StatefulWidget {
@@ -36,11 +38,30 @@ class _TravelPackConfigSheetState extends State<TravelPackConfigSheet> {
     super.dispose();
   }
 
+  Future<void> _pickStartDate(PlannerViewModel vm) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: vm.travelStartDate,
+      firstDate: today,
+      lastDate: today.add(const Duration(days: 365)),
+    );
+    if (picked != null) {
+      vm.setTravelStartDate(picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<PlannerViewModel>();
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final isFarFuture = vm.travelStartDate.difference(today).inDays > 14;
+    final startLabel =
+        '${vm.travelStartDate.day.toString().padLeft(2, '0')}/${vm.travelStartDate.month.toString().padLeft(2, '0')}/${vm.travelStartDate.year}';
     final canSubmit =
         vm.canMakeOutfit &&
         vm.travelDestination.trim().length >= 2 &&
@@ -106,6 +127,32 @@ class _TravelPackConfigSheetState extends State<TravelPackConfigSheet> {
                 ],
               ),
               const SizedBox(height: 14),
+              Text('Ngày khởi hành', style: textTheme.labelLarge),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ActionChip(
+                    key: const Key('travel_start_date_chip'),
+                    avatar: const Icon(Icons.event_outlined, size: 18),
+                    label: Text(startLabel),
+                    tooltip: 'Chọn ngày khởi hành',
+                    onPressed: () => _pickStartDate(vm),
+                  ),
+                ],
+              ),
+              if (isFarFuture) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Chuyến đi xa >14 ngày: AI sẽ phối theo khí hậu theo mùa.',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.deepTerracottaInk,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
               Text('Số ngày chuyến đi', style: textTheme.labelLarge),
               const SizedBox(height: 8),
               Wrap(
@@ -117,6 +164,22 @@ class _TravelPackConfigSheetState extends State<TravelPackConfigSheet> {
                       label: Text('$n ngày'),
                       selected: vm.travelDayCount == n,
                       onSelected: (_) => vm.setTravelDayCount(n),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text('Chế độ xếp vali', style: textTheme.labelLarge),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final entry in kPackingModes.entries)
+                    ChoiceChip(
+                      key: Key('packing_mode_chip_${entry.key}'),
+                      label: Text(entry.value),
+                      selected: vm.travelPackingMode == entry.key,
+                      onSelected: (_) => vm.setTravelPackingMode(entry.key),
                     ),
                 ],
               ),
@@ -151,6 +214,7 @@ class _TravelPackConfigSheetState extends State<TravelPackConfigSheet> {
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
+                runSpacing: 6,
                 children: [
                   for (final entry in WardrobeCatalog.occasionLabels.entries)
                     ChoiceChip(
@@ -236,7 +300,7 @@ class _TravelPerDayOverrideSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
-    final today = DateTime.now();
+    final startDate = vm.travelStartDate;
 
     return Container(
       decoration: BoxDecoration(
@@ -246,36 +310,42 @@ class _TravelPerDayOverrideSection extends StatelessWidget {
       ),
       child: Column(
         children: [
-          InkWell(
-            key: const Key('travel_per_day_toggle'),
-            borderRadius: BorderRadius.circular(14),
-            onTap: onToggle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Tùy chỉnh riêng từng ngày',
-                          style: textTheme.titleSmall,
-                        ),
-                        Text(
-                          'Đổi dịp hoặc ghi chú lịch trình từng ngày đi chơi',
-                          style: textTheme.bodySmall,
-                        ),
-                      ],
+          Semantics(
+            button: true,
+            expanded: expanded,
+            child: InkWell(
+              key: const Key('travel_per_day_toggle'),
+              borderRadius: BorderRadius.circular(14),
+              onTap: onToggle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Tùy chỉnh riêng từng ngày',
+                            style: textTheme.titleSmall,
+                          ),
+                          Text(
+                            'Đổi dịp hoặc ghi chú lịch trình từng ngày đi chơi',
+                            style: textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Icon(
-                    expanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: colors.warmUmber,
-                  ),
-                ],
+                    ExcludeSemantics(
+                      child: Icon(
+                        expanded
+                            ? Icons.expand_less_rounded
+                            : Icons.expand_more_rounded,
+                        color: colors.warmUmber,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -291,18 +361,21 @@ class _TravelPerDayOverrideSection extends StatelessWidget {
                       dayIndex: i,
                       dateLabel: () {
                         final dt = DateTime(
-                          today.year,
-                          today.month,
-                          today.day + i,
+                          startDate.year,
+                          startDate.month,
+                          startDate.day + i,
                         );
                         final wd = _shortWeekdays[dt.weekday - 1];
                         return 'Ngày ${i + 1} · $wd ${dt.day}/${dt.month}';
                       }(),
+                      items: vm.items,
                       dayOverride: vm.travelDayOverrides[i],
                       onOccasionChanged: (occ) =>
                           vm.setTravelDayOverride(i, occasion: occ),
                       onNoteChanged: (note) =>
                           vm.setTravelDayOverride(i, note: note),
+                      onAnchorsChanged: (ids) =>
+                          vm.setTravelDayOverride(i, anchorItemIds: ids),
                     ),
                   ],
                 ],
@@ -319,16 +392,20 @@ class _TravelDayOverrideRow extends StatelessWidget {
   const _TravelDayOverrideRow({
     required this.dayIndex,
     required this.dateLabel,
+    required this.items,
     required this.dayOverride,
     required this.onOccasionChanged,
     required this.onNoteChanged,
+    required this.onAnchorsChanged,
   });
 
   final int dayIndex;
   final String dateLabel;
+  final List<GarmentItem> items;
   final PlannerDayOverride dayOverride;
   final ValueChanged<String> onOccasionChanged;
   final ValueChanged<String> onNoteChanged;
+  final ValueChanged<List<String>> onAnchorsChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -348,25 +425,28 @@ class _TravelDayOverrideRow extends StatelessWidget {
           Row(
             children: [
               Expanded(child: Text(dateLabel, style: textTheme.labelLarge)),
-              DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  key: Key('travel_day_occasion_$dayIndex'),
-                  value: WardrobeCatalog.occasionLabels.containsKey(
-                    dayOverride.occasion,
-                  )
-                      ? dayOverride.occasion
-                      : 'casual',
-                  isDense: true,
-                  items: [
-                    for (final entry in WardrobeCatalog.occasionLabels.entries)
-                      DropdownMenuItem<String>(
-                        value: entry.key,
-                        child: Text(entry.value, style: textTheme.bodySmall),
-                      ),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) onOccasionChanged(val);
-                  },
+              Semantics(
+                label: 'Dịp mặc cho $dateLabel',
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: Key('travel_day_occasion_$dayIndex'),
+                    value: WardrobeCatalog.occasionLabels.containsKey(
+                      dayOverride.occasion,
+                    )
+                        ? dayOverride.occasion
+                        : 'casual',
+                    itemHeight: 48,
+                    items: [
+                      for (final entry in WardrobeCatalog.occasionLabels.entries)
+                        DropdownMenuItem<String>(
+                          value: entry.key,
+                          child: Text(entry.value, style: textTheme.bodySmall),
+                        ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) onOccasionChanged(val);
+                    },
+                  ),
                 ),
               ),
             ],
@@ -382,6 +462,13 @@ class _TravelDayOverrideRow extends StatelessWidget {
               counterText: '',
               hintText: 'Lịch trình riêng (VD: đi chùa, ăn tối sang...)',
             ),
+          ),
+          const SizedBox(height: 8),
+          AnchorItemPicker(
+            items: items,
+            selectedIds: dayOverride.anchorItemIds,
+            compact: true,
+            onChanged: onAnchorsChanged,
           ),
         ],
       ),

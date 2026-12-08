@@ -157,6 +157,14 @@ class _WeeklyPlanSectionState extends State<WeeklyPlanSection> {
                     ),
                 ],
               ),
+              if (day.weather?.detailLine != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    day.weather!.detailLine!,
+                    style: ClosetTypography.tabular(textTheme.bodySmall),
+                  ),
+                ),
               if (day.note != null && day.note!.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),

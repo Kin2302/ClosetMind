@@ -30,6 +30,37 @@ export const MAX_PACKING_CONCEPTS = 5;
 export const MAX_PACKING_SOURCES = 3;
 export const MAX_PACKING_TIPS = 5;
 export const MAX_AGENT_STEPS = 6;
+export const DEFAULT_PACKING_MODE = 'balanced' as const;
+
+export type PackingModeKey = 'minimal' | 'balanced' | 'variety';
+
+export const PACKING_MODE_ORDER: readonly PackingModeKey[] = [
+  'minimal',
+  'balanced',
+  'variety',
+];
+
+export const PACKING_MODE_LABELS: Record<PackingModeKey, string> = {
+  minimal: 'Xách tay gọn nhẹ',
+  balanced: 'Cân bằng',
+  variety: 'Đa dạng chụp ảnh',
+};
+
+export function isValidPackingMode(val: unknown): val is PackingModeKey {
+  return typeof val === 'string' && Object.prototype.hasOwnProperty.call(PACKING_MODE_LABELS, val);
+}
+
+export function normalizePackingMode(val: unknown): PackingModeKey {
+  return isValidPackingMode(val) ? val : DEFAULT_PACKING_MODE;
+}
+
+export interface DestinationTravelProfile {
+  climateNuance: string;
+  terrainAndFootwear: string;
+  culturalDressCode: string | null;
+  photoPalette: string[];
+  essentialHints: string[];
+}
 
 export interface DestinationSource {
   title: string;
@@ -62,6 +93,8 @@ export interface TravelPackingPlan {
   savedItemCount: number;
   packingTips: string[];
   agentSteps: AgentStepTrace[];
+  packingMode: PackingModeKey;
+  travelProfile: DestinationTravelProfile | null;
   notice: string | null;
   createdAt: string;
 }
@@ -145,6 +178,32 @@ function sanitizeAgentSteps(raw: unknown): AgentStepTrace[] {
   return out;
 }
 
+export function sanitizeTravelProfile(raw: unknown): DestinationTravelProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const climateNuance = sanitizeNullableString(rec.climateNuance, 400) ?? '';
+  const terrainAndFootwear = sanitizeNullableString(rec.terrainAndFootwear, 400) ?? '';
+  const culturalDressCode = sanitizeNullableString(rec.culturalDressCode, 400);
+  const photoPalette = readStringArray(rec.photoPalette, 8, 60);
+  const essentialHints = readStringArray(rec.essentialHints, 8, 120);
+  if (
+    !climateNuance &&
+    !terrainAndFootwear &&
+    !culturalDressCode &&
+    photoPalette.length === 0 &&
+    essentialHints.length === 0
+  ) {
+    return null;
+  }
+  return {
+    climateNuance,
+    terrainAndFootwear,
+    culturalDressCode,
+    photoPalette,
+    essentialHints,
+  };
+}
+
 export function packingPlanToFirestore(
   plan: TravelPackingPlan,
   now: Timestamp = Timestamp.now(),
@@ -185,6 +244,8 @@ export function packingPlanToFirestore(
       status: s.status,
       latencyMs: s.latencyMs,
     })),
+    packingMode: normalizePackingMode(plan.packingMode),
+    travelProfile: sanitizeTravelProfile(plan.travelProfile),
     notice: sanitizeNullableString(plan.notice, 1000),
     createdAt: createdAt.length >= 10 ? createdAt : new Date().toISOString(),
     updatedAt: now,
@@ -236,6 +297,8 @@ export function packingPlanFromFirestore(
         : 0,
     packingTips: readStringArray(data.packingTips, MAX_PACKING_TIPS, 240),
     agentSteps: sanitizeAgentSteps(data.agentSteps),
+    packingMode: normalizePackingMode(data.packingMode),
+    travelProfile: sanitizeTravelProfile(data.travelProfile),
     notice: sanitizeNullableString(data.notice, 1000),
     createdAt:
       typeof data.createdAt === 'string' && data.createdAt.trim().length >= 10

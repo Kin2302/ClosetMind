@@ -22,6 +22,9 @@ void main() {
         details: const ['Cổ bẻ'],
         styleTags: const ['tối giản'],
         occasions: const ['work', 'casual'],
+        isFavorite: true,
+        wearCount: 4,
+        lastWornAt: DateTime.utc(2026, 11, 20, 8),
         price: 650000,
         createdAt: now,
         updatedAt: now,
@@ -36,6 +39,9 @@ void main() {
       expect(json['weatherWeight'], 'light');
       expect(json['colors'], ['beige']);
       expect(json['occasions'], ['work', 'casual']);
+      expect(json['isFavorite'], isTrue);
+      expect(json['wearCount'], 4);
+      expect(json['lastWornAt'], '2026-11-20T08:00:00.000Z');
       // Firestore-only fields must not leak into the .NET 10 OutfitItem payload.
       expect(json.containsKey('price'), isFalse);
       expect(json.containsKey('isSample'), isFalse);

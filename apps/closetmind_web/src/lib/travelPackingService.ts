@@ -11,10 +11,13 @@ import {
   type StyleMemory,
   type WeeklyDayPlan,
 } from '../data/plannerModels';
-import type {
-  AgentStepTrace,
-  DestinationSource,
-  TravelPackingPlan,
+import {
+  normalizePackingMode,
+  sanitizeTravelProfile,
+  type AgentStepTrace,
+  type DestinationSource,
+  type PackingModeKey,
+  type TravelPackingPlan,
 } from '../data/packingModels';
 
 export const TRAVEL_PACK_TIMEOUT_MS = 75_000;
@@ -22,6 +25,7 @@ export const TRAVEL_PACK_TIMEOUT_MS = 75_000;
 export interface DaySpecInput {
   occasion: PlannerOccasion;
   note?: string;
+  anchorItemIds?: readonly string[];
 }
 
 interface BackendDayOutfit {
@@ -44,6 +48,7 @@ interface BackendDestinationInsight {
   suggestedConcepts?: unknown;
   usedLiveSearch?: boolean;
   sources?: unknown;
+  travelProfile?: unknown;
 }
 
 interface BackendPackingSummary {
@@ -149,28 +154,38 @@ export async function generateTravelPack(params: {
   concepts: readonly string[];
   userNeeds: string;
   styleMemory: StyleMemory;
+  startDate?: Date;
+  packingMode?: PackingModeKey;
   now?: Date;
   signal?: AbortSignal;
 }): Promise<TravelPackingPlan> {
-  const today = params.now ?? new Date();
+  const start = params.startDate ?? params.now ?? new Date();
   const count = Math.min(7, Math.max(3, params.dayCount));
   const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
   const validIds = new Set(pickedItems.map((i) => i.id));
+  const nonUnknownIds = new Set(
+    pickedItems.filter((i) => i.category !== 'unknown').map((i) => i.id),
+  );
   const cleanConcepts = params.concepts
     .map((c) => c.trim())
     .filter((c) => c.length > 0)
     .slice(0, 5);
   const cleanNeeds = params.userNeeds.trim().slice(0, 240);
+  const safePackingMode = normalizePackingMode(params.packingMode);
 
   const daysInput = Array.from({ length: count }, (_, i) => {
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
     const override = params.dayOverrides?.[i];
     const occ = override?.occasion ?? params.defaultOccasion;
     const dayNote = (override?.note ?? '').trim().slice(0, 120);
+    const anchors = Array.from(
+      new Set((override?.anchorItemIds ?? []).filter((id) => nonUnknownIds.has(id))),
+    ).slice(0, 2);
     return {
       date: toDateKey(d),
       occasion: occ,
       ...(dayNote ? { note: dayNote } : {}),
+      ...(anchors.length > 0 ? { anchorItemIds: anchors } : {}),
     };
   });
 
@@ -187,6 +202,7 @@ export async function generateTravelPack(params: {
         days: daysInput,
         concepts: cleanConcepts,
         ...(cleanNeeds ? { userNeeds: cleanNeeds } : {}),
+        packingMode: safePackingMode,
         stylePreset: params.styleMemory.stylePreset,
         styleMemory: styleMemoryToRequestJson(params.styleMemory, validIds),
         items: pickedItems.map(toBackendOutfitItem),
@@ -228,6 +244,8 @@ export async function generateTravelPack(params: {
       typeof summary.savedItemCount === 'number' ? Math.max(0, summary.savedItemCount) : 0,
     packingTips: readStringArray(summary.packingTips).slice(0, 5),
     agentSteps: parseAgentSteps(response.agentSteps),
+    packingMode: safePackingMode,
+    travelProfile: sanitizeTravelProfile(dest.travelProfile),
     notice:
       typeof response.notice === 'string' && response.notice.trim().length > 0
         ? response.notice.trim()
@@ -295,6 +313,7 @@ export async function swapTravelDay(params: {
         ...(params.plan.vibeSummary
           ? { destinationSummary: params.plan.vibeSummary.slice(0, 400) }
           : {}),
+        packingMode: normalizePackingMode(params.plan.packingMode),
         stylePreset: params.styleMemory.stylePreset,
         styleMemory: styleMemoryToRequestJson(params.styleMemory, validIds),
         items: pickedItems.map(toBackendOutfitItem),

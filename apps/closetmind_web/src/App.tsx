@@ -75,6 +75,8 @@ function buildPreviewTravelPlan(samples: GarmentItem[]): TravelPackingPlan {
     checkedItemIds: stats.packedItemIds.slice(0, 2),
     totalOutfitSlots: stats.totalOutfitSlots,
     savedItemCount: stats.savedItemCount,
+    packingMode: 'balanced',
+    travelProfile: null,
     packingTips: [
       'Cuộn tròn áo len & áo khoác mỏng ở hàng trước để giữ phom.',
       'Ưu tiên 1 đôi giày đi bộ êm cho cả 4 ngày dạo phố.',

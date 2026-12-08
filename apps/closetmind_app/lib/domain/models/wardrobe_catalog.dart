@@ -105,6 +105,10 @@ class WardrobeCatalog {
     'study': 'Đi học',
     'work': 'Đi làm',
     'casual': 'Đi chơi',
+    'date': 'Hẹn hò',
+    'formal_event': 'Dự tiệc',
+    'active': 'Thể thao',
+    'cultural': 'Lễ chùa / Văn hóa',
   };
 
   static String categoryLabel(String code) => categoryLabels[code] ?? 'Khác';

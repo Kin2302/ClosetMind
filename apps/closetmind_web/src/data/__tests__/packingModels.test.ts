@@ -36,7 +36,7 @@ function makeGarment(id: string, category: GarmentItem['category']): GarmentItem
 }
 
 describe('Travel Packing Models & Firestore Schema Compliance', () => {
-  it('round-trips TravelPackingPlan with exact 20 allowed keys and HTTPS-only sources', () => {
+  it('round-trips TravelPackingPlan with exact 22 allowed keys and HTTPS-only sources', () => {
     const plan: TravelPackingPlan = {
       destination: 'Đà Lạt',
       country: 'Việt Nam',
@@ -88,6 +88,14 @@ describe('Travel Packing Models & Firestore Schema Compliance', () => {
           latencyMs: 250,
         },
       ],
+      packingMode: 'minimal',
+      travelProfile: {
+        climateNuance: 'Se lạnh sáng tối',
+        terrainAndFootwear: 'Nhiều dốc, đi sneaker',
+        culturalDressCode: 'Kín đáo khi vào thiền viện',
+        photoPalette: ['Kem', 'Nâu'],
+        essentialHints: ['Áo gió mỏng'],
+      },
       notice: null,
       createdAt: '2026-12-08T10:00:00Z',
     };
@@ -106,10 +114,12 @@ describe('Travel Packing Models & Firestore Schema Compliance', () => {
       'longitude',
       'notice',
       'packedItemIds',
+      'packingMode',
       'packingTips',
       'savedItemCount',
       'sources',
       'totalOutfitSlots',
+      'travelProfile',
       'updatedAt',
       'usedLiveSearch',
       'userNeeds',
@@ -119,6 +129,7 @@ describe('Travel Packing Models & Firestore Schema Compliance', () => {
       { title: 'Cẩm nang 1', url: 'https://travel.example.vn/1' },
     ]);
     expect(payload.checkedItemIds).toEqual(['a1']);
+    expect(payload.packingMode).toBe('minimal');
 
     const restored = packingPlanFromFirestore(payload);
     expect(restored).not.toBeNull();
@@ -126,6 +137,8 @@ describe('Travel Packing Models & Firestore Schema Compliance', () => {
     expect(restored?.sources).toHaveLength(1);
     expect(restored?.checkedItemIds).toEqual(['a1']);
     expect(restored?.agentSteps[0].toolName).toBe('search_destination_context');
+    expect(restored?.packingMode).toBe('minimal');
+    expect(restored?.travelProfile?.photoPalette).toEqual(['Kem', 'Nâu']);
   });
 
   it('recomputes packed items, savedItemCount, wear days, and prunes removed checked items', () => {

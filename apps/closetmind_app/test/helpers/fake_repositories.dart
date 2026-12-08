@@ -541,6 +541,7 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
     required PlannerContext context,
     required String occasion,
     required String preferences,
+    List<String> anchorItemIds = const [],
   }) async {
     analyzeCalls.add((occasion: occasion, preferences: preferences));
     return analysis;
@@ -552,6 +553,7 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
     required String occasion,
     required String preferences,
     String? confirmationToken,
+    List<String> anchorItemIds = const [],
     required List<List<String>> excluded,
   }) async {
     suggestCalls.add((
@@ -570,6 +572,7 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
     required List<WeeklyDayRequest> days,
     required List<String> concepts,
     String? userNeeds,
+    String packingMode = kDefaultPackingMode,
   }) async {
     travelPackCalls.add((
       destination: destination,
@@ -634,6 +637,7 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
           latencyMs: 120,
         ),
       ],
+      packingMode: packingMode,
       createdAt: DateTime.now(),
     );
   }

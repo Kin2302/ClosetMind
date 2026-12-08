@@ -174,18 +174,23 @@ void main() {
     expect(bodies['/api/outfit-suggestions/preferences']!['preferences'], 'trời nóng');
 
     final suggestion = await service.suggest(
-      context: _context(),
-      occasion: 'casual',
+      context: _context(city: PlannerCatalog.cities.first),
+      occasion: 'date',
       preferences: 'trời nóng',
       confirmationToken: analysis.confirmationToken,
+      anchorItemIds: const ['sample_top_white_tee'],
       excluded: [
         ['sample_dress_black_slip', 'sample_shoes_white_sneakers'],
       ],
     );
     final sent = bodies['/api/outfit-suggestions']!;
     expect(sent['confirmationToken'], 'tok-123');
+    expect(sent['occasion'], 'date');
+    expect(sent['location'], {'latitude': 10.7769, 'longitude': 106.7009});
+    expect(sent['anchorItemIds'], ['sample_top_white_tee']);
     expect(sent['excludedOutfits'], hasLength(1));
     expect(sent['stylePreset'], 'minimalist');
+    expect((sent['styleMemory'] as Map)['genderPreference'], 'any');
     expect(suggestion.outfits.single.itemIds, hasLength(2));
   });
 

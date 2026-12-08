@@ -8,6 +8,7 @@ import {
   styleMemoryToRequestJson,
   toBackendOutfitItem,
   toDateKey,
+  type OutfitLook,
   type StyleMemory,
   type WeeklyDayPlan,
   type WeeklyPlan,
@@ -80,7 +81,11 @@ export async function generateWeeklyPlan(params: {
   dayCount: number;
   occasion: string;
   note: string;
-  dayOverrides?: readonly { occasion: string; note?: string }[];
+  dayOverrides?: readonly {
+    occasion: string;
+    note?: string;
+    anchorItemIds?: readonly string[];
+  }[];
   styleMemory: StyleMemory;
   now?: Date;
   signal?: AbortSignal;
@@ -89,16 +94,23 @@ export async function generateWeeklyPlan(params: {
   const cleanNote = params.note.trim().slice(0, 120);
   const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
   const validIds = new Set(pickedItems.map((i) => i.id));
+  const nonUnknownIds = new Set(
+    pickedItems.filter((i) => i.category !== 'unknown').map((i) => i.id),
+  );
 
   const daysInput = Array.from({ length: Math.min(7, Math.max(3, params.dayCount)) }, (_, i) => {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
     const override = params.dayOverrides?.[i];
     const dayOccasion = override?.occasion ?? params.occasion;
     const dayNote = (override?.note !== undefined ? override.note : cleanNote).trim().slice(0, 120);
+    const anchors = Array.from(
+      new Set((override?.anchorItemIds ?? []).filter((id) => nonUnknownIds.has(id))),
+    ).slice(0, 2);
     return {
       date: toDateKey(d),
       occasion: dayOccasion,
       ...(dayNote ? { note: dayNote } : {}),
+      ...(anchors.length > 0 ? { anchorItemIds: anchors } : {}),
     };
   });
 
@@ -381,4 +393,169 @@ export function buildPreviewSwapOutfit(
     };
   }
   return null;
+}
+
+export interface PreferenceAnalysis {
+  status: string;
+  conditions: string[];
+  softPreferences: string;
+  issues: string[];
+  confirmationToken: string | null;
+  needsClarification: boolean;
+}
+
+interface BackendPreferenceResponse {
+  status?: string;
+  conditions?: unknown;
+  softPreferences?: string;
+  issues?: unknown;
+  confirmationToken?: string | null;
+}
+
+interface BackendQuickOutfitEntry {
+  itemIds?: unknown;
+  explanation?: string;
+  styleBadges?: unknown;
+}
+
+interface BackendQuickSuggestResponse {
+  outfits?: BackendQuickOutfitEntry[];
+  status?: string;
+  notice?: string | null;
+}
+
+function buildQuickBody(params: {
+  items: readonly GarmentItem[];
+  occasion: string;
+  preferences: string;
+  confirmationToken?: string | null;
+  anchorItemIds?: readonly string[];
+  excludedOutfits?: readonly (readonly string[])[];
+  styleMemory: StyleMemory;
+}) {
+  const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
+  const validIds = new Set(pickedItems.map((i) => i.id));
+  const nonUnknownIds = new Set(
+    pickedItems.filter((i) => i.category !== 'unknown').map((i) => i.id),
+  );
+  const anchors = Array.from(
+    new Set((params.anchorItemIds ?? []).filter((id) => nonUnknownIds.has(id))),
+  ).slice(0, 2);
+  const cleanPrefs = params.preferences.trim().slice(0, 500);
+  const location = buildLocationPayload(params.styleMemory.cityId);
+
+  return {
+    occasion: params.occasion,
+    ...(cleanPrefs ? { preferences: cleanPrefs } : {}),
+    ...(params.confirmationToken ? { confirmationToken: params.confirmationToken } : {}),
+    ...(location ? { location } : {}),
+    ...(anchors.length > 0 ? { anchorItemIds: anchors } : {}),
+    excludedOutfits: (params.excludedOutfits ?? []).slice(-30),
+    stylePreset: params.styleMemory.stylePreset,
+    styleMemory: styleMemoryToRequestJson(params.styleMemory, validIds),
+    items: pickedItems.map(toBackendOutfitItem),
+  };
+}
+
+export async function analyzeQuickPreferences(params: {
+  items: readonly GarmentItem[];
+  occasion: string;
+  preferences: string;
+  anchorItemIds?: readonly string[];
+  styleMemory: StyleMemory;
+  signal?: AbortSignal;
+}): Promise<PreferenceAnalysis> {
+  const response = await apiRequestJson<BackendPreferenceResponse>(
+    '/api/outfit-suggestions/preferences',
+    {
+      method: 'POST',
+      timeoutMs: PLANNER_AI_TIMEOUT_MS,
+      signal: params.signal,
+      body: buildQuickBody(params),
+    },
+  );
+  const status = typeof response.status === 'string' ? response.status : '';
+  const token =
+    typeof response.confirmationToken === 'string' && response.confirmationToken.trim()
+      ? response.confirmationToken
+      : null;
+  return {
+    status,
+    conditions: readStringArray(response.conditions),
+    softPreferences:
+      typeof response.softPreferences === 'string' ? response.softPreferences.trim() : '',
+    issues: readStringArray(response.issues),
+    confirmationToken: token,
+    needsClarification: status === 'needs_clarification' || token === null,
+  };
+}
+
+export async function suggestQuickOutfits(params: {
+  items: readonly GarmentItem[];
+  occasion: string;
+  preferences: string;
+  confirmationToken?: string | null;
+  anchorItemIds?: readonly string[];
+  excludedOutfits?: readonly (readonly string[])[];
+  styleMemory: StyleMemory;
+  signal?: AbortSignal;
+}): Promise<{ outfits: OutfitLook[]; notice: string | null }> {
+  const response = await apiRequestJson<BackendQuickSuggestResponse>(
+    '/api/outfit-suggestions',
+    {
+      method: 'POST',
+      timeoutMs: PLANNER_AI_TIMEOUT_MS,
+      signal: params.signal,
+      body: buildQuickBody(params),
+    },
+  );
+  const pickedIds = new Set(params.items.map((i) => i.id));
+  const outfits: OutfitLook[] = [];
+  if (Array.isArray(response.outfits)) {
+    for (const entry of response.outfits) {
+      const itemIds = readStringArray(entry.itemIds).filter((id) => pickedIds.has(id));
+      if (itemIds.length < 2) continue;
+      outfits.push({
+        itemIds,
+        explanation: typeof entry.explanation === 'string' ? entry.explanation.trim() : '',
+        styleBadges: readStringArray(entry.styleBadges),
+      });
+    }
+  }
+  return {
+    outfits,
+    notice:
+      typeof response.notice === 'string' && response.notice.trim()
+        ? response.notice.trim()
+        : null,
+  };
+}
+
+export function buildPreviewQuickOutfits(
+  items: readonly GarmentItem[],
+  anchorItemIds: readonly string[] = [],
+): OutfitLook[] {
+  const validIds = new Set(items.map((i) => i.id));
+  const looks: OutfitLook[] = [];
+  for (const preset of PREVIEW_PRESET_LOOKS) {
+    const ids = preset.itemIds.filter((id) => validIds.has(id));
+    if (ids.length < 2) continue;
+    if (anchorItemIds.length > 0 && !anchorItemIds.every((id) => ids.includes(id))) {
+      continue;
+    }
+    looks.push({
+      itemIds: ids,
+      explanation: preset.explanation,
+      styleBadges: [...preset.styleBadges],
+    });
+    if (looks.length >= 3) break;
+  }
+  if (looks.length === 0 && items.length >= 2) {
+    looks.push({
+      itemIds: items.slice(0, 3).map((x) => x.id),
+      explanation: 'Bộ phối nhanh từ những món có sẵn trong tủ của bạn.',
+      styleBadges: ['Phối nhanh', 'Gọn gàng'],
+    });
+  }
+  return looks;
 }

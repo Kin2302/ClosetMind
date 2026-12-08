@@ -36,7 +36,10 @@ class TravelGuideTab extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Tổng quan điểm đến', style: textTheme.titleSmall),
+                Semantics(
+                  header: true,
+                  child: Text('Tổng quan điểm đến', style: textTheme.titleSmall),
+                ),
                 const SizedBox(height: 6),
                 Text(plan.vibeSummary, style: textTheme.bodyMedium),
               ],
@@ -58,10 +61,13 @@ class TravelGuideTab extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Lưu ý trang phục & văn hóa',
-                  style: textTheme.titleSmall?.copyWith(
-                    color: colors.deepTerracottaInk,
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Lưu ý trang phục & văn hóa',
+                    style: textTheme.titleSmall?.copyWith(
+                      color: colors.deepTerracottaInk,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -77,11 +83,18 @@ class TravelGuideTab extends StatelessWidget {
           const SizedBox(height: 10),
         ],
         if (plan.concepts.isNotEmpty ||
-            (plan.userNeeds != null && plan.userNeeds!.isNotEmpty)) ...[
+            (plan.userNeeds != null && plan.userNeeds!.isNotEmpty) ||
+            plan.packingMode.isNotEmpty) ...[
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
+              TravelInfoPill(
+                icon: Icons.luggage_outlined,
+                label: 'Chế độ: ${packingModeLabel(plan.packingMode)}',
+                bg: colors.terracottaWash,
+                fg: colors.deepTerracottaInk,
+              ),
               for (final concept in plan.concepts)
                 TravelInfoPill(
                   icon: Icons.style_outlined,
@@ -100,6 +113,10 @@ class TravelGuideTab extends StatelessWidget {
           ),
           const SizedBox(height: 10),
         ],
+        if (plan.travelProfile != null && !plan.travelProfile!.isEmpty) ...[
+          _TravelProfileCard(profile: plan.travelProfile!),
+          const SizedBox(height: 10),
+        ],
         if (plan.packingTips.isNotEmpty) ...[
           Container(
             width: double.infinity,
@@ -112,7 +129,10 @@ class TravelGuideTab extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Mẹo xếp đồ gọn nhẹ', style: textTheme.titleSmall),
+                Semantics(
+                  header: true,
+                  child: Text('Mẹo xếp đồ gọn nhẹ', style: textTheme.titleSmall),
+                ),
                 const SizedBox(height: 8),
                 for (final tip in plan.packingTips)
                   Padding(
@@ -137,7 +157,10 @@ class TravelGuideTab extends StatelessWidget {
           const SizedBox(height: 10),
         ],
         if (plan.sources.isNotEmpty) ...[
-          Text('Nguồn tham khảo', style: textTheme.labelLarge),
+          Semantics(
+            header: true,
+            child: Text('Nguồn tham khảo', style: textTheme.labelLarge),
+          ),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -170,38 +193,46 @@ class TravelGuideTab extends StatelessWidget {
             ),
             child: Column(
               children: [
-                InkWell(
-                  key: const Key('travel_agent_trace_toggle'),
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: onToggleAgentTrace,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.memory_rounded,
-                          size: 18,
-                          color: colors.warmUmber,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Xem quy trình AI xử lý (${plan.agentSteps.length} bước)',
-                            style: textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
+                Semantics(
+                  button: true,
+                  expanded: agentTraceExpanded,
+                  child: InkWell(
+                    key: const Key('travel_agent_trace_toggle'),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: onToggleAgentTrace,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          ExcludeSemantics(
+                            child: Icon(
+                              Icons.memory_rounded,
+                              size: 18,
+                              color: colors.warmUmber,
                             ),
                           ),
-                        ),
-                        Icon(
-                          agentTraceExpanded
-                              ? Icons.expand_less_rounded
-                              : Icons.expand_more_rounded,
-                          color: colors.warmUmber,
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Xem quy trình AI xử lý (${plan.agentSteps.length} bước)',
+                              style: textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          ExcludeSemantics(
+                            child: Icon(
+                              agentTraceExpanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              color: colors.warmUmber,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -295,6 +326,96 @@ class TravelInfoPill extends StatelessWidget {
               style: textTheme.labelMedium?.copyWith(color: fg),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TravelProfileCard extends StatelessWidget {
+  const _TravelProfileCard({required this.profile});
+
+  final DestinationTravelProfile profile;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    Widget row(IconData icon, String title, String value) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: colors.deepTerracottaInk),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: textTheme.bodyMedium?.copyWith(color: colors.charcoalInk),
+                children: [
+                  TextSpan(
+                    text: '$title: ',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  TextSpan(text: value),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.canvas,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.hairlineSand),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            child: Text('Cẩm nang điểm đến 5 chiều', style: textTheme.titleSmall),
+          ),
+          if (profile.climateNuance.isNotEmpty)
+            row(Icons.thermostat_outlined, 'Khí hậu & độ ẩm', profile.climateNuance),
+          if (profile.terrainAndFootwear.isNotEmpty)
+            row(Icons.directions_walk_outlined, 'Địa hình & giày', profile.terrainAndFootwear),
+          if (profile.culturalDressCode != null && profile.culturalDressCode!.isNotEmpty)
+            row(Icons.temple_buddhist_outlined, 'Văn hóa trang phục', profile.culturalDressCode!),
+          if (profile.photoPalette.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('Bảng màu lên ảnh', style: textTheme.labelMedium),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final color in profile.photoPalette)
+                  TravelInfoPill(
+                    icon: Icons.palette_outlined,
+                    label: color,
+                    bg: colors.softStone,
+                    fg: colors.charcoalInk,
+                  ),
+              ],
+            ),
+          ],
+          if (profile.essentialHints.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('Đồ nên mang thêm', style: textTheme.labelMedium),
+            const SizedBox(height: 4),
+            for (final hint in profile.essentialHints)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text('• $hint', style: textTheme.bodySmall),
+              ),
+          ],
         ],
       ),
     );

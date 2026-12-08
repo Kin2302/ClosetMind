@@ -71,3 +71,27 @@ export async function commitWeeklyDayWorn(
 
   await batch.commit();
 }
+
+export async function commitQuickOutfitWorn(
+  uid: string,
+  params: {
+    garmentIds: readonly string[];
+    memory: StyleMemory;
+  },
+): Promise<void> {
+  const db = requireDb();
+  const now = Timestamp.now();
+  const batch = writeBatch(db);
+
+  for (const garmentId of params.garmentIds) {
+    const garmentRef = doc(db, 'users', uid, 'garments', garmentId);
+    batch.update(garmentRef, {
+      wearCount: increment(1),
+      lastWornAt: now,
+      updatedAt: now,
+    });
+  }
+
+  batch.set(styleMemoryDocRef(uid), styleMemoryToFirestore(params.memory, now));
+  await batch.commit();
+}

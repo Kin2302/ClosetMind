@@ -589,5 +589,33 @@ void main() {
       await pumpEventQueue();
       expect(s.vm.travelPlan!.destination, 'Hội An');
     });
+
+    test('hỗ trợ genderPreference, quickAnchorItemIds, packingMode và travelStartDate >14 ngày', () async {
+      final s = await _setup();
+      await s.vm.setGenderPreference('men');
+      expect(s.vm.memory.genderPreference, 'men');
+      expect(s.repo.memory.genderPreference, 'men');
+
+      s.vm.requestQuickSuggestionForGarment(
+        s.vm.items.firstWhere((e) => e.id == _tee),
+      );
+      expect(s.vm.quickAnchorItemIds, [_tee]);
+      expect(s.vm.quickPreferences, isEmpty);
+
+      final farFuture = DateTime.now().add(const Duration(days: 30));
+      s.vm
+        ..setTravelStartDate(farFuture)
+        ..setTravelPackingMode('minimal')
+        ..setTravelDayOverride(0, occasion: 'cultural', anchorItemIds: [_tee]);
+      await s.vm.generateTravelPack();
+
+      expect(s.vm.travelPlan!.packingMode, 'minimal');
+      expect(s.service.travelPackCalls.single.days.first.occasion, 'cultural');
+      expect(s.service.travelPackCalls.single.days.first.anchorItemIds, [_tee]);
+      expect(
+        s.service.travelPackCalls.single.days.first.date.year,
+        farFuture.year,
+      );
+    });
   });
 }

@@ -5,6 +5,8 @@ import type { GarmentItem } from '../../data/sampleGarments';
 import { colorLabel, colorSwatch, OCCASION_LABELS } from '../../data/wardrobeCatalog';
 import {
   formatVietnameseDayLabel,
+  GENDER_PREFERENCE_LABELS,
+  GENDER_PREFERENCE_ORDER,
   MAX_AVOIDED_ITEMS,
   MAX_PREFERRED_COLORS,
   NO_WEATHER_CITY_ID,
@@ -14,14 +16,17 @@ import {
   STYLE_PRESETS,
   toDateKey,
   VALID_STYLE_MEMORY_COLORS,
+  type GenderPreferenceKey,
   type PlannerOccasion,
   type StyleMemory,
   type StylePresetKey,
 } from '../../data/plannerModels';
+import { AnchorGarmentPicker } from './AnchorGarmentPicker';
 
 export interface PlannerDayOverride {
   occasion: PlannerOccasion;
   note: string;
+  anchorItemIds?: string[];
 }
 
 export function PlannerConfigDrawer({
@@ -38,6 +43,7 @@ export function PlannerConfigDrawer({
   memory,
   onSelectCity,
   onSelectPreset,
+  onSelectGenderPreference,
   onTogglePreferredColor,
   onRemoveLikedOutfit,
   onToggleAvoidedItem,
@@ -60,6 +66,7 @@ export function PlannerConfigDrawer({
   memory: StyleMemory;
   onSelectCity: (cityId: string) => void;
   onSelectPreset: (preset: StylePresetKey) => void;
+  onSelectGenderPreference?: (gender: GenderPreferenceKey) => void;
   onTogglePreferredColor: (color: string) => void;
   onRemoveLikedOutfit: (itemIds: readonly string[]) => void;
   onToggleAvoidedItem: (itemId: string) => void;
@@ -210,6 +217,33 @@ export function PlannerConfigDrawer({
                 </select>
               </div>
 
+              {/* Gender Preference */}
+              {onSelectGenderPreference && (
+                <div>
+                  <p className="mt-0 mb-2 text-sm font-medium text-ink">Gu giới tính</p>
+                  <div className="flex flex-wrap gap-2">
+                    {GENDER_PREFERENCE_ORDER.map((key) => {
+                      const active = memory.genderPreference === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => onSelectGenderPreference(key)}
+                          aria-pressed={active}
+                          className={`min-h-[44px] rounded-full border px-4 text-sm font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'border-espresso bg-espresso text-alabaster'
+                              : 'border-sand bg-surface text-umber hover:text-ink'
+                          }`}
+                        >
+                          {GENDER_PREFERENCE_LABELS[key]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Style Preset */}
               <div>
                 <p className="mt-0 mb-2 text-sm font-medium text-ink">Gu phối đồ</p>
@@ -320,6 +354,14 @@ export function PlannerConfigDrawer({
                               }
                               placeholder="Ghi chú riêng cho ngày này (tùy chọn)"
                               className="min-h-[40px] w-full rounded-lg border border-sand bg-surface px-3 text-xs text-ink placeholder:text-umber"
+                            />
+                            <AnchorGarmentPicker
+                              items={wardrobeItems}
+                              selectedIds={current.anchorItemIds ?? []}
+                              compact
+                              onChange={(anchorItemIds) =>
+                                onDayOverrideChange(i, { anchorItemIds })
+                              }
                             />
                           </div>
                         );

@@ -30,6 +30,7 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
               note: _dayOverrides[i].note.trim().isNotEmpty
                   ? _dayOverrides[i].note.trim()
                   : (fallbackNote.isEmpty ? null : fallbackNote),
+              anchorItemIds: _sanitizeAnchors(_dayOverrides[i].anchorItemIds),
             ),
         ],
       );
@@ -290,14 +291,33 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
   // ───────────── Phối nhanh hôm nay ─────────────
 
   void requestQuickSuggestionForGarment(GarmentItem item) {
-    final prompt = 'Ưu tiên phối chiếc ${item.name}';
-    _quickPreferences = prompt.length > 500 ? prompt.substring(0, 500) : prompt;
+    _quickAnchorItemIds =
+        item.category != 'unknown' ? [item.id] : const [];
+    _quickPreferences = '';
     _analysis = null;
     _quickOutfits = const [];
     _quickExcluded.clear();
     _quickError = null;
     _quickNotice = null;
     _pendingQuickOpen = true;
+    _notify();
+  }
+
+  void toggleQuickAnchorItem(String itemId) {
+    final next = [..._quickAnchorItemIds];
+    if (!next.remove(itemId)) {
+      if (next.length >= 2) return;
+      next.add(itemId);
+    }
+    _quickAnchorItemIds = _sanitizeAnchors(next);
+    _analysis = null;
+    _notify();
+  }
+
+  void clearQuickAnchorItems() {
+    if (_quickAnchorItemIds.isEmpty) return;
+    _quickAnchorItemIds = const [];
+    _analysis = null;
     _notify();
   }
 
@@ -341,6 +361,7 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
         context: _context(),
         occasion: _quickOccasion,
         preferences: text,
+        anchorItemIds: _sanitizeAnchors(_quickAnchorItemIds),
       );
       if (_uid == uid) _analysis = result;
     } catch (e) {
@@ -390,6 +411,7 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
         occasion: _quickOccasion,
         preferences: text,
         confirmationToken: text.isEmpty ? null : analysis!.confirmationToken,
+        anchorItemIds: _sanitizeAnchors(_quickAnchorItemIds),
         excluded: [..._quickExcluded],
       );
       if (_uid != uid) return;
