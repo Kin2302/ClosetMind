@@ -9,9 +9,11 @@ abstract final class AtelierMotion {
   static const Duration tap = Duration(milliseconds: 120);
   static const Duration fast = Duration(milliseconds: 210);
   static const Duration standard = Duration(milliseconds: 260);
+  static const Duration tabSwitch = Duration(milliseconds: 300);
   static const Duration medium = Duration(milliseconds: 340);
 
   static const Curve easeOut = Cubic(0.22, 1.0, 0.36, 1.0);
+  static const Curve tabCurve = Cubic(0.20, 0.90, 0.25, 1.0);
   static const Curve easeIn = Curves.easeInCubic;
 }
 

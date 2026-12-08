@@ -274,8 +274,18 @@ class _AnimatedBranchContainer extends StatefulWidget {
 
 class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
     with SingleTickerProviderStateMixin {
+  static const _zeroOffset = AlwaysStoppedAnimation<Offset>(Offset.zero);
+  static const _fullOpacity = AlwaysStoppedAnimation<double>(1.0);
+
   late final AnimationController _controller;
-  late final CurvedAnimation _curved;
+  late final CurvedAnimation _incomingSlideCurve;
+  late final CurvedAnimation _incomingFadeCurve;
+  late final CurvedAnimation _outgoingSlideCurve;
+  late final CurvedAnimation _outgoingFadeCurve;
+  late Animation<Offset> _incomingSlide;
+  late Animation<Offset> _outgoingSlide;
+  late Animation<double> _outgoingOpacity;
+
   int? _previousIndex;
   double _direction = 1.0;
 
@@ -284,13 +294,26 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: AtelierMotion.fast,
+      duration: AtelierMotion.tabSwitch,
       value: 1.0,
     );
-    _curved = CurvedAnimation(
+    _incomingSlideCurve = CurvedAnimation(
       parent: _controller,
-      curve: AtelierMotion.easeOut,
+      curve: AtelierMotion.tabCurve,
     );
+    _incomingFadeCurve = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.05, 0.85, curve: Curves.easeOutCubic),
+    );
+    _outgoingSlideCurve = CurvedAnimation(
+      parent: _controller,
+      curve: AtelierMotion.tabCurve,
+    );
+    _outgoingFadeCurve = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.70, curve: Curves.easeOut),
+    );
+    _rebuildDirectionalAnimations();
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed && _previousIndex != null) {
         if (mounted) {
@@ -298,6 +321,21 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
         }
       }
     });
+  }
+
+  void _rebuildDirectionalAnimations() {
+    _incomingSlide = Tween<Offset>(
+      begin: Offset(0.20 * _direction, 0),
+      end: Offset.zero,
+    ).animate(_incomingSlideCurve);
+    _outgoingSlide = Tween<Offset>(
+      begin: Offset.zero,
+      end: Offset(-0.14 * _direction, 0),
+    ).animate(_outgoingSlideCurve);
+    _outgoingOpacity = Tween<double>(
+      begin: 1.0,
+      end: 0.0,
+    ).animate(_outgoingFadeCurve);
   }
 
   @override
@@ -312,80 +350,68 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
       }
       _previousIndex = oldWidget.currentIndex;
       _direction = widget.currentIndex > oldWidget.currentIndex ? 1.0 : -1.0;
+      _rebuildDirectionalAnimations();
       _controller.forward(from: 0.0);
     }
   }
 
   @override
   void dispose() {
-    _curved.dispose();
+    _incomingSlideCurve.dispose();
+    _incomingFadeCurve.dispose();
+    _outgoingSlideCurve.dispose();
+    _outgoingFadeCurve.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        for (var i = 0; i < widget.children.length; i++)
-          _buildBranch(i, widget.children[i]),
-      ],
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (var i = 0; i < widget.children.length; i++)
+            _buildBranch(i, widget.children[i]),
+        ],
+      ),
     );
   }
 
   Widget _buildBranch(int index, Widget child) {
     final isActive = index == widget.currentIndex;
-    final isOutgoing = index == _previousIndex;
+    final isAnimating = _previousIndex != null;
+    final isOutgoing = isAnimating && index == _previousIndex;
+    final isIncoming = isAnimating && isActive;
 
-    if (!isActive && !isOutgoing) {
-      return Offstage(
-        offstage: true,
-        child: TickerMode(enabled: false, child: child),
-      );
-    }
+    final Animation<double> opacity = isIncoming
+        ? _incomingFadeCurve
+        : isOutgoing
+        ? _outgoingOpacity
+        : _fullOpacity;
+    final Animation<Offset> position = isIncoming
+        ? _incomingSlide
+        : isOutgoing
+        ? _outgoingSlide
+        : _zeroOffset;
 
-    if (isOutgoing) {
-      return IgnorePointer(
-        child: TickerMode(
-          enabled: false,
-          child: AnimatedBuilder(
-            animation: _curved,
-            builder: (context, inner) {
-              final t = _curved.value;
-              return Opacity(
-                opacity: (1.0 - t).clamp(0.0, 1.0),
-                child: FractionalTranslation(
-                  translation: Offset(-0.04 * _direction * t, 0),
-                  child: inner,
-                ),
-              );
-            },
-            child: child,
+    return Offstage(
+      offstage: !isActive && !isOutgoing,
+      child: TickerMode(
+        enabled: isActive,
+        child: IgnorePointer(
+          ignoring: !isActive,
+          child: ExcludeSemantics(
+            excluding: !isActive,
+            child: FadeTransition(
+              opacity: opacity,
+              child: SlideTransition(
+                position: position,
+                child: RepaintBoundary(child: child),
+              ),
+            ),
           ),
         ),
-      );
-    }
-
-    if (_previousIndex == null) {
-      return TickerMode(enabled: true, child: child);
-    }
-
-    return TickerMode(
-      enabled: true,
-      child: AnimatedBuilder(
-        animation: _curved,
-        builder: (context, inner) {
-          final t = _curved.value;
-          return Opacity(
-            opacity: t.clamp(0.0, 1.0),
-            child: FractionalTranslation(
-              translation: Offset(0.05 * _direction * (1.0 - t), 0),
-              child: inner,
-            ),
-          );
-        },
-        child: child,
       ),
     );
   }

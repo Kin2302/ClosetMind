@@ -161,8 +161,51 @@ void main() {
         for (var i = 1; i < 5; i++) {
           await tester.tap(find.byKey(Key('dock_tab_$i')));
           await tester.pump(const Duration(milliseconds: 90));
+          expect(tester.takeException(), isNull);
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
+        }
+
+        // Verify mid-transition horizontal slide offset (~20% width) and clean settle.
+        await tester.tap(find.byKey(const Key('dock_tab_0')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('dock_tab_2')));
+        await tester.pump(const Duration(milliseconds: 80));
+        final midSlides = tester
+            .widgetList<SlideTransition>(find.byType(SlideTransition))
+            .map((w) => w.position.value.dx)
+            .where((dx) => dx.abs() > 0.01)
+            .toList();
+        expect(midSlides, isNotEmpty);
+        await tester.pumpAndSettle();
+
+        // Rapid interruptible switching completes with zero exceptions.
+        await tester.tap(find.byKey(const Key('dock_tab_1')));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tap(find.byKey(const Key('dock_tab_3')));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tap(find.byKey(const Key('dock_tab_4')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Scroll preservation across branch switches (tab 4 Insights -> tab 2 -> tab 4).
+        final scrollableFinder = find.descendant(
+          of: find.byType(SingleChildScrollView),
+          matching: find.byType(Scrollable),
+        );
+        if (scrollableFinder.evaluate().isNotEmpty) {
+          final scrollableState = tester.state<ScrollableState>(
+            scrollableFinder.first,
+          );
+          scrollableState.position.jumpTo(140);
+          await tester.pump();
+          expect(scrollableState.position.pixels, 140);
+
+          await tester.tap(find.byKey(const Key('dock_tab_2')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('dock_tab_4')));
+          await tester.pumpAndSettle();
+          expect(scrollableState.position.pixels, 140);
         }
 
         // Back to tab 0 (Tủ đồ) and verify a11y guidelines.
@@ -173,6 +216,61 @@ void main() {
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
         handle.dispose();
+      },
+    );
+
+    testWidgets(
+      '5-tab shell respects disableAnimations with zero horizontal slide offset',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final auth = FakeAuthRepository(
+          initialUser: const AppUser(
+            uid: 'uid-reduced',
+            email: 'reduced@closetmind.vn',
+            displayName: 'Minh Anh',
+          ),
+        );
+        final wardrobe = InMemoryWardrobeRepository(
+          initialItems: buildSampleGarments(),
+        );
+        final plannerRepo = InMemoryPlannerRepository();
+        final fittingRoomRepo = InMemoryFittingRoomRepository();
+        addTearDown(() {
+          auth.dispose();
+          wardrobe.dispose();
+          plannerRepo.dispose();
+        });
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: ClosetMindApp(
+              authRepository: auth,
+              wardrobeRepository: wardrobe,
+              weatherClient: FakeWeatherClient(),
+              plannerRepository: plannerRepo,
+              plannerService: FakeOutfitPlannerService(),
+              fittingRoomRepository: fittingRoomRepo,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('dock_tab_1')));
+        await tester.pump(const Duration(milliseconds: 50));
+        final nonZeroSlides = tester
+            .widgetList<SlideTransition>(find.byType(SlideTransition))
+            .map((w) => w.position.value.dx)
+            .where((dx) => dx.abs() > 0.001)
+            .toList();
+        expect(nonZeroSlides, isEmpty);
+        await tester.pumpAndSettle();
       },
     );
 

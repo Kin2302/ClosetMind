@@ -89,22 +89,15 @@ class FloatingNavDock extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       for (var i = 0; i < _items.length; i++)
-                        if (currentIndex == i)
-                          Flexible(
-                            child: _DockButton(
-                              key: Key('dock_tab_$i'),
-                              item: _items[i],
-                              selected: true,
-                              onTap: () => onSelect(i),
-                            ),
-                          )
-                        else
-                          _DockButton(
+                        Flexible(
+                          fit: FlexFit.loose,
+                          child: _DockButton(
                             key: Key('dock_tab_$i'),
                             item: _items[i],
-                            selected: false,
+                            selected: currentIndex == i,
                             onTap: () => onSelect(i),
                           ),
+                        ),
                     ],
                   ),
                 ),
@@ -136,7 +129,7 @@ class _DockButton extends StatelessWidget {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final duration = disableAnimations
         ? Duration.zero
-        : const Duration(milliseconds: 220);
+        : AtelierMotion.standard;
 
     return Semantics(
       selected: selected,
@@ -155,7 +148,7 @@ class _DockButton extends StatelessWidget {
             child: ExcludeSemantics(
               child: AnimatedContainer(
                 duration: duration,
-                curve: Curves.easeOutCubic,
+                curve: AtelierMotion.easeOut,
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 padding: selected
                     ? const EdgeInsets.symmetric(horizontal: 14, vertical: 10)

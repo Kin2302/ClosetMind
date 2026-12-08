@@ -197,6 +197,8 @@ void main() {
       await tapKey(tester, 'worn_day_button');
       expect(env.repo.commits, hasLength(1));
       expect(find.byKey(const Key('worn_day_done')), findsOneWidget);
+
+      expect(find.text('Phòng phối đồ chung'), findsOneWidget);
     },
   );
 
@@ -308,7 +310,8 @@ void main() {
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
       travelHandle.dispose();
 
-      // Bấm Mời bạn duyệt đồ -> chuyển sang Phòng chung và tự mở sheet Mã QR.
+      // Bấm Phòng phối đồ chung -> chuyển sang Phòng chung và tự mở sheet Mã QR.
+      expect(find.text('Phòng phối đồ chung'), findsOneWidget);
       await tapKey(tester, 'travel_open_room_button');
       expect(find.text('Mời bạn vào phòng'), findsOneWidget);
     },
