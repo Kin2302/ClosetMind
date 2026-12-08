@@ -100,7 +100,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     >
                       02
                     </span>
-                    <span>Lịch tuần</span>
+                    <span>Phối đồ</span>
                     {isActive && (
                       <span
                         aria-hidden="true"
@@ -256,7 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           }
         >
           <CalendarDays className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Lịch tuần</span>
+          <span>Phối đồ</span>
         </NavLink>
 
         <NavLink

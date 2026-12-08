@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronDown, Heart, Loader2, Sparkles, X } from 'lucide-react';
+import { ChevronDown, Heart, Loader2, Search, Sparkles, X } from 'lucide-react';
 import type { GarmentItem } from '../../data/sampleGarments';
 import { colorLabel, colorSwatch, OCCASION_LABELS } from '../../data/wardrobeCatalog';
 import {
+  formatVietnameseDayLabel,
   MAX_AVOIDED_ITEMS,
   MAX_PREFERRED_COLORS,
   NO_WEATHER_CITY_ID,
@@ -11,11 +12,17 @@ import {
   PLANNER_OCCASIONS,
   STYLE_PRESET_ORDER,
   STYLE_PRESETS,
+  toDateKey,
   VALID_STYLE_MEMORY_COLORS,
   type PlannerOccasion,
   type StyleMemory,
   type StylePresetKey,
 } from '../../data/plannerModels';
+
+export interface PlannerDayOverride {
+  occasion: PlannerOccasion;
+  note: string;
+}
 
 export function PlannerConfigDrawer({
   open,
@@ -26,6 +33,8 @@ export function PlannerConfigDrawer({
   onOccasionChange,
   note,
   onNoteChange,
+  dayOverrides,
+  onDayOverrideChange,
   memory,
   onSelectCity,
   onSelectPreset,
@@ -46,6 +55,8 @@ export function PlannerConfigDrawer({
   onOccasionChange: (occ: PlannerOccasion) => void;
   note: string;
   onNoteChange: (val: string) => void;
+  dayOverrides?: readonly PlannerDayOverride[];
+  onDayOverrideChange?: (index: number, patch: Partial<PlannerDayOverride>) => void;
   memory: StyleMemory;
   onSelectCity: (cityId: string) => void;
   onSelectPreset: (preset: StylePresetKey) => void;
@@ -60,6 +71,8 @@ export function PlannerConfigDrawer({
 }) {
   const prefersReduced = useReducedMotion();
   const [memoryExpanded, setMemoryExpanded] = useState(false);
+  const [perDayExpanded, setPerDayExpanded] = useState(false);
+  const [avoidSearch, setAvoidSearch] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -241,6 +254,81 @@ export function PlannerConfigDrawer({
                 />
               </div>
 
+              {/* Per-day occasion & note customization */}
+              {dayOverrides && onDayOverrideChange && (
+                <div className="rounded-2xl border border-sand bg-surface">
+                  <button
+                    type="button"
+                    onClick={() => setPerDayExpanded((v) => !v)}
+                    aria-expanded={perDayExpanded}
+                    className="flex min-h-[48px] w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-ink cursor-pointer"
+                  >
+                    <span>Tùy chỉnh riêng từng ngày</span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-umber transition-transform ${
+                        perDayExpanded ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {perDayExpanded && (
+                    <div className="space-y-3 border-t border-sand px-4 py-4">
+                      {Array.from({ length: dayCount }, (_, i) => {
+                        const d = new Date();
+                        d.setDate(d.getDate() + i);
+                        const dayMeta = formatVietnameseDayLabel(toDateKey(d));
+                        const current = dayOverrides[i] ?? { occasion, note };
+                        return (
+                          <div
+                            key={i}
+                            className="space-y-2 rounded-xl border border-sand/80 bg-alabaster p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-ink">
+                                {dayMeta.fullWeekday}, {dayMeta.shortDate}
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {PLANNER_OCCASIONS.map((occKey) => {
+                                  const active = current.occasion === occKey;
+                                  return (
+                                    <button
+                                      key={occKey}
+                                      type="button"
+                                      onClick={() =>
+                                        onDayOverrideChange(i, { occasion: occKey })
+                                      }
+                                      aria-pressed={active}
+                                      className={`min-h-[36px] rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                                        active
+                                          ? 'border-espresso bg-espresso text-alabaster'
+                                          : 'border-sand bg-surface text-umber hover:text-ink'
+                                      }`}
+                                    >
+                                      {OCCASION_LABELS[occKey] ?? occKey}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={current.note}
+                              onChange={(e) =>
+                                onDayOverrideChange(i, { note: e.target.value })
+                              }
+                              placeholder="Ghi chú riêng cho ngày này (tùy chọn)"
+                              className="min-h-[40px] w-full rounded-lg border border-sand bg-surface px-3 text-xs text-ink placeholder:text-umber"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Collapsible Style Memory Section */}
               <div className="rounded-2xl border border-sand bg-surface">
                 <button
@@ -353,25 +441,46 @@ export function PlannerConfigDrawer({
                       {wardrobeItems.length === 0 ? (
                         <p className="m-0 text-xs text-umber">Chưa có món nào trong tủ.</p>
                       ) : (
-                        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pr-1">
-                          {wardrobeItems.slice(0, 24).map((item) => {
-                            const avoided = avoidedSet.has(item.id);
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => onToggleAvoidedItem(item.id)}
-                                aria-pressed={avoided}
-                                className={`min-h-[44px] rounded-full border px-3 text-xs transition-colors cursor-pointer ${
-                                  avoided
-                                    ? 'border-terra/40 bg-terra-wash text-terra-ink'
-                                    : 'border-sand bg-alabaster text-umber hover:text-ink'
-                                }`}
-                              >
-                                {avoided ? `Đang tránh: ${item.name}` : item.name}
-                              </button>
-                            );
-                          })}
+                        <div className="space-y-2">
+                          <div className="relative">
+                            <Search
+                              className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-umber"
+                              aria-hidden="true"
+                            />
+                            <input
+                              type="search"
+                              value={avoidSearch}
+                              onChange={(e) => setAvoidSearch(e.target.value)}
+                              placeholder="Tìm nhanh tên món trong tủ…"
+                              aria-label="Tìm món tạm hạn chế gợi ý"
+                              className="min-h-[40px] w-full rounded-xl border border-sand bg-alabaster pl-8 pr-3 text-xs text-ink placeholder:text-umber"
+                            />
+                          </div>
+                          <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                            {wardrobeItems
+                              .filter((item) => {
+                                const q = avoidSearch.trim().toLowerCase();
+                                return !q || item.name.toLowerCase().includes(q);
+                              })
+                              .map((item) => {
+                                const avoided = avoidedSet.has(item.id);
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => onToggleAvoidedItem(item.id)}
+                                    aria-pressed={avoided}
+                                    className={`min-h-[44px] rounded-full border px-3 text-xs transition-colors cursor-pointer ${
+                                      avoided
+                                        ? 'border-terra/40 bg-terra-wash text-terra-ink'
+                                        : 'border-sand bg-alabaster text-umber hover:text-ink'
+                                    }`}
+                                  >
+                                    {avoided ? `Đang tránh: ${item.name}` : item.name}
+                                  </button>
+                                );
+                              })}
+                          </div>
                         </div>
                       )}
                     </div>

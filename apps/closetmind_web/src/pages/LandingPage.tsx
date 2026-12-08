@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, Lock, Menu, Smartphone, X } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
+import { checkBackendHealth } from '../lib/apiHealth';
 import { BeforeAfterCompare } from '../components/landing/BeforeAfterCompare';
 import { Hero3DStage } from '../components/landing/Hero3DStage';
 
@@ -192,6 +193,12 @@ export function LandingPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedDayIndex, setSelectedDayIndex] = useState(2);
   const [roomVotes, setRoomVotes] = useState<Record<number, string>>({ 0: 'Rất hợp' });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void checkBackendHealth(controller.signal).catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const activeDay = WEEK_DAYS[selectedDayIndex];
   const isRainy = activeDay.weather === 'rain';

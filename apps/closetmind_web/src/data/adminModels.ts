@@ -75,7 +75,7 @@ export interface AdminOverviewResponse {
 }
 
 export const STANDARD_CAPABILITY_KEYS = ['llm', 'recognition', 'tryOn', 'weather'] as const;
-export const PROVIDER_GROUP_ORDER = ['llm', 'vision', 'tryOn', 'weather', 'media'] as const;
+export const PROVIDER_GROUP_ORDER = ['llm', 'vision', 'tryOn', 'weather', 'search', 'media'] as const;
 
 function asRecord(raw: unknown): Record<string, unknown> {
   return raw !== null && typeof raw === 'object' && !Array.isArray(raw)
@@ -406,6 +406,8 @@ export function providerGroupLabelVi(group: string): string {
       return 'Thử đồ AI (GPU)';
     case 'weather':
       return 'Thời tiết';
+    case 'search':
+      return 'Tìm kiếm địa danh';
     case 'media':
       return 'Lưu trữ ảnh';
     default:
@@ -429,6 +431,12 @@ export function providerDisplayName(name: string): string {
       return 'Modal OmniTry';
     case 'open-meteo':
       return 'Open-Meteo';
+    case 'met-no':
+      return 'MET Norway (Dự phòng)';
+    case 'gemini-grounding':
+      return 'Gemini Google Search';
+    case 'open-meteo-geo':
+      return 'Open-Meteo Geocoding';
     case 'cloudinary':
       return 'Cloudinary';
     default:

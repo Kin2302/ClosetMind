@@ -19,13 +19,17 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { AppUser } from '../auth/AuthContext';
+import type { GarmentItem } from './sampleGarments';
 import { firestoreDb } from '../lib/firebase';
 import {
   commentFromMap,
+  defaultFrameSlotFor,
   fittingRoomFromMap,
+  garmentToRoomSnapshot,
   generateRoomCode,
   lookFromMap,
   MAX_COMMENT_LENGTH,
+  MAX_LOOKS,
   MAX_LOOK_ITEMS,
   MAX_SCRATCHPAD_ITEMS,
   MAX_TRY_ON_CACHE,
@@ -194,6 +198,84 @@ export async function createRoom(params: {
   }
 
   throw new FittingRoomError('Không thể tạo mã phòng lúc này. Vui lòng thử lại.');
+}
+
+export async function createRoomWithOutfits(params: {
+  host: AppUser;
+  title: string;
+  outfits: readonly { title: string; garments: readonly GarmentItem[] }[];
+  allowGuestContribute?: boolean;
+}): Promise<FittingRoom> {
+  const { host, title, outfits } = params;
+  const validOutfits = outfits.filter((o) => o.garments.length > 0).slice(0, MAX_LOOKS);
+  const room = await createRoom({
+    host,
+    title,
+    allowGuestContribute: params.allowGuestContribute ?? true,
+  });
+
+  if (validOutfits.length === 0) return room;
+
+  const now = new Date();
+  const hostName = userDisplayName(host);
+
+  const uniqueGarments = new Map<string, RoomGarmentSnapshot>();
+  for (const outfit of validOutfits) {
+    for (const g of outfit.garments.slice(0, MAX_LOOK_ITEMS)) {
+      if (!uniqueGarments.has(g.id)) {
+        uniqueGarments.set(g.id, garmentToRoomSnapshot(g, host.uid, hostName));
+      }
+    }
+  }
+
+  if (uniqueGarments.size > 0) {
+    const rackBatch = writeBatch(db());
+    for (const snap of uniqueGarments.values()) {
+      rackBatch.set(doc(rackCol(room.roomCode), snap.entryId), toRackItemMap(snap));
+    }
+    await rackBatch.commit();
+  }
+
+  for (let i = 0; i < validOutfits.length; i++) {
+    const outfit = validOutfits[i];
+    const safeLookTitle = (outfit.title.trim() || `Bộ #${i + 1}`).slice(0, 40);
+    const items = outfit.garments
+      .slice(0, MAX_LOOK_ITEMS)
+      .map((g) => garmentToRoomSnapshot(g, host.uid, hostName));
+
+    if (i === 0) {
+      await updateDoc(doc(looksCol(room.roomCode), 'look_1'), {
+        title: safeLookTitle,
+        items: items.map(toBoardItemMap),
+        updatedAt: Timestamp.fromDate(now),
+      });
+      continue;
+    }
+
+    const lookId = `look_${i + 1}`;
+    const pos = defaultFrameSlotFor(lookId);
+    const emptyLook: RoomOutfitLook = {
+      id: lookId,
+      title: safeLookTitle,
+      authorUid: host.uid,
+      authorName: hostName,
+      items: [],
+      tryOnPreview: null,
+      frameX: pos.posX,
+      frameY: pos.posY,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await setDoc(doc(looksCol(room.roomCode), lookId), toLookMap(emptyLook));
+    if (items.length > 0) {
+      await updateDoc(doc(looksCol(room.roomCode), lookId), {
+        items: items.map(toBoardItemMap),
+        updatedAt: Timestamp.fromDate(now),
+      });
+    }
+  }
+
+  return room;
 }
 
 export async function joinRoom(params: {

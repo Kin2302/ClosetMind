@@ -98,6 +98,11 @@ public sealed class AdminController(
 
         list.Add(CreateStatus("tryOn", "omnitry", omniTryProvider.IsConfigured, priority: null, snapshot.Providers));
         list.Add(CreateStatus("weather", "open-meteo", isConfigured: true, priority: 1, snapshot.Providers));
+        list.Add(CreateStatus("weather", "met-no", isConfigured: true, priority: 2, snapshot.Providers));
+
+        var geminiSearchConfigured = llmByName.TryGetValue("gemini", out var geminiProvider) && geminiProvider.IsConfigured;
+        list.Add(CreateStatus("search", "gemini-grounding", geminiSearchConfigured, priority: 1, snapshot.Providers));
+        list.Add(CreateStatus("search", "open-meteo-geo", isConfigured: true, priority: 2, snapshot.Providers));
 
         var cloudinary = cloudinaryOptions.Value;
         var cloudinaryConfigured = !string.IsNullOrWhiteSpace(cloudinary.CloudName) &&

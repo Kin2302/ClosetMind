@@ -10,6 +10,9 @@ import {
   isHourlyActivityEmpty,
   parseAdminOverview,
   pickDefaultSelectedHour,
+  PROVIDER_GROUP_ORDER,
+  providerDisplayName,
+  providerGroupLabelVi,
   providerPriorityLabelVi,
   providerStatusMeta,
   STANDARD_CAPABILITY_KEYS,
@@ -153,5 +156,13 @@ describe('ClosetMind Web Admin Telemetry Models', () => {
     expect(isHourlyActivityEmpty(empty.hourlyUtc)).toBe(true);
     expect(getDailyHourlyTotal(empty.hourlyUtc)).toBe(0);
     expect(pickDefaultSelectedHour(empty.hourlyUtc, empty.generatedAtUtc)).toBe(12);
+  });
+
+  it('supports search provider group and met-no / gemini-grounding / open-meteo-geo labels', () => {
+    expect(PROVIDER_GROUP_ORDER).toContain('search');
+    expect(providerGroupLabelVi('search')).toBe('Tìm kiếm địa danh');
+    expect(providerDisplayName('met-no')).toBe('MET Norway (Dự phòng)');
+    expect(providerDisplayName('gemini-grounding')).toBe('Gemini Google Search');
+    expect(providerDisplayName('open-meteo-geo')).toBe('Open-Meteo Geocoding');
   });
 });

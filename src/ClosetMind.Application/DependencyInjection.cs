@@ -16,6 +16,8 @@ public static class DependencyInjection
         services.AddTransient<OutfitPreferenceService>();
         services.AddTransient<OutfitSuggestionService>();
         services.AddTransient<WeeklyOutfitService>();
+        services.AddTransient<StylistAgentTools>();
+        services.AddTransient<StylistAgentService>();
         services.AddTransient<GarmentRecognitionService>();
         services.AddTransient<TryOnService>();
         services.AddTransient<OutfitTryOnOrchestrator>();

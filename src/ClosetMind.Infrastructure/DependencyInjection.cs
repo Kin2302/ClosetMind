@@ -3,8 +3,10 @@ using ClosetMind.Application.Options;
 using ClosetMind.Infrastructure.Llm;
 using ClosetMind.Infrastructure.Media;
 using ClosetMind.Infrastructure.Recognition;
+using ClosetMind.Infrastructure.Travel;
 using ClosetMind.Infrastructure.TryOn;
 using ClosetMind.Infrastructure.Weather;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -103,6 +105,7 @@ public static class DependencyInjection
         services.AddTransient<ILlmChatProvider, GroqLlmChatProvider>();
         services.AddTransient<ILlmChatProvider, GeminiLlmChatProvider>();
         services.AddTransient<ILlmChatOrchestrator, FallbackLlmChatOrchestrator>();
+        services.AddTransient<IChatClient, ClosetMindChatClient>();
 
         services.AddTransient<IGarmentVisionProvider, GeminiGarmentVisionProvider>();
         services.AddTransient<IGarmentVisionProvider, GroqGarmentVisionProvider>();
@@ -113,6 +116,7 @@ public static class DependencyInjection
         services.AddTransient<IOmniTryProvider, OmniTryProvider>();
 
         services.AddTransient<IWeatherProvider, OpenMeteoWeatherProvider>();
+        services.AddTransient<IDestinationSearchProvider, DestinationSearchProvider>();
         services.AddTransient<IMediaStorageService, CloudinaryMediaService>();
 
         return services;

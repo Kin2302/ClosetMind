@@ -80,6 +80,7 @@ export async function generateWeeklyPlan(params: {
   dayCount: number;
   occasion: string;
   note: string;
+  dayOverrides?: readonly { occasion: string; note?: string }[];
   styleMemory: StyleMemory;
   now?: Date;
   signal?: AbortSignal;
@@ -91,15 +92,18 @@ export async function generateWeeklyPlan(params: {
 
   const daysInput = Array.from({ length: Math.min(7, Math.max(3, params.dayCount)) }, (_, i) => {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const override = params.dayOverrides?.[i];
+    const dayOccasion = override?.occasion ?? params.occasion;
+    const dayNote = (override?.note !== undefined ? override.note : cleanNote).trim().slice(0, 120);
     return {
       date: toDateKey(d),
-      occasion: params.occasion,
-      ...(cleanNote ? { note: cleanNote } : {}),
+      occasion: dayOccasion,
+      ...(dayNote ? { note: dayNote } : {}),
     };
   });
 
   const notesByDate = new Map(
-    daysInput.map((d) => [d.date, cleanNote || null] as const),
+    daysInput.map((d) => [d.date, d.note ?? null] as const),
   );
 
   const response = await apiRequestJson<BackendWeeklyOutfitResponse>('/api/weekly-outfits', {

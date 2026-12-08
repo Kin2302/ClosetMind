@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Check,
@@ -82,6 +82,7 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
   const { user } = useAuth();
   const { roomCode: routeRoomCode } = useParams<{ roomCode?: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const isPreview = Boolean(preview);
 
   const effectiveUid = preview?.currentUser.uid ?? user?.uid ?? '';
@@ -155,6 +156,14 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
       autoJoinedCodeRef.current = null;
     }
   }, [routeRoomCode]);
+
+  useEffect(() => {
+    const state = location.state as { openInvite?: boolean } | null;
+    if (!isPreview && activeRoom && state?.openInvite) {
+      setInviteOpen(true);
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [isPreview, activeRoom, location.state, location.pathname, navigate]);
 
   const cleanupOwnedRoomTryOnCache = (room: FittingRoom) => {
     for (const c of room.tryOnCache) {

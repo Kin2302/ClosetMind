@@ -907,6 +907,7 @@ M2bChecks.Add(tests);
 OutfitTryOnChecks.Add(tests);
 LlmFallbackChecks.Add(tests);
 AdminChecks.Add(tests);
+StylistAgentChecks.Add(tests);
 var selected = tests.Where(t => args.Length == 0 || t.Name.Contains(args[0], StringComparison.OrdinalIgnoreCase)).ToList();
 if (selected.Count == 0) throw new Exception("No tests matched");
 var failures = 0;

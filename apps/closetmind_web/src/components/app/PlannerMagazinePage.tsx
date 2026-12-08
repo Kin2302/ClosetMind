@@ -15,6 +15,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Users,
 } from 'lucide-react';
 import type { GarmentItem } from '../../data/sampleGarments';
 import { resolveGarmentImageUrl } from '../../data/wardrobeRepo';
@@ -86,6 +87,8 @@ export function PlannerMagazinePage({
   onRemoveGarment,
   onCommitInlineEdits,
   onCancelInlineEdits,
+  onAskFriendsThisLook,
+  isOpeningRoom = false,
 }: {
   day: WeeklyDayPlan;
   dayIndex: number;
@@ -107,6 +110,8 @@ export function PlannerMagazinePage({
   onRemoveGarment: (garmentId: string) => void;
   onCommitInlineEdits: () => void;
   onCancelInlineEdits: () => void;
+  onAskFriendsThisLook?: () => void;
+  isOpeningRoom?: boolean;
 }) {
   const prefersReduced = useReducedMotion();
   const [editingGarmentId, setEditingGarmentId] = useState<string | null>(null);
@@ -609,6 +614,27 @@ export function PlannerMagazinePage({
                     />
                   </button>
                 </div>
+
+                {onAskFriendsThisLook && (
+                  <button
+                    type="button"
+                    onClick={onAskFriendsThisLook}
+                    disabled={isBusy || isOpeningRoom || garments.length === 0}
+                    className="btn-secondary w-full !min-h-[44px] !px-4 text-xs"
+                  >
+                    {isOpeningRoom ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        <span>Đang mở phòng chung…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Users className="h-4 w-4" aria-hidden="true" />
+                        <span>Hỏi riêng bộ này trong Phòng chung</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -51,6 +51,30 @@ rules_version = '2';
 //   - createdAt: string (required, ISO 8601 date string, 10..64 chars)
 //   - updatedAt: timestamp (required)
 //
+// Document: users/{uid}/packingPlans/current
+// Access: Owner-only (request.auth.uid == uid)
+// Fields:
+//   - destination: string (required, 1..120 chars)
+//   - country: string | null (optional, <= 80 chars)
+//   - latitude: number | null (optional, -90..90)
+//   - longitude: number | null (optional, -180..180)
+//   - vibeSummary: string (required, 0..500 chars)
+//   - dressEtiquette: string | null (optional, <= 300 chars)
+//   - usedLiveSearch: bool (required)
+//   - sources: list of { title: string (1..120), url: https string (<= 500) } (required, <= 3 items)
+//   - concepts: list (required, <= 5 items)
+//   - userNeeds: string | null (optional, <= 240 chars)
+//   - days: list of WeeklyDayPlan maps (required, 1..7 items)
+//   - packedItemIds: list (required, <= 40 items)
+//   - checkedItemIds: list (required, <= 40 items)
+//   - totalOutfitSlots: int (required, 0..100)
+//   - savedItemCount: int (required, 0..100)
+//   - packingTips: list (required, <= 5 items)
+//   - agentSteps: list (required, <= 6 items)
+//   - notice: string | null (optional, <= 1000 chars)
+//   - createdAt: string (required, ISO 8601 date string, 10..64 chars)
+//   - updatedAt: timestamp (required)
+//
 // Collection: fittingRooms/{roomCode}
 // Document ID: ^[A-HJ-NP-Z2-9]{6}$ (6 uppercase alphanumeric chars, excluding 0/O/1/I/L)
 // Access:
@@ -390,7 +414,111 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        isValidWeeklyDays(data.days) &&
+        isValidPackingDays(data.days) &&
+        (notice == null || (notice is string && notice.size() <= 1000)) &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPackingDay(day) {
+      return day is map &&
+        day.keys().size() <= 11 &&
+        day.date is string && day.date.size() == 10 &&
+        day.occasion is string && day.occasion.size() <= 40 &&
+        day.itemIds is list && day.itemIds.size() <= 10;
+    }
+
+    function isValidPackingDays(days) {
+      return days is list &&
+        days.size() >= 1 &&
+        days.size() <= 7 &&
+        isValidPackingDay(days[0]) &&
+        (days.size() <= 1 || isValidPackingDay(days[1])) &&
+        (days.size() <= 2 || isValidPackingDay(days[2])) &&
+        (days.size() <= 3 || isValidPackingDay(days[3])) &&
+        (days.size() <= 4 || isValidPackingDay(days[4])) &&
+        (days.size() <= 5 || isValidPackingDay(days[5])) &&
+        (days.size() <= 6 || isValidPackingDay(days[6]));
+    }
+
+    function isValidPackingSource(item) {
+      return item is map &&
+        item.keys().hasOnly(['title', 'url']) &&
+        item.title is string && item.title.size() <= 120 &&
+        item.url is string && item.url.size() <= 500 &&
+        item.url[0:8] == 'https://';
+    }
+
+    function isValidPackingSources(sources) {
+      return sources is list &&
+        sources.size() <= 3 &&
+        (sources.size() <= 0 || isValidPackingSource(sources[0])) &&
+        (sources.size() <= 1 || isValidPackingSource(sources[1])) &&
+        (sources.size() <= 2 || isValidPackingSource(sources[2]));
+    }
+
+    function isValidPackingPlan(data) {
+      let country = data.get('country', null);
+      let lat = data.get('latitude', null);
+      let lng = data.get('longitude', null);
+      let etq = data.get('dressEtiquette', null);
+      let needs = data.get('userNeeds', null);
+      let notice = data.get('notice', null);
+      return data.keys().hasOnly([
+          'destination',
+          'country',
+          'latitude',
+          'longitude',
+          'vibeSummary',
+          'dressEtiquette',
+          'usedLiveSearch',
+          'sources',
+          'concepts',
+          'userNeeds',
+          'days',
+          'packedItemIds',
+          'checkedItemIds',
+          'totalOutfitSlots',
+          'savedItemCount',
+          'packingTips',
+          'agentSteps',
+          'notice',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'destination',
+          'vibeSummary',
+          'usedLiveSearch',
+          'sources',
+          'concepts',
+          'days',
+          'packedItemIds',
+          'checkedItemIds',
+          'totalOutfitSlots',
+          'savedItemCount',
+          'packingTips',
+          'agentSteps',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 120 &&
+        (country == null || (country is string && country.size() <= 80)) &&
+        (lat == null || (lat is number && lat >= -90 && lat <= 90)) &&
+        (lng == null || (lng is number && lng >= -180 && lng <= 180)) &&
+        data.vibeSummary is string && data.vibeSummary.size() <= 500 &&
+        (etq == null || (etq is string && etq.size() <= 300)) &&
+        data.usedLiveSearch is bool &&
+        isValidPackingSources(data.sources) &&
+        data.concepts is list && data.concepts.size() <= 5 &&
+        (needs == null || (needs is string && needs.size() <= 240)) &&
+        isValidPackingDays(data.days) &&
+        data.packedItemIds is list && data.packedItemIds.size() <= 40 &&
+        data.checkedItemIds is list && data.checkedItemIds.size() <= 40 &&
+        data.totalOutfitSlots is int && data.totalOutfitSlots >= 0 && data.totalOutfitSlots <= 100 &&
+        data.savedItemCount is int && data.savedItemCount >= 0 && data.savedItemCount <= 100 &&
+        data.packingTips is list && data.packingTips.size() <= 5 &&
+        data.agentSteps is list && data.agentSteps.size() <= 6 &&
         (notice == null || (notice is string && notice.size() <= 1000)) &&
         data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
         data.updatedAt is timestamp;
@@ -816,6 +944,13 @@ service cloud.firestore {
       allow read: if isOwner(uid);
       allow create: if isOwner(uid) && isValidWeeklyPlan(request.resource.data);
       allow update: if isOwner(uid) && isValidWeeklyPlan(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/packingPlans/current {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidPackingPlan(request.resource.data);
+      allow update: if isOwner(uid) && isValidPackingPlan(request.resource.data);
       allow delete: if isOwner(uid);
     }
 

@@ -6,9 +6,11 @@ import {
   CalendarDays,
   Check,
   Loader2,
+  Luggage,
   Shirt,
   SlidersHorizontal,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
@@ -18,6 +20,7 @@ import {
   type SampleWardrobePack,
 } from '../data/sampleGarments';
 import { seedSampleGarments, watchGarments } from '../data/wardrobeRepo';
+import { createRoomWithOutfits } from '../data/fittingRoomRepo';
 import {
   canMakeOutfit,
   cityLabel,
@@ -47,21 +50,42 @@ import {
   saveWeeklyPlan,
 } from '../data/plannerRepo';
 import {
+  MAX_PACKING_CONCEPTS,
+  recomputePackingStats,
+  type TravelPackingPlan,
+} from '../data/packingModels';
+import {
+  deletePackingPlan,
+  savePackingPlan,
+  updatePackingCheckedItems,
+  watchPackingPlan,
+} from '../data/packingRepo';
+import {
   buildPreviewSwapOutfit,
   buildPreviewWeeklyPlan,
   generateWeeklyPlan,
   swapWeeklyDay,
 } from '../lib/plannerService';
+import { generateTravelPack, swapTravelDay } from '../lib/travelPackingService';
 import { ApiClientError } from '../lib/apiClient';
 import { writeTryOnHandoffIds } from '../data/tryOnModels';
-import { PlannerConfigDrawer } from '../components/app/PlannerConfigDrawer';
+import {
+  PlannerConfigDrawer,
+  type PlannerDayOverride,
+} from '../components/app/PlannerConfigDrawer';
 import { PlannerMagazinePage } from '../components/app/PlannerMagazinePage';
+import { TravelPackConfigDrawer } from '../components/app/TravelPackConfigDrawer';
+import { TravelPackPanel } from '../components/app/TravelPackPanel';
+import { TravelSuitcaseStage } from '../components/app/TravelSuitcaseStage';
+import type { SuitcaseTagId } from '../components/app/suitcaseHelpers';
 
 export interface PlannerPagePreviewProps {
   initialItems: GarmentItem[];
   initialPlan?: WeeklyPlan | null;
   initialMemory?: StyleMemory;
   greetingNameOverride?: string;
+  initialMode?: 'weekly' | 'travel';
+  initialTravelPlan?: TravelPackingPlan | null;
 }
 
 export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } = {}) {
@@ -87,6 +111,30 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const [dayCount, setDayCount] = useState<number>(7);
   const [occasion, setOccasion] = useState<PlannerOccasion>('work');
   const [note, setNote] = useState<string>('');
+  const [dayOverrides, setDayOverrides] = useState<PlannerDayOverride[]>(() =>
+    Array.from({ length: 7 }, () => ({ occasion: 'work', note: '' })),
+  );
+
+  // Travel mode state
+  const [activeMode, setActiveMode] = useState<'weekly' | 'travel'>(
+    () => preview?.initialMode ?? 'weekly',
+  );
+  const [travelPlan, setTravelPlan] = useState<TravelPackingPlan | null>(
+    () => preview?.initialTravelPlan ?? null,
+  );
+  const [travelDayIndex, setTravelDayIndex] = useState(0);
+  const [activeSuitcaseTag, setActiveSuitcaseTag] = useState<SuitcaseTagId | null>(null);
+  const [travelConfigOpen, setTravelConfigOpen] = useState(false);
+  const [travelDestination, setTravelDestination] = useState('Đà Lạt');
+  const [travelDayCount, setTravelDayCount] = useState(4);
+  const [travelDefaultOccasion, setTravelDefaultOccasion] = useState<PlannerOccasion>('casual');
+  const [travelDayOverrides, setTravelDayOverrides] = useState<PlannerDayOverride[]>(() =>
+    Array.from({ length: 7 }, () => ({ occasion: 'casual', note: '' })),
+  );
+  const [travelConcepts, setTravelConcepts] = useState<string[]>(['Cà phê gỗ Vintage']);
+  const [travelUserNeeds, setTravelUserNeeds] = useState('');
+  const [isGeneratingTravel, setIsGeneratingTravel] = useState(false);
+  const [isOpeningRoom, setIsOpeningRoom] = useState(false);
 
   const [loading, setLoading] = useState(!isPreview);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -101,6 +149,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   const preEditSnapshotRef = useRef<{ index: number; day: WeeklyDayPlan } | null>(null);
+  const preTravelEditSnapshotRef = useRef<{ index: number; day: WeeklyDayPlan } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = (msg: string) => {
@@ -157,9 +206,23 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         if (active) setLoading(false);
       });
 
+    const unsubPacking = watchPackingPlan(
+      user.uid,
+      (nextPack) => {
+        if (!active) return;
+        setTravelPlan(nextPack);
+        setTravelDayIndex((prev) => {
+          if (!nextPack || nextPack.days.length === 0) return 0;
+          return prev < nextPack.days.length ? prev : 0;
+        });
+      },
+      () => {},
+    );
+
     return () => {
       active = false;
       unsubscribe();
+      unsubPacking();
     };
   }, [isPreview, user]);
 
@@ -198,6 +261,39 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     setSelectedDayIndex(nextIdx);
   };
 
+  const handleOccasionChange = (nextOcc: PlannerOccasion) => {
+    setOccasion(nextOcc);
+    setDayOverrides((prev) => prev.map((d) => ({ ...d, occasion: nextOcc })));
+  };
+
+  const handleDayOverrideChange = (index: number, patch: Partial<PlannerDayOverride>) => {
+    setDayOverrides((prev) =>
+      prev.map((d, i) => (i === index ? { ...d, ...patch } : d)),
+    );
+  };
+
+  const handleTravelDefaultOccasionChange = (nextOcc: PlannerOccasion) => {
+    setTravelDefaultOccasion(nextOcc);
+    setTravelDayOverrides((prev) => prev.map((d) => ({ ...d, occasion: nextOcc })));
+  };
+
+  const handleTravelDayOverrideChange = (
+    index: number,
+    patch: Partial<PlannerDayOverride>,
+  ) => {
+    setTravelDayOverrides((prev) =>
+      prev.map((d, i) => (i === index ? { ...d, ...patch } : d)),
+    );
+  };
+
+  const handleToggleTravelConcept = (concept: string) => {
+    setTravelConcepts((prev) => {
+      if (prev.includes(concept)) return prev.filter((c) => c !== concept);
+      if (prev.length >= MAX_PACKING_CONCEPTS) return prev;
+      return [...prev, concept];
+    });
+  };
+
   const handleGenerateWeek = async () => {
     if (isGenerating || isSwapping || isMutating || !wardrobeReady) return;
     setIsGenerating(true);
@@ -215,6 +311,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           dayCount,
           occasion,
           note,
+          dayOverrides: dayOverrides.slice(0, dayCount),
           styleMemory: memory,
         });
         if (res.days.length === 0) {
@@ -525,6 +622,410 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     void persistMemory({ ...memory, avoidedItemIds: nextAvoided });
   };
 
+  // --- Travel Packing handlers ---
+  const handleSelectTravelDay = (nextIdx: number) => {
+    if (!travelPlan || nextIdx < 0 || nextIdx >= travelPlan.days.length) return;
+    if (nextIdx === travelDayIndex) return;
+    preTravelEditSnapshotRef.current = null;
+    setFlipDirection(nextIdx > travelDayIndex ? 1 : -1);
+    setFlipVersion((v) => v + 1);
+    setTravelDayIndex(nextIdx);
+  };
+
+  const handleGenerateTravelPack = async () => {
+    if (isGeneratingTravel || isSwapping || isMutating || !wardrobeReady) return;
+    setActiveSuitcaseTag(null);
+    setTravelConfigOpen(false);
+    setIsGeneratingTravel(true);
+    setErrorMessage(null);
+    setNoticeMessage(null);
+    preTravelEditSnapshotRef.current = null;
+
+    try {
+      let nextPack: TravelPackingPlan;
+      if (isPreview) {
+        const previewWeek = buildPreviewWeeklyPlan(items, {
+          dayCount: travelDayCount,
+          occasion: travelDefaultOccasion,
+        });
+        const stats = recomputePackingStats(previewWeek.days, [], itemsById);
+        nextPack = {
+          destination: travelDestination.trim() || 'Đà Lạt',
+          country: 'Việt Nam',
+          latitude: 11.94,
+          longitude: 108.45,
+          vibeSummary:
+            'Không khí dịu mát dễ phối nhiều lớp trang phục gọn nhẹ theo concept đã chọn.',
+          dressEtiquette: 'Nên mang theo áo khoác mỏng cho buổi tối se lạnh.',
+          usedLiveSearch: true,
+          sources: [],
+          concepts: travelConcepts,
+          userNeeds: travelUserNeeds.trim() || null,
+          days: previewWeek.days,
+          packedItemIds: stats.packedItemIds,
+          checkedItemIds: [],
+          totalOutfitSlots: stats.totalOutfitSlots,
+          savedItemCount: stats.savedItemCount,
+          packingTips: ['Mang thêm áo khoác mỏng dễ phối lớp.'],
+          agentSteps: [
+            {
+              toolName: 'search_destination_context',
+              titleVi: 'Tra cứu địa danh & bối cảnh',
+              summaryVi: 'Đã tìm bối cảnh Đà Lạt.',
+              status: 'ok',
+              latencyMs: 320,
+            },
+          ],
+          notice: null,
+          createdAt: new Date().toISOString(),
+        };
+      } else {
+        nextPack = await generateTravelPack({
+          items,
+          destination: travelDestination,
+          dayCount: travelDayCount,
+          defaultOccasion: travelDefaultOccasion,
+          dayOverrides: travelDayOverrides.slice(0, travelDayCount),
+          concepts: travelConcepts,
+          userNeeds: travelUserNeeds,
+          styleMemory: memory,
+        });
+      }
+
+      if (nextPack.days.length === 0) {
+        setErrorMessage('AI chưa xếp được vali lần này. Vui lòng thử lại.');
+        return;
+      }
+
+      setTravelConfigOpen(false);
+      setFlipDirection(1);
+      setFlipVersion((v) => v + 1);
+      setTravelDayIndex(0);
+      setTravelPlan(nextPack);
+
+      if (!isPreview && user) {
+        await savePackingPlan(user.uid, nextPack);
+      }
+      showToast(`Đã xếp xong Vali ${nextPack.destination}!`);
+      if (nextPack.notice) setNoticeMessage(nextPack.notice);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Không thể tạo Vali Du lịch lúc này. Vui lòng thử lại.',
+      );
+    } finally {
+      setIsGeneratingTravel(false);
+    }
+  };
+
+  const handleToggleTravelChecked = async (itemId: string) => {
+    if (!travelPlan) return;
+    const prevChecked = travelPlan.checkedItemIds;
+    const exists = prevChecked.includes(itemId);
+    const nextChecked = exists
+      ? prevChecked.filter((id) => id !== itemId)
+      : [...prevChecked, itemId];
+
+    setTravelPlan({ ...travelPlan, checkedItemIds: nextChecked });
+    if (isPreview || !user) return;
+    try {
+      await updatePackingCheckedItems(user.uid, nextChecked);
+    } catch {
+      setTravelPlan((curr) =>
+        curr ? { ...curr, checkedItemIds: prevChecked } : curr,
+      );
+      setErrorMessage('Chưa đồng bộ được dấu tích vali. Vui lòng thử lại.');
+    }
+  };
+
+  const handleDeleteTravelPlan = async () => {
+    if (!travelPlan || isMutating) return;
+    const prev = travelPlan;
+    setActiveSuitcaseTag(null);
+    setTravelPlan(null);
+    setTravelDayIndex(0);
+    if (!isPreview && user) {
+      try {
+        await deletePackingPlan(user.uid);
+        showToast('Đã xóa vali du lịch hiện tại.');
+      } catch {
+        setTravelPlan(prev);
+        setErrorMessage('Chưa xóa được vali trên đám mây. Vui lòng thử lại.');
+      }
+    }
+  };
+
+  const handleSwapTravelDay = async () => {
+    if (!travelPlan || isSwapping || isGeneratingTravel || isMutating) return;
+    const currentTravelDay = travelPlan.days[travelDayIndex];
+    if (!currentTravelDay) return;
+
+    setIsSwapping(true);
+    setErrorMessage(null);
+    setNoticeMessage(null);
+    preTravelEditSnapshotRef.current = null;
+
+    try {
+      let swapped: WeeklyDayPlan | null = null;
+      let notice: string | null = null;
+      let nextSteps = travelPlan.agentSteps;
+
+      if (isPreview) {
+        swapped = buildPreviewSwapOutfit(currentTravelDay, items);
+      } else {
+        const res = await swapTravelDay({
+          items,
+          plan: travelPlan,
+          dayIndex: travelDayIndex,
+          styleMemory: memory,
+        });
+        swapped = res.day;
+        notice = res.notice;
+        if (res.agentSteps.length > 0) nextSteps = res.agentSteps;
+      }
+
+      if (!swapped) {
+        showToast(notice ?? 'Không còn bộ mới phù hợp cho ngày này.');
+        return;
+      }
+
+      const nextSkipped = [
+        ...currentTravelDay.skippedOutfits,
+        currentTravelDay.look.itemIds,
+      ].slice(-MAX_SKIPPED_OUTFITS);
+      const nextDays = [...travelPlan.days];
+      nextDays[travelDayIndex] = {
+        ...currentTravelDay,
+        look: swapped.look,
+        weather: swapped.weather ?? currentTravelDay.weather,
+        hasAdjacentRepeat: false,
+        isManuallyEdited: false,
+        skippedOutfits: nextSkipped,
+        wornAt: null,
+      };
+      const stats = recomputePackingStats(nextDays, travelPlan.checkedItemIds, itemsById);
+      const updatedPack: TravelPackingPlan = {
+        ...travelPlan,
+        days: nextDays,
+        packedItemIds: stats.packedItemIds,
+        checkedItemIds: stats.checkedItemIds,
+        totalOutfitSlots: stats.totalOutfitSlots,
+        savedItemCount: stats.savedItemCount,
+        agentSteps: nextSteps,
+      };
+
+      setTravelPlan(updatedPack);
+      if (!isPreview && user) {
+        await savePackingPlan(user.uid, updatedPack);
+      }
+      setFlipDirection(1);
+      setFlipVersion((v) => v + 1);
+      if (notice) setNoticeMessage(notice);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Không thể đổi bộ cho ngày này lúc này. Vui lòng thử lại.',
+      );
+    } finally {
+      setIsSwapping(false);
+    }
+  };
+
+  const applyInlineTravelDayEdit = (nextItemIds: string[]) => {
+    if (!travelPlan) return;
+    const targetDay = travelPlan.days[travelDayIndex];
+    if (!targetDay) return;
+    if (
+      !preTravelEditSnapshotRef.current ||
+      preTravelEditSnapshotRef.current.index !== travelDayIndex
+    ) {
+      preTravelEditSnapshotRef.current = { index: travelDayIndex, day: targetDay };
+    }
+    const nextDays = [...travelPlan.days];
+    nextDays[travelDayIndex] = {
+      ...targetDay,
+      look: { itemIds: nextItemIds, explanation: '', styleBadges: [] },
+      hasAdjacentRepeat: false,
+      isManuallyEdited: true,
+      wornAt: null,
+    };
+    const stats = recomputePackingStats(nextDays, travelPlan.checkedItemIds, itemsById);
+    setTravelPlan({
+      ...travelPlan,
+      days: nextDays,
+      packedItemIds: stats.packedItemIds,
+      checkedItemIds: stats.checkedItemIds,
+      totalOutfitSlots: stats.totalOutfitSlots,
+      savedItemCount: stats.savedItemCount,
+    });
+  };
+
+  const handleCommitTravelInlineEdits = async () => {
+    preTravelEditSnapshotRef.current = null;
+    if (!travelPlan) return;
+    if (!isPreview && user) {
+      setIsMutating(true);
+      try {
+        await savePackingPlan(user.uid, travelPlan);
+        showToast('Đã lưu chỉnh sửa vali.');
+      } catch {
+        setErrorMessage('Chưa lưu được chỉnh sửa vali lên đám mây. Vui lòng thử lại.');
+      } finally {
+        setIsMutating(false);
+      }
+    } else {
+      showToast('Đã lưu chỉnh sửa vali.');
+    }
+  };
+
+  const handleCancelTravelInlineEdits = () => {
+    const snap = preTravelEditSnapshotRef.current;
+    preTravelEditSnapshotRef.current = null;
+    if (!snap || !travelPlan) return;
+    const nextDays = [...travelPlan.days];
+    if (snap.index >= 0 && snap.index < nextDays.length) {
+      nextDays[snap.index] = snap.day;
+      const stats = recomputePackingStats(nextDays, travelPlan.checkedItemIds, itemsById);
+      setTravelPlan({
+        ...travelPlan,
+        days: nextDays,
+        packedItemIds: stats.packedItemIds,
+        checkedItemIds: stats.checkedItemIds,
+        totalOutfitSlots: stats.totalOutfitSlots,
+        savedItemCount: stats.savedItemCount,
+      });
+    }
+  };
+
+  const handleMarkTravelDayWorn = async () => {
+    if (!travelPlan || isMutating) return;
+    const day = travelPlan.days[travelDayIndex];
+    if (!day || day.wornAt) return;
+    const wornIds = day.look.itemIds.filter((id) => validItemIds.has(id));
+    if (wornIds.length !== day.look.itemIds.length || wornIds.length < 2) {
+      setErrorMessage('Bộ này có món đã bị xóa khỏi tủ nên chưa thể ghi nhận.');
+      return;
+    }
+
+    const nextDays = [...travelPlan.days];
+    nextDays[travelDayIndex] = { ...day, wornAt: new Date().toISOString() };
+    const nextPack = { ...travelPlan, days: nextDays };
+    setTravelPlan(nextPack);
+    if (!isPreview && user) {
+      setIsMutating(true);
+      try {
+        await savePackingPlan(user.uid, nextPack);
+        showToast('Đã đánh dấu đã mặc trong chuyến đi.');
+      } catch {
+        setTravelPlan(travelPlan);
+        setErrorMessage('Chưa lưu được trạng thái đã mặc. Vui lòng thử lại.');
+      } finally {
+        setIsMutating(false);
+      }
+    } else {
+      showToast('Đã đánh dấu đã mặc trong chuyến đi.');
+    }
+  };
+
+  const handleToggleTravelLike = async () => {
+    const day = travelPlan?.days[travelDayIndex];
+    if (!day) return;
+    const ids = day.look.itemIds.filter((id) => validItemIds.has(id));
+    if (ids.length < 2) return;
+    const liked = isOutfitLiked(memory, ids);
+    const rest = memory.likedOutfits.filter((existing) => !sameIdSet(existing, ids));
+    const nextLiked = liked ? rest : [ids, ...rest].slice(0, MAX_LIKED_OUTFITS);
+    await persistMemory({ ...memory, likedOutfits: nextLiked });
+    showToast(liked ? 'Đã bỏ khỏi bộ yêu thích.' : 'Đã lưu bộ này vào Gu thời trang.');
+  };
+
+  const handleSendTravelToTryOn = () => {
+    const day = travelPlan?.days[travelDayIndex];
+    if (!day || day.look.itemIds.length === 0) return;
+    writeTryOnHandoffIds(day.look.itemIds);
+    navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on');
+  };
+
+  // --- Shared Fitting Room Quick Launch ---
+  const openFittingRoomWithDays = async (
+    title: string,
+    daysSlice: readonly WeeklyDayPlan[],
+    dayTitlePrefix: string,
+  ) => {
+    if (isOpeningRoom) return;
+    if (isPreview || !user) {
+      showToast('Tính năng mở Phòng chung hoạt động khi đăng nhập trực tiếp.');
+      return;
+    }
+
+    const outfits = daysSlice
+      .map((d, i) => {
+        const label = formatVietnameseDayLabel(d.date);
+        const garments = d.look.itemIds
+          .map((id) => itemsById.get(id))
+          .filter((g): g is GarmentItem => Boolean(g));
+        return {
+          title: `${dayTitlePrefix} ${i + 1} (${label.shortDate})`.slice(0, 40),
+          garments,
+        };
+      })
+      .filter((o) => o.garments.length > 0)
+      .slice(0, 5);
+
+    if (outfits.length === 0) {
+      setErrorMessage('Chưa có món đồ hợp lệ để đưa vào Phòng chung.');
+      return;
+    }
+
+    setIsOpeningRoom(true);
+    setErrorMessage(null);
+    try {
+      const room = await createRoomWithOutfits({
+        host: user,
+        title,
+        outfits,
+        allowGuestContribute: true,
+      });
+      navigate(`/app/rooms/${room.roomCode}`, { state: { openInvite: true } });
+    } catch {
+      setErrorMessage('Không thể mở Phòng thử đồ chung lúc này. Vui lòng thử lại.');
+    } finally {
+      setIsOpeningRoom(false);
+    }
+  };
+
+  const handleOpenRoomForWeek = () => {
+    if (!activePlan) return;
+    const rotated = [
+      ...activePlan.days.slice(selectedDayIndex),
+      ...activePlan.days.slice(0, selectedDayIndex),
+    ].slice(0, 5);
+    void openFittingRoomWithDays(
+      `Phối đồ tuần (${activePlan.days.length} ngày)`,
+      rotated,
+      'Ngày',
+    );
+  };
+
+  const handleOpenRoomForTravel = () => {
+    if (!travelPlan) return;
+    const rotated = [
+      ...travelPlan.days.slice(travelDayIndex),
+      ...travelPlan.days.slice(0, travelDayIndex),
+    ].slice(0, 5);
+    void openFittingRoomWithDays(
+      `Vali ${travelPlan.destination} (${travelPlan.days.length} ngày)`,
+      rotated,
+      'Ngày',
+    );
+  };
+
+  const handleAskFriendsSingleDay = (day: WeeklyDayPlan, labelText: string) => {
+    void openFittingRoomWithDays(`Góp ý ${labelText}`, [day], 'Bộ');
+  };
+
   const handleQuickSeedSamples = async (pack: SampleWardrobePack) => {
     if (seedingSample) return;
     if (isPreview) {
@@ -551,26 +1052,86 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="m-0 text-sm font-semibold tracking-[0.12em] text-terra-ink uppercase">
-            Chương 02 · Lịch tuần
+            Chương 02 · Phối đồ
           </p>
           <h1 className="mt-1 mb-0 font-serif text-3xl font-medium text-ink sm:text-4xl">
-            Lịch phối đồ trong tuần
+            {activeMode === 'weekly' ? 'Lịch phối đồ trong tuần' : 'Vali du lịch AI'}
           </h1>
           <p className="mt-1.5 mb-0 text-sm text-umber tabular-nums">
-            {activePlan ? `${activePlan.days.length} ngày` : `${dayCount} ngày`} ·{' '}
-            {cityLabel(memory.cityId)} · {presetLabel(memory.stylePreset)}
+            {activeMode === 'weekly'
+              ? `${activePlan ? `${activePlan.days.length} ngày` : `${dayCount} ngày`} · ${cityLabel(memory.cityId)} · ${presetLabel(memory.stylePreset)}`
+              : travelPlan
+                ? `${travelPlan.destination} · ${travelPlan.days.length} ngày · Gom gọn ${travelPlan.packedItemIds.length} món`
+                : 'AI Agent tra cứu địa danh, thời tiết & tối ưu vali gọn nhẹ'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setConfigOpen(true)}
-          disabled={isGenerating}
-          className={activePlan ? 'btn-secondary' : 'btn-primary'}
-        >
-          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          <span>Tùy chỉnh & Tạo lịch</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Mode Switcher */}
+          <div
+            role="tablist"
+            aria-label="Chế độ phối đồ"
+            className="inline-flex rounded-full border border-sand bg-surface p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'weekly'}
+              onClick={() => setActiveMode('weekly')}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors cursor-pointer ${
+                activeMode === 'weekly'
+                  ? 'bg-espresso text-alabaster'
+                  : 'text-umber hover:text-ink'
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Lịch tuần</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'travel'}
+              onClick={() => setActiveMode('travel')}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors cursor-pointer ${
+                activeMode === 'travel'
+                  ? 'bg-espresso text-alabaster'
+                  : 'text-umber hover:text-ink'
+              }`}
+            >
+              <Luggage className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Vali du lịch AI</span>
+            </button>
+          </div>
+
+          {activeMode === 'weekly' ? (
+            <>
+              {activePlan && (
+                <button
+                  type="button"
+                  onClick={handleOpenRoomForWeek}
+                  disabled={isOpeningRoom || isGenerating}
+                  className="btn-secondary !min-h-[44px]"
+                >
+                  {isOpeningRoom ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Users className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>Mở phòng chung</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setConfigOpen(true)}
+                disabled={isGenerating}
+                className={activePlan ? 'btn-secondary' : 'btn-primary'}
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                <span>Tùy chỉnh & Tạo lịch</span>
+              </button>
+            </>
+          ) : null}
+        </div>
       </div>
 
       {/* Error / Notice Banners */}
@@ -660,6 +1221,110 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           </div>
           <div className="h-[460px] animate-pulse rounded-3xl bg-stone" />
         </div>
+      ) : activeMode === 'travel' ? (
+        !wardrobeReady ? (
+          <div className="flex min-h-[360px] flex-col items-center justify-center rounded-3xl border border-sand bg-surface p-8 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-terra-wash text-terra-ink">
+              <Shirt className="h-7 w-7" aria-hidden="true" />
+            </div>
+            <h2 className="mt-4 mb-1.5 font-serif text-2xl font-medium text-ink">
+              Tủ đồ chưa đủ món để xếp vali
+            </h2>
+            <p className="m-0 max-w-md text-sm text-umber">
+              Cần ít nhất 1 cặp <strong>Áo + Quần/Chân váy</strong> hoặc{' '}
+              <strong>Váy liền + Giày</strong> trong tủ đồ để AI xếp vali cho bạn.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => void handleQuickSeedSamples('women')}
+                disabled={seedingSample}
+                className="btn-primary"
+              >
+                {seedingSample ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+                <span>Nạp tủ mẫu Nữ (20 món)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleQuickSeedSamples('men')}
+                disabled={seedingSample}
+                className="btn-secondary"
+              >
+                <span>Nạp tủ mẫu Nam (18 món)</span>
+              </button>
+              <Link to="/app/closet" className="btn-ghost">
+                Quay lại Tủ đồ
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <>
+            <TravelSuitcaseStage
+              plan={travelPlan}
+              isGenerating={isGeneratingTravel}
+              generatingDestination={travelDestination}
+              selectedDayIndex={travelDayIndex}
+              itemsById={itemsById}
+              activeTag={activeSuitcaseTag}
+              onSelectTag={setActiveSuitcaseTag}
+              onOpenConfig={() => setTravelConfigOpen(true)}
+              onDeletePlan={() => void handleDeleteTravelPlan()}
+            />
+
+            {travelPlan && (
+              <TravelPackPanel
+                activeTag={activeSuitcaseTag}
+                onSelectTag={setActiveSuitcaseTag}
+                onClose={() => setActiveSuitcaseTag(null)}
+                plan={travelPlan}
+                selectedDayIndex={travelDayIndex}
+                flipDirection={flipDirection}
+                flipVersion={flipVersion}
+                wardrobeItems={items}
+                itemsById={itemsById}
+                memory={memory}
+                isSwapping={isSwapping}
+                isMutating={isMutating}
+                isOpeningRoom={isOpeningRoom}
+                onSelectDay={handleSelectTravelDay}
+                onOpenConfig={() => setTravelConfigOpen(true)}
+                onToggleCheckedItem={(id) => void handleToggleTravelChecked(id)}
+                onOpenRoomWithTrip={handleOpenRoomForTravel}
+                onAskFriendsThisLook={() => {
+                  const d = travelPlan.days[travelDayIndex];
+                  if (!d) return;
+                  handleAskFriendsSingleDay(
+                    d,
+                    `${travelPlan.destination} · Ngày ${travelDayIndex + 1}`,
+                  );
+                }}
+                onSwapDay={() => void handleSwapTravelDay()}
+                onMarkWorn={() => void handleMarkTravelDayWorn()}
+                onToggleLike={() => void handleToggleTravelLike()}
+                onSendToTryOn={handleSendTravelToTryOn}
+                onReplaceGarment={(oldId, newId) => {
+                  const d = travelPlan.days[travelDayIndex];
+                  if (!d || oldId === newId) return;
+                  applyInlineTravelDayEdit(
+                    d.look.itemIds.map((id) => (id === oldId ? newId : id)),
+                  );
+                }}
+                onAddGarment={(gid) => {
+                  const d = travelPlan.days[travelDayIndex];
+                  if (!d || d.look.itemIds.includes(gid)) return;
+                  applyInlineTravelDayEdit([...d.look.itemIds, gid]);
+                }}
+                onRemoveGarment={(gid) => {
+                  const d = travelPlan.days[travelDayIndex];
+                  if (!d) return;
+                  applyInlineTravelDayEdit(d.look.itemIds.filter((id) => id !== gid));
+                }}
+                onCommitInlineEdits={() => void handleCommitTravelInlineEdits()}
+                onCancelInlineEdits={handleCancelTravelInlineEdits}
+              />
+            )}
+          </>
+        )
       ) : isGenerating ? (
         <div className="flex min-h-[380px] flex-col items-center justify-center rounded-3xl border border-sand bg-surface p-8 text-center">
           <Loader2 className="h-8 w-8 animate-spin text-terra-ink" aria-hidden="true" />
@@ -810,6 +1475,11 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
             onRemoveGarment={handleRemoveGarment}
             onCommitInlineEdits={handleCommitInlineEdits}
             onCancelInlineEdits={handleCancelInlineEdits}
+            onAskFriendsThisLook={() => {
+              const label = formatVietnameseDayLabel(currentDay.date);
+              handleAskFriendsSingleDay(currentDay, `${label.shortWeekday} ${label.shortDate}`);
+            }}
+            isOpeningRoom={isOpeningRoom}
           />
         </div>
       )}
@@ -821,9 +1491,11 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         dayCount={dayCount}
         onDayCountChange={setDayCount}
         occasion={occasion}
-        onOccasionChange={setOccasion}
+        onOccasionChange={handleOccasionChange}
         note={note}
         onNoteChange={setNote}
+        dayOverrides={dayOverrides}
+        onDayOverrideChange={handleDayOverrideChange}
         memory={memory}
         onSelectCity={(cityId) => void persistMemory({ ...memory, cityId })}
         onSelectPreset={(stylePreset: StylePresetKey) =>
@@ -844,6 +1516,31 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         canMakeOutfit={wardrobeReady}
         isGenerating={isGenerating}
         onGenerate={handleGenerateWeek}
+      />
+
+      {/* Travel Packing Config Drawer */}
+      <TravelPackConfigDrawer
+        open={travelConfigOpen}
+        onClose={() => setTravelConfigOpen(false)}
+        destination={travelDestination}
+        onDestinationChange={setTravelDestination}
+        dayCount={travelDayCount}
+        onDayCountChange={setTravelDayCount}
+        defaultOccasion={travelDefaultOccasion}
+        onDefaultOccasionChange={handleTravelDefaultOccasionChange}
+        dayOverrides={travelDayOverrides}
+        onDayOverrideChange={handleTravelDayOverrideChange}
+        concepts={travelConcepts}
+        onToggleConcept={handleToggleTravelConcept}
+        userNeeds={travelUserNeeds}
+        onUserNeedsChange={setTravelUserNeeds}
+        stylePreset={memory.stylePreset}
+        onSelectPreset={(stylePreset: StylePresetKey) =>
+          void persistMemory({ ...memory, stylePreset })
+        }
+        canMakeOutfit={wardrobeReady}
+        isGenerating={isGeneratingTravel}
+        onGenerate={() => void handleGenerateTravelPack()}
       />
 
       {/* Bottom Toast */}
