@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { BurstReactionButton } from '../motion/AtelierMotion';
 import { Check, Heart, Loader2, Pencil, Shirt, Sparkles, Trash2, X } from 'lucide-react';
 import type { GarmentItem } from '../../data/sampleGarments';
 import { isTryOnClothingSupported } from '../../data/tryOnModels';
@@ -162,12 +163,12 @@ export function GarmentDetailDrawer({
                 {justMarkedWorn ? 'Đã ghi nhận hôm nay' : 'Đã mặc hôm nay'}
               </button>
 
-              <button
-                type="button"
+              <BurstReactionButton
+                active={item.isFavorite}
                 onClick={() => void onToggleFavorite(item)}
                 disabled={mutatingFavorite}
-                aria-pressed={item.isFavorite}
-                className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-5 text-sm font-medium transition-colors cursor-pointer disabled:opacity-55 ${
+                ariaPressed={item.isFavorite}
+                className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-5 text-sm font-medium transition-colors disabled:opacity-55 ${
                   item.isFavorite
                     ? 'border-terra/35 bg-terra-wash text-terra-ink'
                     : 'border-sand bg-surface text-ink hover:bg-stone'
@@ -182,7 +183,7 @@ export function GarmentDetailDrawer({
                   />
                 )}
                 {item.isFavorite ? 'Đã yêu thích' : 'Yêu thích'}
-              </button>
+              </BurstReactionButton>
             </div>
 
             {onTryOn && isTryOnClothingSupported(item) && (
@@ -338,63 +339,79 @@ export function GarmentDetailDrawer({
 
             {(onEdit || onDelete) && (
               <div className="mt-6 border-t border-sand pt-5">
-                {!confirmingDelete ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    {onEdit && (
-                      <button
-                        type="button"
-                        onClick={() => onEdit(item)}
-                        disabled={mutatingDelete}
-                        className="btn-secondary !min-h-[44px] !px-4 text-sm"
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden="true" />
-                        Sửa thông tin
-                      </button>
-                    )}
+                <AnimatePresence mode="wait" initial={false}>
+                  {!confirmingDelete ? (
+                    <motion.div
+                      key="actions"
+                      initial={prefersReduced ? false : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
+                      transition={{ duration: 0.16 }}
+                      className="flex flex-wrap items-center justify-between gap-3"
+                    >
+                      {onEdit && (
+                        <button
+                          type="button"
+                          onClick={() => onEdit(item)}
+                          disabled={mutatingDelete}
+                          className="btn-secondary !min-h-[44px] !px-4 text-sm"
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                          Sửa thông tin
+                        </button>
+                      )}
 
-                    {onDelete && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDelete(true)}
-                        disabled={mutatingDelete}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-medium text-umber transition-colors hover:bg-danger-bg hover:text-danger cursor-pointer disabled:opacity-55"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        Xóa món
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-3 rounded-2xl border border-danger/25 bg-danger-bg p-4">
-                    <p className="m-0 text-sm font-medium text-danger">
-                      Xóa món này khỏi tủ đồ?
-                    </p>
-                    <p className="m-0 text-xs text-umber">
-                      Món đồ sẽ bị xóa khỏi tủ và không thể khôi phục.
-                    </p>
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void onDelete?.(item)}
-                        disabled={mutatingDelete}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-danger px-4 text-xs font-medium text-surface cursor-pointer disabled:opacity-60"
-                      >
-                        {mutatingDelete && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        )}
-                        {mutatingDelete ? 'Đang xóa…' : 'Xác nhận xóa'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDelete(false)}
-                        disabled={mutatingDelete}
-                        className="btn-secondary !min-h-[44px] !px-4 text-xs"
-                      >
-                        Hủy
-                      </button>
-                    </div>
-                  </div>
-                )}
+                      {onDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDelete(true)}
+                          disabled={mutatingDelete}
+                          className="inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-medium text-umber transition-colors hover:bg-danger-bg hover:text-danger active:scale-[0.97] cursor-pointer disabled:opacity-55"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          Xóa món
+                        </button>
+                      )}
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="confirm"
+                      initial={prefersReduced ? false : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
+                      transition={{ duration: 0.16 }}
+                      className="space-y-3 rounded-2xl border border-danger/25 bg-danger-bg p-4"
+                    >
+                      <p className="m-0 text-sm font-medium text-danger">
+                        Xóa món này khỏi tủ đồ?
+                      </p>
+                      <p className="m-0 text-xs text-umber">
+                        Món đồ sẽ bị xóa khỏi tủ và không thể khôi phục.
+                      </p>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void onDelete?.(item)}
+                          disabled={mutatingDelete}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-danger px-4 text-xs font-medium text-surface active:scale-[0.97] cursor-pointer disabled:opacity-60"
+                        >
+                          {mutatingDelete && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          )}
+                          {mutatingDelete ? 'Đang xóa…' : 'Xác nhận xóa'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDelete(false)}
+                          disabled={mutatingDelete}
+                          className="btn-secondary !min-h-[44px] !px-4 text-xs"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             )}
           </motion.div>

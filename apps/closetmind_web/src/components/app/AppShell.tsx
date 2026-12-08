@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { CalendarDays, LogOut, Shirt, Sparkles, Users } from 'lucide-react';
@@ -31,15 +31,19 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
   const sectionIndex = resolveSectionIndex(location.pathname);
   const sectionKey = NAV_ITEMS[sectionIndex]?.to ?? location.pathname;
-  const prevSectionIndexRef = useRef(sectionIndex);
-  const [navDirection, setNavDirection] = useState<1 | -1>(1);
 
-  useEffect(() => {
-    if (sectionIndex !== prevSectionIndexRef.current) {
-      setNavDirection(sectionIndex > prevSectionIndexRef.current ? 1 : -1);
-      prevSectionIndexRef.current = sectionIndex;
-    }
-  }, [sectionIndex]);
+  // Synchronous previous-index tracking so tab slide direction is accurate on frame 1
+  const [navState, setNavState] = useState<{ index: number; direction: 1 | -1 }>({
+    index: sectionIndex,
+    direction: 1,
+  });
+  if (navState.index !== sectionIndex) {
+    setNavState({
+      index: sectionIndex,
+      direction: sectionIndex > navState.index ? 1 : -1,
+    });
+  }
+  const navDirection = navState.direction;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,6 +74,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-alabaster text-ink">
+      <a href="#app-main-content" className="skip-link">
+        Bỏ qua đến nội dung chính
+      </a>
+
       {/* Desktop & Mobile Top Editorial Navbar */}
       <header className="sticky top-0 z-40 border-b border-sand bg-alabaster/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-[1320px] items-center justify-between gap-4 px-5 sm:px-8 lg:px-10">
@@ -81,41 +89,46 @@ export function AppShell({ children }: { children?: ReactNode }) {
             <nav aria-label="Điều hướng ứng dụng" className="hidden items-center gap-1 md:flex">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
+                const isPreviewActive = location.pathname.startsWith(item.devPrefix);
                 return (
                   <NavLink
                     key={item.to}
                     to={item.to}
-                    className={({ isActive }) =>
-                      `relative flex h-16 items-center gap-2 whitespace-nowrap px-4 text-[15px] no-underline transition-colors active:scale-[0.97] ${
-                        isActive ? 'font-semibold text-ink' : 'font-medium text-umber hover:text-ink'
-                      }`
-                    }
+                    className={({ isActive }) => {
+                      const active = isActive || isPreviewActive;
+                      return `relative flex h-16 items-center gap-2 whitespace-nowrap px-4 text-[15px] no-underline transition-colors duration-150 active:scale-[0.97] ${
+                        active ? 'font-semibold text-ink' : 'font-medium text-umber hover:text-ink'
+                      }`;
+                    }}
                   >
-                    {({ isActive }) => (
-                      <>
-                        <Icon className="h-4 w-4" aria-hidden="true" />
-                        <span
-                          className={`text-xs font-semibold tracking-[0.08em] tabular-nums ${
-                            isActive ? 'text-terra-ink' : 'text-umber'
-                          }`}
-                        >
-                          {item.num}
-                        </span>
-                        <span>{item.label}</span>
-                        {isActive && (
-                          <motion.span
-                            layoutId="app-nav-underline"
-                            transition={
-                              prefersReduced
-                                ? { duration: 0 }
-                                : { type: 'spring', stiffness: 460, damping: 36 }
-                            }
-                            aria-hidden="true"
-                            className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-full bg-espresso"
-                          />
-                        )}
-                      </>
-                    )}
+                    {({ isActive }) => {
+                      const active = isActive || isPreviewActive;
+                      return (
+                        <>
+                          <Icon className="h-4 w-4" aria-hidden="true" />
+                          <span
+                            className={`text-xs font-semibold tracking-[0.08em] tabular-nums ${
+                              active ? 'text-terra-ink' : 'text-umber'
+                            }`}
+                          >
+                            {item.num}
+                          </span>
+                          <span>{item.label}</span>
+                          {active && (
+                            <motion.span
+                              layoutId="app-nav-underline"
+                              transition={
+                                prefersReduced
+                                  ? { duration: 0 }
+                                  : { type: 'spring', stiffness: 460, damping: 36 }
+                              }
+                              aria-hidden="true"
+                              className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-full bg-espresso"
+                            />
+                          )}
+                        </>
+                      );
+                    }}
                   </NavLink>
                 );
               })}
@@ -174,6 +187,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
       {/* Main Content with Smooth Directional Route Transition */}
       <AnimatePresence mode="wait" initial={false}>
         <motion.main
+          id="app-main-content"
           key={sectionKey}
           initial={prefersReduced ? { opacity: 0 } : { opacity: 0, x: navDirection * 14 }}
           animate={{ opacity: 1, x: 0 }}
@@ -191,38 +205,43 @@ export function AppShell({ children }: { children?: ReactNode }) {
       {/* Mobile Bottom Dock with Gliding Pill */}
       <nav
         aria-label="Thanh điều hướng di động"
-        className="fixed inset-x-3 bottom-4 z-30 flex items-center justify-between gap-1 rounded-full border border-sand bg-surface/95 p-1.5 shadow-md backdrop-blur-md md:hidden"
+        className="fixed inset-x-3 bottom-4 z-30 flex items-center justify-between gap-1 rounded-full border border-sand bg-surface/95 p-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-md backdrop-blur-md md:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
+          const isPreviewActive = location.pathname.startsWith(item.devPrefix);
           return (
             <NavLink
               key={item.to}
               to={item.to}
-              className={({ isActive }) =>
-                `relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-xs font-medium leading-tight no-underline transition-colors active:scale-[0.97] ${
-                  isActive ? 'text-alabaster' : 'text-umber'
-                }`
-              }
+              className={({ isActive }) => {
+                const active = isActive || isPreviewActive;
+                return `relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-xs font-medium leading-tight no-underline transition-colors active:scale-[0.97] ${
+                  active ? 'text-alabaster' : 'text-umber'
+                }`;
+              }}
             >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.span
-                      layoutId="app-mobile-dock-pill"
-                      transition={
-                        prefersReduced
-                          ? { duration: 0 }
-                          : { type: 'spring', stiffness: 460, damping: 36 }
-                      }
-                      aria-hidden="true"
-                      className="absolute inset-0 rounded-full bg-espresso"
-                    />
-                  )}
-                  <Icon className="relative z-10 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="relative z-10">{item.mobileLabel}</span>
-                </>
-              )}
+              {({ isActive }) => {
+                const active = isActive || isPreviewActive;
+                return (
+                  <>
+                    {active && (
+                      <motion.span
+                        layoutId="app-mobile-dock-pill"
+                        transition={
+                          prefersReduced
+                            ? { duration: 0 }
+                            : { type: 'spring', stiffness: 460, damping: 36 }
+                        }
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-full bg-espresso"
+                      />
+                    )}
+                    <Icon className="relative z-10 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="relative z-10">{item.mobileLabel}</span>
+                  </>
+                );
+              }}
             </NavLink>
           );
         })}

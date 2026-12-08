@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { CollapsiblePanel, ShimmerCta } from '../motion/AtelierMotion';
 import {
   Check,
   ChevronDown,
@@ -752,7 +753,7 @@ export function GarmentEditorDrawer({
                     />
                   </button>
 
-                  {detailsOpen && (
+                  <CollapsiblePanel open={detailsOpen}>
                     <div className="space-y-5 border-t border-sand px-4 py-4">
                       {/* Subcategory */}
                       <div className="space-y-1.5">
@@ -952,7 +953,7 @@ export function GarmentEditorDrawer({
                         />
                       </div>
                     </div>
-                  )}
+                  </CollapsiblePanel>
                 </div>
               </div>
 
@@ -976,7 +977,7 @@ export function GarmentEditorDrawer({
                   >
                     Hủy
                   </button>
-                  <button type="submit" disabled={saving} className="btn-primary flex-1 sm:flex-none">
+                  <ShimmerCta type="submit" disabled={saving} className="flex-1 sm:flex-none">
                     {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                     {saving
                       ? newImage
@@ -985,7 +986,7 @@ export function GarmentEditorDrawer({
                       : mode === 'create'
                         ? 'Lưu vào tủ đồ'
                         : 'Lưu thay đổi'}
-                  </button>
+                  </ShimmerCta>
                 </div>
               </div>
             </form>

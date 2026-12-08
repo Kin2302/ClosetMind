@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  AtelierScanBeam,
+  BurstReactionButton,
+  ShimmerCta,
+} from '../motion/AtelierMotion';
+import {
   AlertCircle,
   Check,
   Heart,
@@ -276,24 +281,39 @@ export function QuickSuggestDrawer({
               <div>
                 <p className="mt-0 mb-2 text-sm font-medium text-ink">Dịp mặc</p>
                 <div className="flex flex-wrap gap-2">
-                  {PLANNER_OCCASIONS.map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => {
-                        setOccasion(key);
-                        setAnalysis(null);
-                      }}
-                      aria-pressed={occasion === key}
-                      className={`min-h-[44px] rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer ${
-                        occasion === key
-                          ? 'border-espresso bg-espresso text-alabaster'
-                          : 'border-sand bg-surface text-umber hover:text-ink'
-                      }`}
-                    >
-                      {OCCASION_LABELS[key] ?? key}
-                    </button>
-                  ))}
+                  {PLANNER_OCCASIONS.map((key) => {
+                    const selected = occasion === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setOccasion(key);
+                          setAnalysis(null);
+                        }}
+                        aria-pressed={selected}
+                        className={`relative min-h-[44px] rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
+                          selected
+                            ? 'border-espresso text-alabaster'
+                            : 'border-sand bg-surface text-umber hover:text-ink'
+                        }`}
+                      >
+                        {selected && (
+                          <motion.span
+                            layoutId="quick-suggest-occasion-pill"
+                            transition={
+                              prefersReduced
+                                ? { duration: 0 }
+                                : { type: 'spring', stiffness: 420, damping: 32 }
+                            }
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-full bg-espresso"
+                          />
+                        )}
+                        <span className="relative z-10">{OCCASION_LABELS[key] ?? key}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -374,11 +394,10 @@ export function QuickSuggestDrawer({
               )}
 
               {!hasText || confirmed ? (
-                <button
-                  type="button"
+                <ShimmerCta
                   disabled={busy}
                   onClick={() => void handleSuggest(outfits.length > 0)}
-                  className="btn-primary w-full justify-center !min-h-[48px]"
+                  className="w-full justify-center !min-h-[48px]"
                 >
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -386,13 +405,12 @@ export function QuickSuggestDrawer({
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
                   )}
                   <span>{outfits.length === 0 ? 'Phối cho tôi' : 'Gợi ý bộ khác'}</span>
-                </button>
+                </ShimmerCta>
               ) : (
-                <button
-                  type="button"
+                <ShimmerCta
                   disabled={busy}
                   onClick={() => void handleAnalyze()}
-                  className="btn-primary w-full justify-center !min-h-[48px]"
+                  className="w-full justify-center !min-h-[48px]"
                 >
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -400,7 +418,14 @@ export function QuickSuggestDrawer({
                     <Wand2 className="h-4 w-4" aria-hidden="true" />
                   )}
                   <span>Phân tích mong muốn</span>
-                </button>
+                </ShimmerCta>
+              )}
+
+              {busy && outfits.length === 0 && (
+                <AtelierScanBeam
+                  variant="card"
+                  label="AI đang chọn bộ phối hợp thời tiết & tủ đồ của bạn…"
+                />
               )}
 
               {/* Results */}
@@ -411,8 +436,15 @@ export function QuickSuggestDrawer({
                     const liked = isOutfitLiked(memory, look.itemIds);
                     const worn = wornKeys.includes(outfitKey(look.itemIds));
                     return (
-                      <div
+                      <motion.div
                         key={`${outfitKey(look.itemIds)}_${idx}`}
+                        initial={prefersReduced ? false : { opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: prefersReduced ? 0.08 : 0.24,
+                          delay: prefersReduced ? 0 : idx * 0.06,
+                          ease: [0.23, 1, 0.32, 1],
+                        }}
                         className="rounded-2xl border border-sand bg-surface p-4 space-y-3"
                       >
                         <div className="grid grid-cols-3 gap-2">
@@ -464,8 +496,8 @@ export function QuickSuggestDrawer({
                         )}
 
                         <div className="flex flex-wrap gap-2 pt-1">
-                          <button
-                            type="button"
+                          <BurstReactionButton
+                            active={liked}
                             onClick={() => onToggleLike(look.itemIds)}
                             className="btn-secondary !min-h-[44px] !px-3 text-xs"
                           >
@@ -474,7 +506,7 @@ export function QuickSuggestDrawer({
                               aria-hidden="true"
                             />
                             <span>{liked ? 'Bỏ thích' : 'Thích bộ này'}</span>
-                          </button>
+                          </BurstReactionButton>
 
                           <button
                             type="button"
@@ -507,7 +539,7 @@ export function QuickSuggestDrawer({
                             </button>
                           )}
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>

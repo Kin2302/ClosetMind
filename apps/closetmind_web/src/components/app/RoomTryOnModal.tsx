@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { ShieldCheck, Sparkles, Upload, X } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Loader2, ShieldCheck, Sparkles, Upload, X } from 'lucide-react';
+import { AtelierModalBackdrop, ShimmerCta } from '../motion/AtelierMotion';
 import {
   buildRoomTryOnCacheKey,
   cleanCloudinaryImageUrl,
@@ -404,7 +406,12 @@ export function RoomTryOnModal({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 flex max-h-[92vh] w-full max-w-[960px] flex-col overflow-hidden rounded-3xl border border-sand bg-alabaster text-ink shadow-2xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+        className="relative z-10 flex max-h-[92vh] w-full max-w-[960px] flex-col overflow-hidden rounded-3xl border border-sand bg-alabaster text-ink shadow-2xl"
+      >
         <div className="flex items-center justify-between gap-3 border-b border-sand bg-surface px-5 py-3.5">
           <div>
             <p className="m-0 text-xs font-medium uppercase tracking-[0.14em] text-terra-ink">
@@ -476,13 +483,21 @@ export function RoomTryOnModal({
                     setPersonMode('model');
                     setError(null);
                   }}
-                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-medium cursor-pointer ${
+                  className={`relative min-h-[44px] rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
                     personMode === 'model'
-                      ? 'border-espresso bg-espresso text-alabaster'
+                      ? 'border-espresso text-alabaster'
                       : 'border-sand bg-alabaster text-ink hover:bg-stone'
                   }`}
                 >
-                  Mẫu chuẩn studio
+                  {personMode === 'model' && (
+                    <motion.span
+                      layoutId="room-tryon-person-pill"
+                      transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-xl bg-espresso"
+                    />
+                  )}
+                  <span className="relative z-10">Mẫu chuẩn studio</span>
                 </button>
                 <button
                   type="button"
@@ -490,13 +505,21 @@ export function RoomTryOnModal({
                     setPersonMode('personal');
                     setError(null);
                   }}
-                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-medium cursor-pointer ${
+                  className={`relative min-h-[44px] rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
                     personMode === 'personal'
-                      ? 'border-espresso bg-espresso text-alabaster'
+                      ? 'border-espresso text-alabaster'
                       : 'border-sand bg-alabaster text-ink hover:bg-stone'
                   }`}
                 >
-                  Ảnh của tôi
+                  {personMode === 'personal' && (
+                    <motion.span
+                      layoutId="room-tryon-person-pill"
+                      transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-xl bg-espresso"
+                    />
+                  )}
+                  <span className="relative z-10">Ảnh của tôi</span>
                 </button>
               </div>
 
@@ -577,13 +600,16 @@ export function RoomTryOnModal({
                 </div>
               )}
 
-              <button
-                type="button"
+              <ShimmerCta
                 disabled={runStage !== 'idle' || publishing || tryOnGarments.length === 0}
                 onClick={handleStartTryOn}
-                className="btn-primary w-full"
+                className="w-full"
               >
-                <Sparkles className="h-4 w-4 text-terra" aria-hidden="true" />
+                {runStage !== 'idle' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-brass" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="h-4 w-4 text-terra" aria-hidden="true" />
+                )}
                 <span>
                   {runStage !== 'idle'
                     ? 'Đang xử lý mặc thử…'
@@ -591,7 +617,7 @@ export function RoomTryOnModal({
                       ? 'Thử lại lượt mới'
                       : `Mặc thử AI (${tryOnGarments.length} món)`}
                 </span>
-              </button>
+              </ShimmerCta>
 
               {activeEntry && runStage === 'idle' && (
                 <div className="space-y-2 border-t border-sand pt-3">
@@ -616,22 +642,16 @@ export function RoomTryOnModal({
             </section>
           </div>
         </div>
-      </div>
+      </motion.div>
 
       {/* 2-Step Privacy Consent Dialog for Personal Photo in Shared Room */}
-      {consentDialogOpen && (
-        <div
-          className="fixed inset-0 z-60 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="room-tryon-consent-title"
-        >
-          <div
-            onClick={() => setConsentDialogOpen(false)}
-            className="fixed inset-0 bg-ink/50"
-            aria-hidden="true"
-          />
-          <div className="relative z-10 w-full max-w-[460px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl">
+      <AtelierModalBackdrop
+        open={consentDialogOpen}
+        onClose={() => setConsentDialogOpen(false)}
+        zIndexClass="z-60"
+        ariaLabel="Xác nhận 2 bước với ảnh cá nhân"
+        panelClassName="relative z-10 w-full max-w-[460px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl"
+      >
             <div className="mb-4 flex items-center gap-2.5">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-sage/25 bg-sage-mist text-sage">
                 <ShieldCheck className="h-5 w-5" aria-hidden="true" />
@@ -694,9 +714,7 @@ export function RoomTryOnModal({
                 Đồng ý &amp; thử ngay
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </AtelierModalBackdrop>
     </div>
   );
 }

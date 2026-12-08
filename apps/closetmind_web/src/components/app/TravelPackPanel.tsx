@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { CollapsiblePanel, ShimmerCta } from '../motion/AtelierMotion';
 import {
   ArrowRight,
   CalendarDays,
@@ -521,7 +522,7 @@ export function TravelPackPanel({
                             />
                           </button>
 
-                          {stepsOpen && (
+                          <CollapsiblePanel open={stepsOpen}>
                             <ol className="m-0 list-none space-y-2.5 border-t border-sand/80 px-4 py-3">
                               {plan.agentSteps.map((step, index) => {
                                 const badge = stepBadgeMeta(step.status);
@@ -554,7 +555,7 @@ export function TravelPackPanel({
                                 );
                               })}
                             </ol>
-                          )}
+                          </CollapsiblePanel>
                         </div>
                       )}
                     </div>
@@ -578,13 +579,25 @@ export function TravelPackPanel({
                               role="tab"
                               aria-selected={selected}
                               onClick={() => onSelectDay(idx)}
-                              className={`flex min-h-[60px] min-w-[96px] shrink-0 flex-col justify-between rounded-2xl border px-3 py-2 text-left transition-all active:scale-[0.97] cursor-pointer ${
+                              className={`relative flex min-h-[60px] min-w-[96px] shrink-0 flex-col justify-between rounded-2xl border px-3 py-2 text-left transition-colors active:scale-[0.97] cursor-pointer ${
                                 selected
-                                  ? 'border-espresso bg-espresso text-alabaster shadow-xs'
+                                  ? 'border-espresso text-alabaster'
                                   : 'border-sand bg-surface text-ink hover:border-terra/50 hover:bg-stone/50'
                               }`}
                             >
-                              <div className="flex w-full items-center justify-between gap-1.5">
+                              {selected && (
+                                <motion.span
+                                  layoutId="travel-day-strip-pill"
+                                  transition={
+                                    prefersReduced
+                                      ? { duration: 0 }
+                                      : { type: 'spring', stiffness: 420, damping: 32 }
+                                  }
+                                  aria-hidden="true"
+                                  className="absolute inset-0 rounded-2xl bg-espresso shadow-xs"
+                                />
+                              )}
+                              <div className="relative z-10 flex w-full items-center justify-between gap-1.5">
                                 <span className="text-xs font-semibold">Ngày {idx + 1}</span>
                                 {dayWorn && (
                                   <span
@@ -599,7 +612,7 @@ export function TravelPackPanel({
                                   </span>
                                 )}
                               </div>
-                              <div className="flex w-full items-baseline justify-between gap-1.5 tabular-nums">
+                              <div className="relative z-10 flex w-full items-baseline justify-between gap-1.5 tabular-nums">
                                 <span
                                   className={`text-[11px] ${
                                     selected ? 'text-alabaster/80' : 'text-umber'
@@ -729,11 +742,12 @@ export function TravelPackPanel({
                           const imgUrl = resolveGarmentImageUrl(garment);
 
                           return (
-                            <button
+                            <motion.button
                               key={itemId}
                               type="button"
                               role="checkbox"
                               aria-checked={checked}
+                              whileTap={prefersReduced ? undefined : { scale: 0.98 }}
                               onClick={() => onToggleCheckedItem(itemId)}
                               className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl border px-3 py-2 text-left transition-colors cursor-pointer ${
                                 checked
@@ -778,7 +792,7 @@ export function TravelPackPanel({
                                   {categoryLabel(garment.category)} · Mặc {wearDays} ngày
                                 </p>
                               </div>
-                            </button>
+                            </motion.button>
                           );
                         })}
                       </div>
@@ -841,11 +855,10 @@ export function TravelPackPanel({
                           })}
                         </div>
 
-                        <button
-                          type="button"
+                        <ShimmerCta
                           onClick={onOpenRoomWithTrip}
                           disabled={isOpeningRoom || plan.days.length === 0}
-                          className="btn-primary mt-5 w-full !min-h-[48px]"
+                          className="mt-5 w-full !min-h-[48px]"
                         >
                           {isOpeningRoom ? (
                             <>
@@ -855,10 +868,10 @@ export function TravelPackPanel({
                           ) : (
                             <>
                               <Users className="h-4 w-4" aria-hidden="true" />
-                              <span>Mở Phòng thử đồ & Hiện mã QR</span>
+                              <span>Mở Phòng thử đồ &amp; Hiện mã QR</span>
                             </>
                           )}
-                        </button>
+                        </ShimmerCta>
                       </section>
                     </div>
                   )}

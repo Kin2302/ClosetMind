@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { AppShell } from './components/app/AppShell';
 import { buildPreviewFittingRoomFixture } from './data/fittingRoomModels';
@@ -163,11 +164,36 @@ function PlannerPreviewRoute() {
   );
 }
 
-export function App() {
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
+function resolveTopLevelRouteKey(pathname: string): string {
+  if (pathname === '/') return 'landing';
+  if (pathname.startsWith('/login')) return 'login';
+  if (pathname.startsWith('/app')) return 'app';
+  return pathname;
+}
+
+function AnimatedRoutes() {
+  const location = useLocation();
+  const prefersReduced = useReducedMotion();
+  const routeKey = resolveTopLevelRouteKey(location.pathname);
+
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Routes>
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={routeKey}
+        initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+        transition={{ duration: prefersReduced ? 0.1 : 0.2, ease: [0.23, 1, 0.32, 1] }}
+      >
+        <Routes location={location}>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route
@@ -236,6 +262,17 @@ export function App() {
           )}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <ScrollToTop />
+        <AnimatedRoutes />
       </BrowserRouter>
     </AuthProvider>
   );

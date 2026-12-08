@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { TrailerShowcase } from '../components/auth/TrailerShowcase';
+import { BlurFade, ShimmerCta } from '../components/motion/AtelierMotion';
 
 function GoogleMark() {
   return (
@@ -27,11 +29,15 @@ function GoogleMark() {
   );
 }
 
+const INPUT_CLASS =
+  'mt-1.5 min-h-[44px] w-full rounded-xl border border-sand bg-alabaster px-3.5 text-[15px] text-ink placeholder:text-umber/70 transition-[border-color,box-shadow,background-color] duration-150 hover:border-umber/45 focus:border-terra-ink focus:bg-surface focus:outline-none focus:ring-2 focus:ring-terra/15';
+
 export function LoginPage() {
   const { user, loading, configured, signInWithGoogle, signInWithEmail, registerWithEmail } =
     useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const prefersReduced = useReducedMotion();
   const rawFrom = (location.state as { from?: unknown } | null)?.from;
   const redirectTo =
     typeof rawFrom === 'string' && /^\/(?!\/)/.test(rawFrom) ? rawFrom : '/app/closet';
@@ -40,6 +46,7 @@ export function LoginPage() {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,142 +112,167 @@ export function LoginPage() {
 
           <TrailerShowcase variant="mobile" />
 
-          <div className="rounded-[28px] border border-sand bg-surface p-7 shadow-xs sm:p-10">
-            <div className="hidden items-center justify-between lg:flex">
-              <Link to="/" className="font-serif text-2xl text-ink no-underline">
-                ClosetMind
-              </Link>
-              <span className="rounded-full border border-terra/25 bg-terra-wash px-3 py-1 text-xs font-medium text-terra-ink">
-                Đồng bộ Web &amp; Android
-              </span>
-            </div>
-
-            <h1 className="m-0 text-3xl text-ink sm:text-4xl lg:mt-8">
-              {mode === 'login' ? 'Chào mừng trở lại' : 'Tạo tài khoản mới'}
-            </h1>
-            <p className="m-0 mt-2 text-sm text-umber">
-              Đăng nhập để mở tủ đồ của bạn và đồng bộ trực tiếp với ứng dụng Android.
-            </p>
-
-            {!configured && (
-              <div
-                role="alert"
-                className="mt-5 rounded-2xl border border-danger/25 bg-danger-bg p-3.5 text-sm text-danger"
-              >
-                Chưa tìm thấy cấu hình kết nối tài khoản trong môi trường hiện tại.
+          <BlurFade>
+            <div className="rounded-[24px] border border-sand bg-surface p-7 sm:p-10">
+              <div className="hidden items-center justify-between lg:flex">
+                <Link to="/" className="font-serif text-2xl text-ink no-underline">
+                  ClosetMind
+                </Link>
+                <span className="text-xs font-medium tracking-[0.04em] text-terra-ink">
+                  Đồng bộ Web &amp; Android
+                </span>
               </div>
-            )}
 
-            {error && (
-              <div
-                role="alert"
-                className="mt-5 rounded-2xl border border-danger/25 bg-danger-bg p-3.5 text-sm text-danger"
-              >
-                {error}
-              </div>
-            )}
+              <h1 className="m-0 text-3xl text-ink sm:text-4xl lg:mt-8">
+                {mode === 'login' ? 'Chào mừng trở lại' : 'Tạo tài khoản mới'}
+              </h1>
+              <p className="m-0 mt-2 text-sm text-umber">
+                Đăng nhập để mở tủ đồ của bạn và đồng bộ trực tiếp với ứng dụng Android.
+              </p>
 
-            <button
-              type="button"
-              onClick={handleGoogleSignIn}
-              disabled={submitting || !configured}
-              className="btn-secondary mt-7 h-12 w-full justify-center text-sm font-medium"
-            >
-              {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <GoogleMark />
-              )}
-              Tiếp tục với Google
-            </button>
-
-            <div className="my-6 flex items-center gap-4 text-xs text-umber">
-              <span className="h-px flex-1 bg-sand" aria-hidden="true" />
-              <span>hoặc dùng email</span>
-              <span className="h-px flex-1 bg-sand" aria-hidden="true" />
-            </div>
-
-            <form onSubmit={handleEmailSubmit} className="space-y-4">
-              {mode === 'register' && (
-                <div>
-                  <label htmlFor="displayName" className="block text-xs font-medium text-umber">
-                    Tên hiển thị
-                  </label>
-                  <input
-                    id="displayName"
-                    type="text"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Ví dụ: Minh Anh"
-                    className="mt-1.5 min-h-[44px] w-full rounded-xl border border-sand bg-alabaster px-3.5 text-[15px] text-ink placeholder:text-umber"
-                  />
+              {!configured && (
+                <div
+                  role="alert"
+                  className="mt-5 rounded-2xl border border-danger/25 bg-danger-bg p-3.5 text-sm text-danger"
+                >
+                  Chưa tìm thấy cấu hình kết nối tài khoản trong môi trường hiện tại.
                 </div>
               )}
 
-              <div>
-                <label htmlFor="email" className="block text-xs font-medium text-umber">
-                  Email
-                </label>
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  spellCheck={false}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="ban@example.com"
-                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-sand bg-alabaster px-3.5 text-[15px] text-ink placeholder:text-umber"
-                />
-              </div>
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-5 rounded-2xl border border-danger/25 bg-danger-bg p-3.5 text-sm text-danger"
+                >
+                  {error}
+                </div>
+              )}
 
-              <div>
-                <label htmlFor="password" className="block text-xs font-medium text-umber">
-                  Mật khẩu
-                </label>
-                <input
-                  id="password"
-                  type="password"
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Tối thiểu 6 ký tự"
-                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-sand bg-alabaster px-3.5 text-[15px] text-ink placeholder:text-umber"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting || !configured}
-                className="btn-primary mt-2 h-12 w-full"
-              >
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-                {mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}
-              </button>
-            </form>
-
-            <p className="m-0 mt-6 text-center text-sm text-umber">
-              {mode === 'login' ? 'Chưa có tài khoản?' : 'Đã có tài khoản?'}{' '}
               <button
                 type="button"
-                onClick={() => {
-                  setMode((prev) => (prev === 'login' ? 'register' : 'login'));
-                  setError(null);
-                }}
-                className="font-medium text-ink underline underline-offset-4 cursor-pointer bg-transparent border-0 p-0"
+                onClick={handleGoogleSignIn}
+                disabled={submitting || !configured}
+                className="btn-secondary mt-7 h-12 w-full justify-center text-sm font-medium"
               >
-                {mode === 'login' ? 'Tạo tài khoản mới' : 'Đăng nhập ngay'}
+                {submitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <GoogleMark />
+                )}
+                Tiếp tục với Google
               </button>
-            </p>
 
-            <Link
-              to="/"
-              className="mt-5 hidden items-center justify-center gap-1.5 text-xs text-umber no-underline hover:text-ink lg:flex"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Quay lại trang chủ
-            </Link>
-          </div>
+              <div className="my-6 flex items-center gap-4 text-xs text-umber">
+                <span className="h-px flex-1 bg-sand" aria-hidden="true" />
+                <span>hoặc dùng email</span>
+                <span className="h-px flex-1 bg-sand" aria-hidden="true" />
+              </div>
+
+              <form onSubmit={handleEmailSubmit} className="space-y-4">
+                <AnimatePresence initial={false}>
+                  {mode === 'register' && (
+                    <motion.div
+                      key="display-name-field"
+                      initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={prefersReduced ? undefined : { opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <label htmlFor="displayName" className="block text-xs font-medium text-umber">
+                        Tên hiển thị
+                      </label>
+                      <input
+                        id="displayName"
+                        type="text"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="Ví dụ: Minh Anh"
+                        className={INPUT_CLASS}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <div>
+                  <label htmlFor="email" className="block text-xs font-medium text-umber">
+                    Email
+                  </label>
+                  <input
+                    id="email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    spellCheck={false}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="ban@example.com"
+                    className={INPUT_CLASS}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="password" className="block text-xs font-medium text-umber">
+                    Mật khẩu
+                  </label>
+                  <div className="relative mt-1.5">
+                    <input
+                      id="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Tối thiểu 6 ký tự"
+                      className="min-h-[44px] w-full rounded-xl border border-sand bg-alabaster pl-3.5 pr-12 text-[15px] text-ink placeholder:text-umber/70 transition-[border-color,box-shadow,background-color] duration-150 hover:border-umber/45 focus:border-terra-ink focus:bg-surface focus:outline-none focus:ring-2 focus:ring-terra/15"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-umber transition-colors hover:bg-stone hover:text-ink cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <ShimmerCta
+                  type="submit"
+                  disabled={submitting || !configured}
+                  className="mt-2 h-12 w-full"
+                >
+                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+                  {mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}
+                </ShimmerCta>
+              </form>
+
+              <p className="m-0 mt-6 text-center text-sm text-umber">
+                {mode === 'login' ? 'Chưa có tài khoản?' : 'Đã có tài khoản?'}{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode((prev) => (prev === 'login' ? 'register' : 'login'));
+                    setError(null);
+                  }}
+                  className="font-medium text-ink underline underline-offset-4 cursor-pointer bg-transparent border-0 p-0"
+                >
+                  {mode === 'login' ? 'Tạo tài khoản mới' : 'Đăng nhập ngay'}
+                </button>
+              </p>
+
+              <Link
+                to="/"
+                className="mt-5 hidden items-center justify-center gap-1.5 text-xs text-umber no-underline hover:text-ink lg:flex"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Quay lại trang chủ
+              </Link>
+            </div>
+          </BlurFade>
         </div>
       </main>
     </div>

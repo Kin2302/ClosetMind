@@ -24,6 +24,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { AtelierModalBackdrop, BurstReactionButton } from '../motion/AtelierMotion';
 import {
   AI_WING_CARD_WIDTH,
   AI_WING_SINGLE_WIDTH,
@@ -881,13 +882,13 @@ export function RoomMoodboardCanvas({
                   className="flex items-center justify-between gap-1 border-t border-sand bg-surface px-2"
                 >
                   <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
+                    <BurstReactionButton
+                      active={myReaction === 'heart'}
                       disabled={!isRoomOpen}
                       onClick={() => onToggleReaction(look.id, 'heart')}
-                      aria-label={`Thả tim ${look.title}`}
-                      aria-pressed={myReaction === 'heart'}
-                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums transition-colors cursor-pointer disabled:opacity-50 ${
+                      ariaLabel={`Thả tim ${look.title}`}
+                      ariaPressed={myReaction === 'heart'}
+                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums transition-colors disabled:opacity-50 ${
                         myReaction === 'heart'
                           ? 'bg-danger-bg text-danger'
                           : 'text-umber hover:bg-stone hover:text-ink'
@@ -898,15 +899,16 @@ export function RoomMoodboardCanvas({
                         aria-hidden="true"
                       />
                       <span>{heartCount}</span>
-                    </button>
+                    </BurstReactionButton>
 
-                    <button
-                      type="button"
+                    <BurstReactionButton
+                      active={myReaction === 'fire'}
+                      burstColor="brass"
                       disabled={!isRoomOpen}
                       onClick={() => onToggleReaction(look.id, 'fire')}
-                      aria-label={`Thả lửa ${look.title}`}
-                      aria-pressed={myReaction === 'fire'}
-                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums transition-colors cursor-pointer disabled:opacity-50 ${
+                      ariaLabel={`Thả lửa ${look.title}`}
+                      ariaPressed={myReaction === 'fire'}
+                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums transition-colors disabled:opacity-50 ${
                         myReaction === 'fire'
                           ? 'bg-terra-wash text-terra-ink'
                           : 'text-umber hover:bg-stone hover:text-ink'
@@ -917,7 +919,7 @@ export function RoomMoodboardCanvas({
                         aria-hidden="true"
                       />
                       <span>{fireCount}</span>
-                    </button>
+                    </BurstReactionButton>
 
                     <button
                       type="button"
@@ -1271,20 +1273,14 @@ export function RoomMoodboardCanvas({
       </div>
 
       {/* Lightbox for zoomed AI Try-On photo */}
-      {lightboxEntry && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Xem lớn ảnh AI ${lightboxEntry.lookTitle}`}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-        >
-          <div
-            onClick={() => setLightboxEntry(null)}
-            className="fixed inset-0 bg-ink/60 backdrop-blur-[2px]"
-            aria-hidden="true"
-          />
-          <div className="relative z-10 flex max-h-[90vh] w-full max-w-[460px] flex-col overflow-hidden rounded-3xl border border-sand bg-surface shadow-2xl">
+      <AtelierModalBackdrop
+        open={Boolean(lightboxEntry)}
+        onClose={() => setLightboxEntry(null)}
+        ariaLabel={lightboxEntry ? `Xem lớn ảnh AI ${lightboxEntry.lookTitle}` : 'Xem lớn ảnh AI'}
+        panelClassName="relative z-10 flex max-h-[90vh] w-full max-w-[460px] flex-col overflow-hidden rounded-3xl border border-sand bg-surface shadow-2xl"
+      >
+        {lightboxEntry && (
+          <div onPointerDown={(e) => e.stopPropagation()} className="flex flex-col">
             <div className="flex items-center justify-between gap-3 border-b border-sand px-4 py-3">
               <div className="min-w-0">
                 <p className="m-0 truncate font-serif text-base font-semibold text-ink">
@@ -1309,8 +1305,8 @@ export function RoomMoodboardCanvas({
               />
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AtelierModalBackdrop>
     </div>
   );
 }

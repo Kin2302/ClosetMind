@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   DoorOpen,
+  Loader2,
   Lock,
   Plus,
   Settings,
@@ -12,6 +13,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { AtelierScanBeam, ShimmerCta } from '../components/motion/AtelierMotion';
 import { getGreetingName, useAuth } from '../auth/AuthContext';
 import {
   applyRoomLookSlotSelection,
@@ -1146,10 +1148,14 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
               </label>
             </div>
 
-            <button type="submit" disabled={busy} className="btn-primary mt-6 w-full">
-              <DoorOpen className="h-4 w-4" aria-hidden="true" />
+            <ShimmerCta type="submit" disabled={busy} className="mt-6 w-full">
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <DoorOpen className="h-4 w-4" aria-hidden="true" />
+              )}
               <span>{busy ? 'Đang tạo phòng…' : 'Tạo phòng & lấy mã mời'}</span>
-            </button>
+            </ShimmerCta>
           </form>
 
           {/* Join Room Card */}
@@ -1198,7 +1204,10 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
         <section className="mt-8 space-y-3" aria-label="Phòng bạn đang mở">
           <h2 className="m-0 font-serif text-xl text-ink">Phòng bạn đang mở</h2>
           {loadingLobby ? (
-            <p className="text-sm text-umber">Đang tải danh sách phòng…</p>
+            <AtelierScanBeam
+              variant="card"
+              label="Đang tải danh sách phòng của bạn…"
+            />
           ) : hostedRooms.length === 0 ? (
             <p className="rounded-2xl border border-sand bg-surface p-5 text-sm text-umber">
               Bạn chưa mở phòng nào. Hãy tạo phòng mới ở trên để rủ bạn bè vào phối đồ.

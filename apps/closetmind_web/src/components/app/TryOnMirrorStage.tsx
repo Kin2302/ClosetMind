@@ -6,6 +6,7 @@ import {
   type PointerEvent,
 } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AtelierScanBeam } from '../motion/AtelierMotion';
 import {
   ChevronsLeftRight,
   Download,
@@ -211,8 +212,15 @@ export function TryOnMirrorStage({
               {personLabel}
             </span>
 
+            <AnimatePresence>
             {selectedGarments.length > 0 && (
-              <div className="pointer-events-none absolute inset-x-4 bottom-4 rounded-2xl border border-sand bg-surface/92 p-3 shadow-xs backdrop-blur-sm">
+              <motion.div
+                initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReduced ? undefined : { opacity: 0, y: 6 }}
+                transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                className="pointer-events-none absolute inset-x-4 bottom-4 rounded-2xl border border-sand bg-surface/92 p-3 shadow-xs backdrop-blur-sm"
+              >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center -space-x-2">
                     {selectedGarments.map((item) => {
@@ -246,8 +254,9 @@ export function TryOnMirrorStage({
                     </p>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         )}
 
@@ -380,14 +389,21 @@ export function TryOnMirrorStage({
                   />
                 )}
               </motion.div>
+
+              <AtelierScanBeam variant="mirror" />
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
       {/* Below-Mirror Running Status Bar */}
+      <AnimatePresence>
       {isRunning && (
-        <div
+        <motion.div
+          initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
           role="status"
           aria-live="polite"
           className="mx-auto flex w-full max-w-[500px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-sand bg-surface px-4 py-3"
@@ -420,12 +436,20 @@ export function TryOnMirrorStage({
           >
             Hủy lượt thử
           </button>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Result Action Bar */}
+      <AnimatePresence>
       {showResult && activeEntry && (
-        <div className="mx-auto flex w-full max-w-[500px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-sand bg-surface px-4 py-3">
+        <motion.div
+          initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+          className="mx-auto flex w-full max-w-[500px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-sand bg-surface px-4 py-3"
+        >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-terra-ink" aria-hidden="true" />
@@ -457,8 +481,9 @@ export function TryOnMirrorStage({
               <span className="hidden sm:inline">Đóng kết quả</span>
             </button>
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* In-Session Comparison History Strip */}
       {history.length > 0 && (

@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  BurstReactionButton,
+  CollapsiblePanel,
+  TiltSpotlightCard,
+} from '../motion/AtelierMotion';
+import {
   AlertCircle,
   Check,
   Cloud,
@@ -296,39 +301,43 @@ export function PlannerMagazinePage({
                   const isEditingThis = editingGarmentId === item.id;
                   const featureTall = garments.length === 3 && idx === 0;
                   return (
-                    <button
+                    <TiltSpotlightCard
                       key={item.id}
-                      type="button"
-                      onClick={() => handleOpenGarmentSwap(item.id)}
-                      aria-label={`Đổi món ${item.name}`}
-                      aria-pressed={isEditingThis}
-                      className={`group relative flex flex-col overflow-hidden rounded-2xl border text-left transition-all cursor-pointer min-h-[44px] ${
-                        isEditingThis
-                          ? 'border-terra ring-2 ring-terra/35 bg-terra-wash/30'
-                          : 'border-sand bg-surface hover:border-terra/50 hover:shadow-sm'
-                      } ${featureTall ? 'col-span-2 sm:col-span-1' : ''}`}
+                      className={`rounded-2xl ${featureTall ? 'col-span-2 sm:col-span-1' : ''}`}
                     >
-                      <div className="relative aspect-[3/4] w-full overflow-hidden bg-stone">
-                        <GarmentTileImage item={item} />
-                        <span
-                          className={`absolute right-2.5 top-2.5 rounded-full px-2.5 py-1 text-[11px] font-medium backdrop-blur-xs transition-colors ${
-                            isEditingThis
-                              ? 'bg-espresso text-alabaster'
-                              : 'border border-sand bg-surface/90 text-ink'
-                          }`}
-                        >
-                          {isEditingThis ? 'Đang chọn' : 'Đổi món'}
-                        </span>
-                      </div>
-                      <div className="flex flex-1 flex-col justify-between gap-0.5 p-3">
-                        <p className="m-0 line-clamp-2 text-sm font-medium text-ink">
-                          {item.name}
-                        </p>
-                        <p className="m-0 text-xs text-umber">
-                          {categoryLabel(item.category)}
-                        </p>
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenGarmentSwap(item.id)}
+                        aria-label={`Đổi món ${item.name}`}
+                        aria-pressed={isEditingThis}
+                        className={`group relative flex h-full w-full flex-col overflow-hidden rounded-2xl border text-left transition-all cursor-pointer min-h-[44px] ${
+                          isEditingThis
+                            ? 'border-terra ring-2 ring-terra/35 bg-terra-wash/30'
+                            : 'border-sand bg-surface hover:border-terra/50 hover:shadow-sm'
+                        }`}
+                      >
+                        <div className="relative aspect-[3/4] w-full overflow-hidden bg-stone">
+                          <GarmentTileImage item={item} />
+                          <span
+                            className={`absolute right-2.5 top-2.5 rounded-full px-2.5 py-1 text-[11px] font-medium backdrop-blur-xs transition-colors ${
+                              isEditingThis
+                                ? 'bg-espresso text-alabaster'
+                                : 'border border-sand bg-surface/90 text-ink'
+                            }`}
+                          >
+                            {isEditingThis ? 'Đang chọn' : 'Đổi món'}
+                          </span>
+                        </div>
+                        <div className="flex flex-1 flex-col justify-between gap-0.5 p-3">
+                          <p className="m-0 line-clamp-2 text-sm font-medium text-ink">
+                            {item.name}
+                          </p>
+                          <p className="m-0 text-xs text-umber">
+                            {categoryLabel(item.category)}
+                          </p>
+                        </div>
+                      </button>
+                    </TiltSpotlightCard>
                   );
                 })}
               </div>
@@ -338,7 +347,7 @@ export function PlannerMagazinePage({
               </p>
 
               {/* Inline Tap-to-Swap / Add Tray */}
-              {(editingGarmentId || addingCategory) && (
+              <CollapsiblePanel open={Boolean(editingGarmentId || addingCategory)}>
                 <div
                   aria-label="Khay tự chỉnh món đồ"
                   className="mt-4 rounded-2xl border border-sand bg-surface p-4 shadow-xs"
@@ -436,7 +445,7 @@ export function PlannerMagazinePage({
                     ))}
                   </div>
                 </div>
-              )}
+              </CollapsiblePanel>
             </div>
 
             {/* Right Spread: Editorial Day Info, Weather, Stylist Note & Actions */}
@@ -605,13 +614,13 @@ export function PlannerMagazinePage({
                     <span>Đem đi thử đồ AI</span>
                   </button>
 
-                  <button
-                    type="button"
+                  <BurstReactionButton
+                    active={isLiked}
                     onClick={onToggleLike}
                     disabled={isBusy || !pruneState.valid}
-                    aria-label={isLiked ? 'Bỏ lưu bộ yêu thích' : 'Thả tim lưu gu bộ này'}
-                    aria-pressed={isLiked}
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer disabled:opacity-55 ${
+                    ariaLabel={isLiked ? 'Bỏ lưu bộ yêu thích' : 'Thả tim lưu gu bộ này'}
+                    ariaPressed={isLiked}
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-55 ${
                       isLiked
                         ? 'border-terra/40 bg-terra-wash text-terra-ink'
                         : 'border-sand bg-surface text-umber hover:text-ink'
@@ -621,7 +630,7 @@ export function PlannerMagazinePage({
                       className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`}
                       aria-hidden="true"
                     />
-                  </button>
+                  </BurstReactionButton>
                 </div>
 
                 {onAskFriendsThisLook && (

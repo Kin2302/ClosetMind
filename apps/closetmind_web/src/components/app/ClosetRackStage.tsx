@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react';
+import { BurstReactionButton } from '../motion/AtelierMotion';
 import { Check, ChevronLeft, ChevronRight, Heart, Loader2, Shirt } from 'lucide-react';
 import type { GarmentItem } from '../../data/sampleGarments';
 import { resolveGarmentImageUrl } from '../../data/wardrobeRepo';
@@ -226,20 +227,20 @@ export function ClosetRackStage({
                         )}
                       </button>
 
-                      <button
-                        type="button"
+                      <BurstReactionButton
+                        active={slotItem.isFavorite}
                         onClick={(e) => {
                           e.stopPropagation();
                           void onToggleFavorite(slotItem);
                         }}
                         disabled={favBusy}
-                        aria-pressed={slotItem.isFavorite}
-                        aria-label={
+                        ariaPressed={slotItem.isFavorite}
+                        ariaLabel={
                           slotItem.isFavorite
                             ? `Bỏ yêu thích ${slotItem.name}`
                             : `Yêu thích ${slotItem.name}`
                         }
-                        className={`absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-xs transition-colors cursor-pointer disabled:opacity-60 ${
+                        className={`absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-xs transition-colors disabled:opacity-60 ${
                           slotItem.isFavorite
                             ? 'border-terra/35 bg-terra-wash text-terra-ink'
                             : 'border-sand bg-surface/90 text-umber hover:text-ink'
@@ -253,7 +254,7 @@ export function ClosetRackStage({
                             aria-hidden="true"
                           />
                         )}
-                      </button>
+                      </BurstReactionButton>
                     </>
                   ) : isMidSide ? (
                     <button
@@ -313,7 +314,7 @@ export function ClosetRackStage({
               type="button"
               onClick={() => stepBy(-1)}
               aria-label="Món đồ trước"
-              className="absolute left-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-sand bg-surface/95 text-ink shadow-sm transition-colors hover:bg-stone cursor-pointer sm:left-6 lg:left-8"
+              className="absolute left-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-sand bg-surface/95 text-ink shadow-sm transition-[transform,background-color,color] duration-150 hover:bg-stone active:scale-[0.92] cursor-pointer sm:left-6 lg:left-8"
             >
               <ChevronLeft className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -322,7 +323,7 @@ export function ClosetRackStage({
               type="button"
               onClick={() => stepBy(1)}
               aria-label="Món đồ tiếp theo"
-              className="absolute right-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-sand bg-surface/95 text-ink shadow-sm transition-colors hover:bg-stone cursor-pointer sm:right-6 lg:right-8"
+              className="absolute right-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-sand bg-surface/95 text-ink shadow-sm transition-[transform,background-color,color] duration-150 hover:bg-stone active:scale-[0.92] cursor-pointer sm:right-6 lg:right-8"
             >
               <ChevronRight className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -384,12 +385,23 @@ export function ClosetRackStage({
             disabled={wornBusy}
             className="btn-secondary"
           >
-            {wornBusy ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : justMarkedWorn ? (
-              <Check className="h-4 w-4 text-sage" aria-hidden="true" />
-            ) : null}
-            {justMarkedWorn ? 'Đã ghi nhận hôm nay' : 'Đã mặc hôm nay'}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={wornBusy ? 'busy' : justMarkedWorn ? 'done' : 'idle'}
+                initial={prefersReduced ? false : { opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReduced ? undefined : { opacity: 0, y: -3 }}
+                transition={{ duration: 0.14 }}
+                className="inline-flex items-center gap-2"
+              >
+                {wornBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : justMarkedWorn ? (
+                  <Check className="h-4 w-4 text-sage" aria-hidden="true" />
+                ) : null}
+                <span>{justMarkedWorn ? 'Đã ghi nhận hôm nay' : 'Đã mặc hôm nay'}</span>
+              </motion.span>
+            </AnimatePresence>
           </button>
         </div>
 

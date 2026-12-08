@@ -1,5 +1,5 @@
 :root {
-  /* Editorial Lookbook palette */
+  /* Editorial Maison palette */
   --color-alabaster: #f7f4ee;
   --color-surface: #ffffff;
   --color-stone: #ede7dc;
@@ -7,6 +7,10 @@
   --color-ink: #181715;
   --color-umber: #4a443e;
   --color-espresso: #1c1917;
+  --color-studio: #161412;
+  --color-studio-elevated: #211e1b;
+  --color-brass: #b8955a;
+  --color-champagne: #e8dfd1;
   --color-terra: #c67d4b;
   --color-terra-ink: #7c4116;
   --color-terra-wash: #fff4ec;
@@ -19,6 +23,14 @@
   --font-serif: 'Playfair Display', Georgia, serif;
   --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
 
-  /* Layout rhythm */
+  /* Radii & Layout rhythm */
+  --radius-card: 16px;
+  --radius-stage: 24px;
+  --radius-pill: 9999px;
   --nav-height: 64px;
+
+  /* Motion curves (exponential ease-out / drawer / on-screen) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }

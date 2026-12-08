@@ -1,6 +1,6 @@
 import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Sparkles, Sun } from 'lucide-react';
+import { Sun } from 'lucide-react';
 import { HERO_OUTFITS, type HeroOutfit } from './heroOutfits';
 
 const LazyHero3DCanvas = lazy(() => import('./Hero3DCanvas'));
@@ -54,8 +54,8 @@ function Hero2DFallbackStage({
           }
           animate={{ opacity: 1, clipPath: 'inset(0 0 0% 0)' }}
           exit={prefersReduced ? { opacity: 0 } : { opacity: 0.35 }}
-          transition={{ duration: prefersReduced ? 0.15 : 0.65, ease: [0.22, 1, 0.36, 1] }}
-          className="h-full max-h-[470px] w-auto object-contain drop-shadow-[0_20px_30px_rgba(28,25,23,0.16)]"
+          transition={{ duration: prefersReduced ? 0.15 : 0.65, ease: [0.23, 1, 0.32, 1] }}
+          className="h-full max-h-[450px] w-auto object-contain drop-shadow-[0_24px_36px_rgba(0,0,0,0.48)]"
         />
       </AnimatePresence>
     </div>
@@ -90,90 +90,105 @@ export function Hero3DStage() {
   );
 
   return (
-    <div className="flex flex-col items-center">
-      {/* 3D Interactive Magic Stage Viewport */}
-      <div className="relative h-[400px] w-full sm:h-[470px] lg:h-[520px]">
-        {/* Warm Radial Atelier Backdrop Glow */}
+    <div className="relative flex flex-col">
+      {/* Dramatic Dark Espresso Studio Showcase Frame */}
+      <div className="relative overflow-hidden rounded-[24px] border border-brass/25 bg-studio shadow-[0_28px_72px_-20px_rgba(22,20,18,0.42)]">
+        {/* Overhead Warm Studio Spotlight & Hairline Accent */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-6 rounded-full bg-[radial-gradient(circle_at_50%_58%,rgba(198,125,75,0.18)_0%,rgba(237,231,220,0.65)_48%,rgba(247,244,238,0)_76%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_70%_58%_at_50%_18%,rgba(232,223,209,0.16)_0%,rgba(198,125,75,0.09)_42%,rgba(22,20,18,0)_76%)]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-brass/45 to-transparent"
         />
 
-        {/* Subtle Hover Label */}
-        {hoveredOutfit && (
-          <div className="pointer-events-none absolute left-2 top-2 z-10 rounded-full border border-terra/30 bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-terra-ink shadow-xs">
-            Triệu hồi: {hoveredOutfit.cardTitle}
+        {/* Top Translucent Glass Metadata Bar */}
+        <div className="relative z-10 flex items-center justify-between gap-3 px-5 pt-4">
+          <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-champagne/20 bg-studio-elevated/80 px-3.5 py-1.5 text-xs text-champagne backdrop-blur-md">
+            <Sun className="h-3.5 w-3.5 shrink-0 text-brass" aria-hidden="true" />
+            <span className="shrink-0 whitespace-nowrap font-medium tabular-nums">
+              {activeOutfit.weatherLabel}
+            </span>
+            <span className="shrink-0 text-champagne/40" aria-hidden="true">
+              ·
+            </span>
+            <span className="truncate text-champagne/80">{activeOutfit.title}</span>
           </div>
-        )}
 
-        {/* Discoverability Hint */}
-        {!hasInteracted && !hoveredOutfit && (
-          <div className="pointer-events-none absolute right-2 top-2 z-10 inline-flex items-center gap-1.5 rounded-full border border-sand bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-umber shadow-xs">
-            <Sparkles className="h-3.5 w-3.5 text-terra" aria-hidden="true" />
-            <span>Chạm lá bài phép để nàng tiên thay đồ</span>
+          {hoveredOutfit ? (
+            <span className="hidden text-xs font-medium text-brass sm:inline">
+              Đang xem: {hoveredOutfit.cardTitle}
+            </span>
+          ) : !hasInteracted ? (
+            <span className="hidden text-xs text-champagne/65 sm:inline">
+              Chọn thẻ trang phục để đổi bộ trên sân khấu 3D
+            </span>
+          ) : null}
+        </div>
+
+        {/* 3D Interactive Stage Viewport */}
+        <div className="relative h-[380px] w-full sm:h-[440px] lg:h-[470px]">
+          {canUseWebGL && !prefersReduced ? (
+            <CanvasErrorBoundary fallback={fallbackNode}>
+              <Suspense fallback={fallbackNode}>
+                <LazyHero3DCanvas
+                  activeIndex={activeIndex}
+                  transformNonce={transformNonce}
+                  onSelectOutfit={handleSelectOutfit}
+                  onHoverOutfit={setHoveredId}
+                />
+              </Suspense>
+            </CanvasErrorBoundary>
+          ) : (
+            fallbackNode
+          )}
+        </div>
+
+        {/* Sleek Bottom Selector Rail with Shared Spring Indicator */}
+        <div className="relative z-10 border-t border-champagne/10 bg-studio-elevated/75 px-4 py-3 backdrop-blur-md">
+          <div
+            role="tablist"
+            aria-label="Chọn bộ trang phục trình diễn"
+            className="flex flex-wrap items-center justify-center gap-1.5"
+          >
+            {HERO_OUTFITS.map((outfit, index) => {
+              const isSelected = index === activeIndex;
+              return (
+                <button
+                  key={outfit.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectOutfit(index)}
+                  className={`relative inline-flex min-h-[44px] items-center gap-2 rounded-full pl-1.5 pr-4 text-xs font-medium transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
+                    isSelected
+                      ? 'text-ink'
+                      : 'text-champagne/80 hover:text-alabaster'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="hero-outfit-pill"
+                      transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-alabaster"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <img
+                    src={outfit.cardImage}
+                    alt=""
+                    aria-hidden="true"
+                    className="relative z-10 h-7 w-7 rounded-full border border-brass/30 bg-studio object-cover object-top"
+                  />
+                  <span className="relative z-10">
+                    {outfit.romanNumeral} · {outfit.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        )}
-
-        {/* 3D Canvas or Graceful Fallback */}
-        {canUseWebGL && !prefersReduced ? (
-          <CanvasErrorBoundary fallback={fallbackNode}>
-            <Suspense fallback={fallbackNode}>
-              <LazyHero3DCanvas
-                activeIndex={activeIndex}
-                transformNonce={transformNonce}
-                onSelectOutfit={handleSelectOutfit}
-                onHoverOutfit={setHoveredId}
-              />
-            </Suspense>
-          </CanvasErrorBoundary>
-        ) : (
-          fallbackNode
-        )}
-      </div>
-
-      {/* Dynamic Weather & Outfit Summary Pill */}
-      <div className="mt-3 flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-sand bg-surface/95 px-4 py-2 text-xs font-medium text-ink shadow-xs">
-        <Sun className="h-3.5 w-3.5 shrink-0 text-terra-ink" aria-hidden="true" />
-        <span>{activeOutfit.weatherLabel}</span>
-        <span className="text-sand" aria-hidden="true">
-          ·
-        </span>
-        <span className="truncate text-umber">{activeOutfit.title}</span>
-      </div>
-
-      {/* 3 Quick-Switch Magic Card Chips (44px touch targets) */}
-      <div
-        role="tablist"
-        aria-label="Chọn lá bài phép biến hình"
-        className="mt-3 flex flex-wrap items-center justify-center gap-2"
-      >
-        {HERO_OUTFITS.map((outfit, index) => {
-          const isSelected = index === activeIndex;
-          return (
-            <button
-              key={outfit.id}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => handleSelectOutfit(index)}
-              className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border pl-1.5 pr-3.5 text-xs font-medium transition-colors cursor-pointer ${
-                isSelected
-                  ? 'border-espresso bg-espresso text-alabaster'
-                  : 'border-sand bg-surface text-ink hover:bg-stone'
-              }`}
-            >
-              <img
-                src={outfit.cardImage}
-                alt=""
-                aria-hidden="true"
-                className="h-7 w-7 rounded-full border border-sand/60 bg-stone object-cover object-top"
-              />
-              <span>
-                {outfit.romanNumeral} · {outfit.shortLabel}
-              </span>
-            </button>
-          );
-        })}
+        </div>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Magnetic, ShimmerCta } from '../components/motion/AtelierMotion';
 import {
   AlertCircle,
   Check,
@@ -668,37 +669,70 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                     type="button"
                     onClick={() => handleSelectMode('model')}
                     aria-pressed={personMode === 'model'}
-                    className={`min-h-[40px] rounded-full px-3.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`relative min-h-[40px] rounded-full px-3.5 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
                       personMode === 'model'
-                        ? 'bg-espresso text-alabaster'
+                        ? 'text-alabaster'
                         : 'text-umber hover:text-ink'
                     }`}
                   >
-                    Người mẫu sẵn có
+                    {personMode === 'model' && (
+                      <motion.span
+                        layoutId="tryon-person-mode-pill"
+                        transition={
+                          prefersReduced
+                            ? { duration: 0 }
+                            : { type: 'spring', stiffness: 440, damping: 34 }
+                        }
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-full bg-espresso"
+                      />
+                    )}
+                    <span className="relative z-10">Người mẫu sẵn có</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectMode('personal')}
                     aria-pressed={personMode === 'personal'}
-                    className={`min-h-[40px] rounded-full px-3.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`relative min-h-[40px] rounded-full px-3.5 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
                       personMode === 'personal'
-                        ? 'bg-espresso text-alabaster'
+                        ? 'text-alabaster'
                         : 'text-umber hover:text-ink'
                     }`}
                   >
-                    Ảnh của tôi
+                    {personMode === 'personal' && (
+                      <motion.span
+                        layoutId="tryon-person-mode-pill"
+                        transition={
+                          prefersReduced
+                            ? { duration: 0 }
+                            : { type: 'spring', stiffness: 440, damping: 34 }
+                        }
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-full bg-espresso"
+                      />
+                    )}
+                    <span className="relative z-10">Ảnh của tôi</span>
                   </button>
                 </div>
               </div>
 
+              <AnimatePresence mode="wait" initial={false}>
               {personMode === 'model' ? (
-                <div className="grid grid-cols-2 gap-3">
+                <motion.div
+                  key="mode-model"
+                  initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                  className="grid grid-cols-2 gap-3"
+                >
                   {TRY_ON_MODEL_PRESETS.map((preset) => {
                     const active = selectedModelId === preset.id;
                     return (
-                      <button
+                      <motion.button
                         key={preset.id}
                         type="button"
+                        whileTap={prefersReduced ? undefined : { scale: 0.97 }}
                         onClick={() => handleSelectPreset(preset.id)}
                         aria-pressed={active}
                         className={`flex min-h-[68px] items-center gap-3 rounded-2xl border p-2.5 text-left transition-colors cursor-pointer ${
@@ -720,12 +754,19 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                             {preset.caption}
                           </p>
                         </div>
-                      </button>
+                      </motion.button>
                     );
                   })}
-                </div>
+                </motion.div>
               ) : (
-                <div className="space-y-3">
+                <motion.div
+                  key="mode-personal"
+                  initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                  className="space-y-3"
+                >
                   <input
                     ref={fileInputRef}
                     id="tryon-personal-photo-input"
@@ -794,8 +835,9 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                       </span>
                     </button>
                   )}
-                </div>
+                </motion.div>
               )}
+              </AnimatePresence>
             </section>
 
             {/* Step 2: Outfit Picker */}
@@ -823,14 +865,28 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
               </p>
 
               {/* Selected Items Strip */}
+              <AnimatePresence initial={false}>
               {selectedGarments.length > 0 && (
+                <motion.div
+                  initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={prefersReduced ? undefined : { opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                  className="overflow-hidden"
+                >
                 <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-sand bg-alabaster p-2.5">
+                  <AnimatePresence initial={false}>
                   {selectedGarments.map((item) => {
                     const imgUrl = resolveGarmentImageUrl(item);
                     return (
-                      <button
+                      <motion.button
                         key={item.id}
                         type="button"
+                        layout={!prefersReduced}
+                        initial={prefersReduced ? false : { opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={prefersReduced ? undefined : { opacity: 0, scale: 0.9 }}
+                        transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
                         onClick={() => handleToggleGarment(item)}
                         aria-label={`Bỏ chọn ${item.name}`}
                         className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-sand bg-surface pl-1.5 pr-3 text-xs font-medium text-ink transition-colors hover:border-terra/50 hover:bg-stone cursor-pointer"
@@ -848,9 +904,10 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                         )}
                         <span className="max-w-[140px] truncate">{item.name}</span>
                         <X className="h-3.5 w-3.5 text-umber" aria-hidden="true" />
-                      </button>
+                      </motion.button>
                     );
                   })}
+                  </AnimatePresence>
 
                   {selectedGarments.length > 1 && (
                     <button
@@ -862,7 +919,9 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                     </button>
                   )}
                 </div>
+                </motion.div>
               )}
+              </AnimatePresence>
 
               {/* Category Filter Tabs */}
               <div
@@ -881,15 +940,27 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                       role="tab"
                       aria-selected={active}
                       onClick={() => setCategoryFilter(cat)}
-                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer ${
+                      className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
                         active
-                          ? 'border-espresso bg-espresso text-alabaster'
+                          ? 'border-espresso text-alabaster'
                           : 'border-sand bg-alabaster text-umber hover:bg-stone hover:text-ink'
                       }`}
                     >
-                      <span>{categoryLabel(cat)}</span>
+                      {active && (
+                        <motion.span
+                          layoutId="tryon-cat-pill"
+                          transition={
+                            prefersReduced
+                              ? { duration: 0 }
+                              : { type: 'spring', stiffness: 440, damping: 34 }
+                          }
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-full bg-espresso"
+                        />
+                      )}
+                      <span className="relative z-10">{categoryLabel(cat)}</span>
                       <span
-                        className={`text-xs font-semibold tabular-nums ${
+                        className={`relative z-10 text-xs font-semibold tabular-nums ${
                           active ? 'text-alabaster/90' : 'text-umber'
                         }`}
                       >
@@ -906,9 +977,10 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                   const selected = selectedIdSet.has(item.id);
                   const imgUrl = resolveGarmentImageUrl(item);
                   return (
-                    <button
+                    <motion.button
                       key={item.id}
                       type="button"
+                      whileTap={prefersReduced ? undefined : { scale: 0.97 }}
                       onClick={() => handleToggleGarment(item)}
                       aria-pressed={selected}
                       className={`group flex flex-col overflow-hidden rounded-2xl border bg-surface text-left shadow-2xs transition-colors cursor-pointer ${
@@ -945,26 +1017,27 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
                           {categoryLabel(item.category)}
                         </p>
                       </div>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
 
               {/* Single Primary CTA */}
               <div className="mt-5 border-t border-sand pt-5">
-                <button
-                  type="button"
-                  onClick={handlePrimaryTryOnClick}
-                  disabled={!canTriggerTryOn}
-                  className="btn-primary w-full !min-h-[48px] text-sm"
-                >
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {selectedGarments.length > 0
-                      ? `Mặc thử AI (${selectedGarments.length} món)`
-                      : 'Chọn ít nhất 1 món để mặc thử AI'}
-                  </span>
-                </button>
+                <Magnetic className="w-full">
+                  <ShimmerCta
+                    onClick={handlePrimaryTryOnClick}
+                    disabled={!canTriggerTryOn}
+                    className="w-full !min-h-[48px] text-sm"
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {selectedGarments.length > 0
+                        ? `Mặc thử AI (${selectedGarments.length} món)`
+                        : 'Chọn ít nhất 1 món để mặc thử AI'}
+                    </span>
+                  </ShimmerCta>
+                </Magnetic>
               </div>
             </section>
           </div>

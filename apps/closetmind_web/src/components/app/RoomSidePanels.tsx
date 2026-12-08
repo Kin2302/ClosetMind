@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AtelierModalBackdrop } from '../motion/AtelierMotion';
 import {
   Check,
   ChevronLeft,
@@ -96,24 +97,40 @@ export function RoomGarmentPanel({
         <button
           type="button"
           onClick={() => setTab('rack')}
-          className={`min-h-[44px] rounded-xl px-3 text-[13px] font-semibold transition-colors cursor-pointer ${
+          className={`relative min-h-[44px] rounded-xl px-3 text-[13px] font-semibold transition-colors cursor-pointer active:scale-[0.97] ${
             tab === 'rack'
-              ? 'bg-espresso text-alabaster'
+              ? 'text-alabaster'
               : 'bg-surface text-umber hover:text-ink'
           }`}
         >
-          Kệ phòng ({rackItems.length})
+          {tab === 'rack' && (
+            <motion.span
+              layoutId="room-garment-source-pill"
+              transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+              aria-hidden="true"
+              className="absolute inset-0 rounded-xl bg-espresso"
+            />
+          )}
+          <span className="relative z-10">Kệ phòng ({rackItems.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setTab('own')}
-          className={`min-h-[44px] rounded-xl px-3 text-[13px] font-semibold transition-colors cursor-pointer ${
+          className={`relative min-h-[44px] rounded-xl px-3 text-[13px] font-semibold transition-colors cursor-pointer active:scale-[0.97] ${
             tab === 'own'
-              ? 'bg-espresso text-alabaster'
+              ? 'text-alabaster'
               : 'bg-surface text-umber hover:text-ink'
           }`}
         >
-          Tủ của tôi ({ownItems.length})
+          {tab === 'own' && (
+            <motion.span
+              layoutId="room-garment-source-pill"
+              transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+              aria-hidden="true"
+              className="absolute inset-0 rounded-xl bg-espresso"
+            />
+          )}
+          <span className="relative z-10">Tủ của tôi ({ownItems.length})</span>
         </button>
       </div>
 
@@ -501,10 +518,7 @@ export function RoomInviteDialog({
   roomTitle: string;
   onClose: () => void;
 }) {
-  const prefersReduced = useReducedMotion();
   const [copiedType, setCopiedType] = useState<'code' | 'invite' | null>(null);
-
-  if (!open) return null;
 
   const inviteUrl = buildRoomInviteUrl(roomCode);
   const shareText = buildRoomInviteShareText(roomCode, roomTitle);
@@ -522,22 +536,12 @@ export function RoomInviteDialog({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="room-invite-title"
+    <AtelierModalBackdrop
+      open={open}
+      onClose={onClose}
+      ariaLabel="Mời bạn vào phòng"
+      panelClassName="relative z-10 w-full max-w-[440px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl"
     >
-      <div
-        onClick={onClose}
-        className="fixed inset-0 bg-ink/40 backdrop-blur-[2px]"
-        aria-hidden="true"
-      />
-      <motion.div
-        initial={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="relative z-10 w-full max-w-[440px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl"
-      >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h2 id="room-invite-title" className="m-0 font-serif text-xl text-ink">
@@ -615,8 +619,7 @@ export function RoomInviteDialog({
             <span>{copiedType === 'invite' ? 'Đã chép link mời' : 'Sao chép lời mời'}</span>
           </button>
         </div>
-      </motion.div>
-    </div>
+    </AtelierModalBackdrop>
   );
 }
 
@@ -643,21 +646,13 @@ export function RoomSettingsDialog({
     }
   }, [open]);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="room-settings-title"
+    <AtelierModalBackdrop
+      open={open}
+      onClose={onClose}
+      ariaLabel="Cài đặt phòng"
+      panelClassName="relative z-10 w-full max-w-[440px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl"
     >
-      <div
-        onClick={onClose}
-        className="fixed inset-0 bg-ink/40 backdrop-blur-[2px]"
-        aria-hidden="true"
-      />
-      <div className="relative z-10 w-full max-w-[440px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl">
         <div className="mb-4 flex items-start justify-between gap-3">
           <h2 id="room-settings-title" className="m-0 font-serif text-xl text-ink">
             Cài đặt phòng
@@ -732,7 +727,6 @@ export function RoomSettingsDialog({
             )}
           </div>
         )}
-      </div>
-    </div>
+    </AtelierModalBackdrop>
   );
 }

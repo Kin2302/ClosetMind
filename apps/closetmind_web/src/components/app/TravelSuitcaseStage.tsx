@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useReducedMotion } from 'motion/react';
+import { AtelierScanBeam, ShimmerCta } from '../motion/AtelierMotion';
 import {
   CalendarDays,
   CheckSquare,
@@ -95,15 +96,11 @@ function Suitcase2DFallback({
   if (mode === 'generating') {
     return (
       <div className="flex h-full min-h-[420px] flex-col items-center justify-center p-8 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-3xl border border-terra/30 bg-terra-wash text-terra-ink shadow-xs">
-          <Loader2 className="h-7 w-7 animate-spin" aria-hidden="true" />
-        </div>
-        <h2 className="mt-4 mb-1 font-serif text-2xl font-medium text-ink">
-          AI Agent đang thiết kế Vali {generatingDestination || 'du lịch'}…
-        </h2>
-        <p className="m-0 max-w-md text-sm text-umber">
-          Đang tra cứu bối cảnh địa danh, dự báo thời tiết thực tế và lọc tủ đồ theo concept bạn chọn.
-        </p>
+        <AtelierScanBeam
+          variant="card"
+          label={`AI đang thiết kế Vali ${generatingDestination || 'du lịch'}…`}
+          className="w-full max-w-md text-left"
+        />
       </div>
     );
   }
@@ -550,14 +547,13 @@ export function TravelSuitcaseStage({
         {/* Empty-state Bottom CTA Overlay (WebGL mode) */}
         {show3D && mode === 'empty' && (
           <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-4">
-            <button
-              type="button"
+            <ShimmerCta
               onClick={onOpenConfig}
-              className="pointer-events-auto btn-primary shadow-md"
+              className="pointer-events-auto shadow-md"
             >
               <Compass className="h-4 w-4" aria-hidden="true" />
               <span>Mở vali xếp chuyến đi</span>
-            </button>
+            </ShimmerCta>
           </div>
         )}
       </div>

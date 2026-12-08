@@ -2,6 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  AtelierModalBackdrop,
+  AtelierScanBeam,
+  BurstReactionButton,
+  CollapsiblePanel,
+  Magnetic,
+  ShimmerCta,
+  TiltSpotlightCard,
+} from '../components/motion/AtelierMotion';
+import {
   Check,
   Heart,
   LayoutGrid,
@@ -81,8 +90,9 @@ function GarmentCard({
           ? undefined
           : { duration: 0.28, delay: Math.min(index * 0.03, 0.24), ease: [0.22, 1, 0.36, 1] }
       }
-      className="group flex flex-col overflow-hidden rounded-2xl border border-sand bg-surface transition-all duration-150 hover:-translate-y-0.5 hover:border-terra/40 hover:shadow-sm"
+      className="group flex flex-col overflow-hidden rounded-2xl border border-sand bg-surface transition-[border-color,box-shadow] duration-150 hover:border-terra/40 hover:shadow-sm"
     >
+      <TiltSpotlightCard className="flex flex-1 flex-col">
       <div className="relative aspect-[3/4] w-full overflow-hidden bg-stone">
         <button
           type="button"
@@ -111,13 +121,13 @@ function GarmentCard({
           </span>
         )}
 
-        <button
-          type="button"
+        <BurstReactionButton
+          active={item.isFavorite}
           onClick={() => onToggleFavorite(item)}
           disabled={favoriteBusy}
-          aria-label={item.isFavorite ? `Bỏ yêu thích ${item.name}` : `Yêu thích ${item.name}`}
-          aria-pressed={item.isFavorite}
-          className={`absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 ${
+          ariaLabel={item.isFavorite ? `Bỏ yêu thích ${item.name}` : `Yêu thích ${item.name}`}
+          ariaPressed={item.isFavorite}
+          className={`absolute right-3 top-3 z-20 flex h-11 w-11 items-center justify-center rounded-full border transition-colors disabled:opacity-60 ${
             item.isFavorite
               ? 'border-terra/30 bg-terra-wash text-terra-ink'
               : 'border-sand bg-surface/90 text-umber hover:text-ink'
@@ -127,7 +137,7 @@ function GarmentCard({
             className={`h-4 w-4 ${item.isFavorite ? 'fill-current' : ''}`}
             aria-hidden="true"
           />
-        </button>
+        </BurstReactionButton>
       </div>
 
       <button
@@ -140,6 +150,7 @@ function GarmentCard({
           {categoryLabel(item.category)} · Mặc {item.wearCount} lần
         </p>
       </button>
+      </TiltSpotlightCard>
     </motion.article>
   );
 }
@@ -789,14 +800,12 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
                 <span>Đồ mẫu</span>
               </button>
 
-              <button
-                type="button"
-                onClick={openCreateDrawer}
-                className="btn-primary !min-h-[44px] !px-4 text-sm"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Thêm món</span>
-              </button>
+              <Magnetic>
+                <ShimmerCta onClick={openCreateDrawer} className="!px-4">
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Thêm món</span>
+                </ShimmerCta>
+              </Magnetic>
             </div>
           </div>
         </div>
@@ -822,9 +831,13 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
         )}
 
         {loading ? (
-          <div className="mx-auto flex flex-col items-center py-8">
+          <div className="mx-auto flex max-w-md flex-col items-center py-8">
             <h1 className="sr-only">Tủ đồ của {greetingName}</h1>
-            <div className="aspect-[3/4] w-[252px] animate-pulse rounded-2xl border border-sand bg-stone sm:w-[300px] lg:w-[324px]" />
+            <AtelierScanBeam
+              variant="card"
+              label="Đang sắp xếp sào treo đồ của bạn…"
+              className="w-full"
+            />
           </div>
         ) : items.length === 0 ? (
           <div className="mx-auto max-w-xl space-y-6 rounded-2xl border border-sand bg-surface p-8 text-center sm:p-12">
@@ -971,123 +984,115 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
         onSubmit={handleEditorSubmit}
       />
 
-      {samplePickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Chọn bộ tủ đồ mẫu"
-        >
-          <div
-            onClick={() => !mutatingSample && setSamplePickerOpen(false)}
-            className="fixed inset-0 bg-ink/45 backdrop-blur-[2px]"
-            aria-hidden="true"
-          />
-          <div className="relative z-10 w-full max-w-[520px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl">
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <p className="m-0 text-xs font-semibold uppercase tracking-[0.12em] text-terra-ink">
-                  Trải nghiệm nhanh
-                </p>
-                <h2 className="m-0 mt-1 font-serif text-2xl text-ink">Chọn bộ tủ đồ mẫu</h2>
-              </div>
+      <AtelierModalBackdrop
+        open={samplePickerOpen}
+        onClose={() => !mutatingSample && setSamplePickerOpen(false)}
+        ariaLabel="Chọn bộ tủ đồ mẫu"
+        panelClassName="relative z-10 w-full max-w-[520px] rounded-3xl border border-sand bg-alabaster p-6 text-ink shadow-2xl"
+      >
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <div>
+            <p className="m-0 text-xs font-semibold uppercase tracking-[0.12em] text-terra-ink">
+              Trải nghiệm nhanh
+            </p>
+            <h2 className="m-0 mt-1 font-serif text-2xl text-ink">Chọn bộ tủ đồ mẫu</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSamplePickerOpen(false)}
+            disabled={mutatingSample}
+            aria-label="Đóng hộp thoại chọn bộ mẫu"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-sand bg-surface text-ink hover:bg-stone cursor-pointer disabled:opacity-50"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <p className="m-0 mb-4 text-sm leading-relaxed text-umber">
+          Đổi bộ mẫu chỉ thay thế các món gắn nhãn <strong>Mẫu</strong>, giữ nguyên toàn bộ đồ cá nhân của bạn.
+        </p>
+
+        <div className="space-y-2.5">
+          {SAMPLE_PACK_OPTIONS.map((pack) => {
+            const isCurrent = loadedSamplePack === pack.id;
+            return (
+              <button
+                key={pack.id}
+                type="button"
+                disabled={mutatingSample}
+                onClick={() => void handleSeedSamples(pack.id)}
+                className={`flex w-full items-start justify-between gap-3 rounded-2xl border p-4 text-left transition-colors active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
+                  isCurrent
+                    ? 'border-espresso bg-surface ring-1 ring-espresso shadow-xs'
+                    : 'border-sand bg-surface hover:border-terra-ink hover:bg-stone/50'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-serif text-lg font-medium text-ink">
+                      {pack.label}
+                    </span>
+                    <span className="rounded-full border border-sand bg-stone px-2.5 py-0.5 text-xs font-semibold text-ink tabular-nums">
+                      {pack.count} món
+                    </span>
+                    {isCurrent && (
+                      <span className="rounded-full bg-terra-wash px-2.5 py-0.5 text-xs font-semibold text-terra-ink">
+                        Đang dùng
+                      </span>
+                    )}
+                  </div>
+                  <p className="m-0 mt-1 text-xs leading-relaxed text-umber">
+                    {pack.summary}
+                  </p>
+                </div>
+                {mutatingSample ? (
+                  <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin text-terra-ink" aria-hidden="true" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {hasSampleItems && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-sand pt-4">
+            {!confirmClearSample && (
               <button
                 type="button"
-                onClick={() => setSamplePickerOpen(false)}
+                onClick={() => setConfirmClearSample(true)}
                 disabled={mutatingSample}
-                aria-label="Đóng hộp thoại chọn bộ mẫu"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-sand bg-surface text-ink hover:bg-stone cursor-pointer disabled:opacity-50"
+                className="btn-ghost !min-h-[44px] !px-3 text-sm text-danger hover:bg-danger-bg hover:text-danger"
               >
-                <X className="h-5 w-5" aria-hidden="true" />
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <span>Xóa toàn bộ đồ mẫu</span>
               </button>
-            </div>
-
-            <p className="m-0 mb-4 text-sm leading-relaxed text-umber">
-              Đổi bộ mẫu chỉ thay thế các món gắn nhãn <strong>Mẫu</strong>, giữ nguyên toàn bộ đồ cá nhân của bạn.
-            </p>
-
-            <div className="space-y-2.5">
-              {SAMPLE_PACK_OPTIONS.map((pack) => {
-                const isCurrent = loadedSamplePack === pack.id;
-                return (
-                  <button
-                    key={pack.id}
-                    type="button"
-                    disabled={mutatingSample}
-                    onClick={() => void handleSeedSamples(pack.id)}
-                    className={`flex w-full items-start justify-between gap-3 rounded-2xl border p-4 text-left transition-colors cursor-pointer disabled:opacity-60 ${
-                      isCurrent
-                        ? 'border-espresso bg-surface ring-1 ring-espresso shadow-xs'
-                        : 'border-sand bg-surface hover:border-terra-ink hover:bg-stone/50'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-serif text-lg font-medium text-ink">
-                          {pack.label}
-                        </span>
-                        <span className="rounded-full border border-sand bg-stone px-2.5 py-0.5 text-xs font-semibold text-ink tabular-nums">
-                          {pack.count} món
-                        </span>
-                        {isCurrent && (
-                          <span className="rounded-full bg-terra-wash px-2.5 py-0.5 text-xs font-semibold text-terra-ink">
-                            Đang dùng
-                          </span>
-                        )}
-                      </div>
-                      <p className="m-0 mt-1 text-xs leading-relaxed text-umber">
-                        {pack.summary}
-                      </p>
-                    </div>
-                    {mutatingSample ? (
-                      <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin text-terra-ink" aria-hidden="true" />
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-
-            {hasSampleItems && (
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-sand pt-4">
-                {!confirmClearSample ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearSample(true)}
-                    disabled={mutatingSample}
-                    className="btn-ghost !min-h-[44px] !px-3 text-sm text-danger hover:bg-danger-bg hover:text-danger"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    <span>Xóa toàn bộ đồ mẫu</span>
-                  </button>
-                ) : (
-                  <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-danger/25 bg-danger-bg px-4 py-2.5">
-                    <span className="text-xs font-medium text-danger">
-                      Xóa hết các món gắn nhãn Mẫu?
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearSample(false)}
-                        className="min-h-[40px] rounded-full px-3 text-xs font-medium text-ink hover:bg-surface cursor-pointer"
-                      >
-                        Hủy
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleClearSamples()}
-                        disabled={mutatingSample}
-                        className="min-h-[40px] rounded-full bg-danger px-4 text-xs font-semibold text-surface cursor-pointer disabled:opacity-60"
-                      >
-                        {mutatingSample ? 'Đang xóa…' : 'Xác nhận xóa'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
             )}
+            <CollapsiblePanel open={confirmClearSample} className="w-full">
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-danger/25 bg-danger-bg px-4 py-2.5">
+                <span className="text-xs font-medium text-danger">
+                  Xóa hết các món gắn nhãn Mẫu?
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearSample(false)}
+                    className="min-h-[40px] rounded-full px-3 text-xs font-medium text-ink hover:bg-surface cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleClearSamples()}
+                    disabled={mutatingSample}
+                    className="min-h-[40px] rounded-full bg-danger px-4 text-xs font-semibold text-surface cursor-pointer disabled:opacity-60"
+                  >
+                    {mutatingSample ? 'Đang xóa…' : 'Xác nhận xóa'}
+                  </button>
+                </div>
+              </div>
+            </CollapsiblePanel>
           </div>
-        </div>
-      )}
+        )}
+      </AtelierModalBackdrop>
 
       <AnimatePresence>
         {statusToast && (

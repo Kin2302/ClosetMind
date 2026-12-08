@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  AtelierScanBeam,
+  Magnetic,
+  ShimmerCta,
+} from '../components/motion/AtelierMotion';
+import {
   AlertCircle,
   CalendarDays,
   Check,
@@ -1167,15 +1172,27 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
                   <span>Mở phòng chung</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setConfigOpen(true)}
-                disabled={isGenerating}
-                className={activePlan ? 'btn-secondary' : 'btn-primary'}
-              >
-                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                <span>Tùy chỉnh & Tạo lịch</span>
-              </button>
+              {activePlan ? (
+                <button
+                  type="button"
+                  onClick={() => setConfigOpen(true)}
+                  disabled={isGenerating}
+                  className="btn-secondary"
+                >
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                  <span>Tùy chỉnh &amp; Tạo lịch</span>
+                </button>
+              ) : (
+                <Magnetic>
+                  <ShimmerCta
+                    onClick={() => setConfigOpen(true)}
+                    disabled={isGenerating}
+                  >
+                    <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                    <span>Tùy chỉnh &amp; Tạo lịch</span>
+                  </ShimmerCta>
+                </Magnetic>
+              )}
             </>
           ) : null}
         </div>
@@ -1261,12 +1278,10 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
       {/* Main Content States */}
       {loading ? (
         <div className="space-y-4" aria-busy="true" aria-label="Đang tải lịch tuần">
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-7">
-            {Array.from({ length: 7 }).map((_, i) => (
-              <div key={i} className="h-16 animate-pulse rounded-2xl bg-stone" />
-            ))}
-          </div>
-          <div className="h-[460px] animate-pulse rounded-3xl bg-stone" />
+          <AtelierScanBeam
+            variant="card"
+            label="Đang mở lịch phối đồ của bạn…"
+          />
         </div>
       ) : (
         <AnimatePresence mode="wait" initial={false}>
@@ -1393,15 +1408,11 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           </>
         )
       ) : isGenerating ? (
-        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-3xl border border-sand bg-surface p-8 text-center">
-          <Loader2 className="h-8 w-8 animate-spin text-terra-ink" aria-hidden="true" />
-          <h2 className="mt-4 mb-1 font-serif text-2xl font-medium text-ink">
-            Stylist AI đang xếp lịch tuần cho bạn…
-          </h2>
-          <p className="m-0 max-w-md text-sm text-umber">
-            Đang đối chiếu thời tiết {cityLabel(memory.cityId)}, tránh lặp món chính giữa các ngày liền kề và giữ đúng gu bạn đã chọn.
-          </p>
-        </div>
+        <AtelierScanBeam
+          variant="card"
+          label={`Stylist AI đang xếp lịch tuần theo thời tiết ${cityLabel(memory.cityId)}…`}
+          className="min-h-[260px] p-8"
+        />
       ) : !wardrobeReady ? (
         <div className="flex min-h-[360px] flex-col items-center justify-center rounded-3xl border border-sand bg-surface p-8 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-full bg-terra-wash text-terra-ink">
@@ -1448,14 +1459,12 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           <p className="m-0 max-w-md text-sm text-umber">
             Chọn số ngày từ 3 đến 7 ngày, thành phố thời tiết và gu ăn mặc để Stylist AI chuẩn bị sẵn trang phục mỗi sáng cho bạn.
           </p>
-          <button
-            type="button"
-            onClick={() => setConfigOpen(true)}
-            className="btn-primary mt-6"
-          >
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-            <span>Tạo lịch phối tuần đầu tiên</span>
-          </button>
+          <Magnetic className="mt-6">
+            <ShimmerCta onClick={() => setConfigOpen(true)}>
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>Tạo lịch phối tuần đầu tiên</span>
+            </ShimmerCta>
+          </Magnetic>
         </div>
       ) : (
         <div className="space-y-5">
@@ -1476,13 +1485,25 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
                   role="tab"
                   aria-selected={selected}
                   onClick={() => handleSelectDay(idx)}
-                  className={`flex min-h-[64px] min-w-[92px] shrink-0 flex-col justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-all cursor-pointer lg:min-w-0 ${
+                  className={`relative flex min-h-[64px] min-w-[92px] shrink-0 flex-col justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer active:scale-[0.97] lg:min-w-0 ${
                     selected
-                      ? 'border-espresso bg-espresso text-alabaster shadow-xs'
+                      ? 'border-espresso text-alabaster'
                       : 'border-sand bg-surface text-ink hover:border-terra/50 hover:bg-stone/50'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-1.5">
+                  {selected && (
+                    <motion.span
+                      layoutId="planner-day-strip-pill"
+                      transition={
+                        prefersReduced
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 420, damping: 32 }
+                      }
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-2xl bg-espresso shadow-xs"
+                    />
+                  )}
+                  <div className="relative z-10 flex w-full items-center justify-between gap-1.5">
                     <span className="text-xs font-semibold tracking-wide">
                       {label.shortWeekday}
                     </span>
@@ -1497,7 +1518,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
                       </span>
                     )}
                   </div>
-                  <div className="flex w-full items-baseline justify-between gap-2 tabular-nums">
+                  <div className="relative z-10 flex w-full items-baseline justify-between gap-2 tabular-nums">
                     <span
                       className={`text-xs ${
                         selected ? 'text-alabaster/80' : 'text-umber'

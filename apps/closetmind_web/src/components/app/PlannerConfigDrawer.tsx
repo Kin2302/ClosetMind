@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { CollapsiblePanel, ShimmerCta } from '../motion/AtelierMotion';
 import { ChevronDown, Heart, Loader2, Search, Sparkles, X } from 'lucide-react';
 import type { GarmentItem } from '../../data/sampleGarments';
 import { colorLabel, colorSwatch, OCCASION_LABELS } from '../../data/wardrobeCatalog';
@@ -154,21 +155,36 @@ export function PlannerConfigDrawer({
               <div>
                 <p className="mt-0 mb-2 text-sm font-medium text-ink">Số ngày cần phối</p>
                 <div className="flex flex-wrap gap-2">
-                  {[3, 4, 5, 6, 7].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => onDayCountChange(n)}
-                      aria-pressed={dayCount === n}
-                      className={`min-h-[44px] rounded-full border px-4 text-sm font-medium transition-colors cursor-pointer ${
-                        dayCount === n
-                          ? 'border-espresso bg-espresso text-alabaster'
-                          : 'border-sand bg-surface text-umber hover:text-ink'
-                      }`}
-                    >
-                      {n} ngày
-                    </button>
-                  ))}
+                  {[3, 4, 5, 6, 7].map((n) => {
+                    const selected = dayCount === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => onDayCountChange(n)}
+                        aria-pressed={selected}
+                        className={`relative min-h-[44px] rounded-full border px-4 text-sm font-medium transition-colors cursor-pointer active:scale-[0.97] ${
+                          selected
+                            ? 'border-espresso text-alabaster'
+                            : 'border-sand bg-surface text-umber hover:text-ink'
+                        }`}
+                      >
+                        {selected && (
+                          <motion.span
+                            layoutId="planner-config-days-pill"
+                            transition={
+                              prefersReduced
+                                ? { duration: 0 }
+                                : { type: 'spring', stiffness: 420, damping: 32 }
+                            }
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-full bg-espresso"
+                          />
+                        )}
+                        <span className="relative z-10">{n} ngày</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -230,13 +246,25 @@ export function PlannerConfigDrawer({
                           type="button"
                           onClick={() => onSelectGenderPreference(key)}
                           aria-pressed={active}
-                          className={`min-h-[44px] rounded-full border px-4 text-sm font-medium transition-colors cursor-pointer ${
+                          className={`relative min-h-[44px] rounded-full border px-4 text-sm font-medium transition-colors cursor-pointer active:scale-[0.97] ${
                             active
-                              ? 'border-espresso bg-espresso text-alabaster'
+                              ? 'border-espresso text-alabaster'
                               : 'border-sand bg-surface text-umber hover:text-ink'
                           }`}
                         >
-                          {GENDER_PREFERENCE_LABELS[key]}
+                          {active && (
+                            <motion.span
+                              layoutId="planner-config-gender-pill"
+                              transition={
+                                prefersReduced
+                                  ? { duration: 0 }
+                                  : { type: 'spring', stiffness: 420, damping: 32 }
+                              }
+                              aria-hidden="true"
+                              className="absolute inset-0 rounded-full bg-espresso"
+                            />
+                          )}
+                          <span className="relative z-10">{GENDER_PREFERENCE_LABELS[key]}</span>
                         </button>
                       );
                     })}
@@ -306,7 +334,7 @@ export function PlannerConfigDrawer({
                     />
                   </button>
 
-                  {perDayExpanded && (
+                  <CollapsiblePanel open={perDayExpanded}>
                     <div className="space-y-3 border-t border-sand px-4 py-4">
                       {Array.from({ length: dayCount }, (_, i) => {
                         const d = new Date();
@@ -367,7 +395,7 @@ export function PlannerConfigDrawer({
                         );
                       })}
                     </div>
-                  )}
+                  </CollapsiblePanel>
                 </div>
               )}
 
@@ -388,7 +416,7 @@ export function PlannerConfigDrawer({
                   />
                 </button>
 
-                {memoryExpanded && (
+                <CollapsiblePanel open={memoryExpanded}>
                   <div className="space-y-5 border-t border-sand px-4 py-4">
                     {/* Preferred Colors */}
                     <div>
@@ -527,7 +555,7 @@ export function PlannerConfigDrawer({
                       )}
                     </div>
                   </div>
-                )}
+                </CollapsiblePanel>
               </div>
             </div>
 
@@ -538,11 +566,10 @@ export function PlannerConfigDrawer({
                   Tủ đồ cần ít nhất Áo + Quần/Chân váy (hoặc Váy liền + Giày) để tạo lịch.
                 </p>
               )}
-              <button
-                type="button"
+              <ShimmerCta
                 onClick={onGenerate}
                 disabled={isGenerating || !canMakeOutfit}
-                className="btn-primary w-full !min-h-[48px]"
+                className="w-full !min-h-[48px]"
               >
                 {isGenerating ? (
                   <>
@@ -555,7 +582,7 @@ export function PlannerConfigDrawer({
                     <span>Nhờ AI phối lịch mới</span>
                   </>
                 )}
-              </button>
+              </ShimmerCta>
             </div>
           </motion.div>
         </div>
