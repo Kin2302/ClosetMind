@@ -58,7 +58,7 @@ internal static class M2bChecks
             req2["location"]!["longitude"] = 106.701;
             using var res2 = await client.PostAsJsonAsync("/api/weekly-outfits", req2);
             Expect(res2.StatusCode == HttpStatusCode.OK, "Cached weather request failed");
-            Expect(weatherCalls == 1 && groqCalls == 2, $"Weather cache missed (weatherCalls={weatherCalls}, groqCalls={groqCalls})");
+            Expect(weatherCalls == 1 && groqCalls == 4, $"Weather cache missed (weatherCalls={weatherCalls}, groqCalls={groqCalls})");
         }));
 
         foreach (var failure in new[] { "503", "timeout", "bad-json" })
@@ -417,7 +417,7 @@ internal static class M2bChecks
             Expect(outDays[0].GetProperty("styleBadges").GetArrayLength() == 3, "Excess styleBadges were not clamped to 3");
             Expect(outDays[2].GetProperty("itemIds").EnumerateArray().Select(x => x.GetString()).SequenceEqual(["v1", "g1"]),
                 "Day 3 was not repaired to valid dress+shoes");
-            Expect(groqCalls == 2, $"Expected 2 Groq calls (initial + 1 repair), got {groqCalls}");
+            Expect(groqCalls == 3, $"Expected 3 Groq calls (initial + 1 repair + Round 2 critique), got {groqCalls}");
         }));
 
         tests.Add(("m2b weekly falls back to MET Norway when Open-Meteo returns 429", async () =>
@@ -542,7 +542,7 @@ internal static class M2bChecks
                         }));
                     }
 
-                    repairPayload = raw;
+                    if (groqCalls == 2) repairPayload = raw;
                     return Task.FromResult(Samples.GroqContent(new
                     {
                         days = new[]
@@ -558,7 +558,7 @@ internal static class M2bChecks
             var reqBody = MixedGenderWeeklyRequest(noteDay1: "đồ cho nam", noteDay2: null, noteDay3: "đồ cho nam");
             using var response = await client.PostAsJsonAsync("/api/weekly-outfits", reqBody);
             Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200 after repair, got {response.StatusCode}");
-            Expect(groqCalls == 2, $"Expected 2 Groq calls (initial + repair), got {groqCalls}");
+            Expect(groqCalls == 4, $"Expected 4 Groq calls (initial + repair + Round 2 critique fallback), got {groqCalls}");
             Expect(repairPayload is not null && !repairPayload.Contains("sample_dress_olive_midi", StringComparison.Ordinal), "Repair enum still included women items");
             Expect(repairPayload!.Contains("genderConstraint", StringComparison.Ordinal), "Repair prompt missing genderConstraint");
 
@@ -728,6 +728,168 @@ internal static class M2bChecks
             var days = body.RootElement.GetProperty("days");
             Expect(days[0].GetProperty("explanation").GetString()!.Contains("thứ Hai", StringComparison.Ordinal), "Day 1 weekday was swapped");
             Expect(days[2].GetProperty("explanation").GetString()!.Contains("thứ Tư", StringComparison.Ordinal), "Day 3 weekday was swapped");
+        }));
+
+        tests.Add(("m2b weekly Round 2 critique improves plan and fails safe to Round 1 on critique 502", async () =>
+        {
+            using var app1 = new ApiFactory
+            {
+                CritiqueProviderOrder = ["groq", "gemini"]
+            };
+            var round = 0;
+            app1.Reply = (_, _) =>
+            {
+                round++;
+                if (round == 1)
+                {
+                    return Task.FromResult(Samples.GroqContent(new
+                    {
+                        days = new[]
+                        {
+                            new { date = "2026-11-23", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tông trung tính" } },
+                            new { date = "2026-11-24", itemIds = new[] { "a2", "q2", "g1" }, explanation = "Áo xanh phối quần be và giày trắng.", styleBadges = new[] { "Tối giản" } },
+                            new { date = "2026-11-25", itemIds = new[] { "a3", "q3", "g1" }, explanation = "Áo xám phối quần đen và giày trắng.", styleBadges = new[] { "Tông trung tính" } }
+                        }
+                    }));
+                }
+                return Task.FromResult(Samples.GroqContent(new
+                {
+                    critiqueSummary = "Nâng cấp ngày 1 dùng quần q2 cân bằng hơn.",
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "a1", "q2", "g1" }, explanation = "Áo trắng phối quần be và giày trắng tinh tế.", styleBadges = new[] { "Cân bằng phom" } },
+                        new { date = "2026-11-24", itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo xanh phối quần đen và giày trắng gọn gàng.", styleBadges = new[] { "Tông trung tính" } },
+                        new { date = "2026-11-25", itemIds = new[] { "a3", "q3", "g1" }, explanation = "Áo xám phối quần đen và giày trắng tối giản.", styleBadges = new[] { "Tối giản" } }
+                    }
+                }));
+            };
+            using var client1 = app1.CreateClient();
+            using var res1 = await client1.PostAsJsonAsync("/api/weekly-outfits", WeeklyRequest(withLocation: false));
+            Expect(res1.StatusCode == HttpStatusCode.OK, "Expected 200 when Round 2 succeeds");
+            var body1 = await res1.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(body1.GetProperty("days")[0].GetProperty("itemIds")[1].GetString() == "q2", "Round 2 refinement was not adopted");
+
+            // Fail-safe: Round 2 returns 502 -> still returns Round 1 valid draft!
+            using var app2 = new ApiFactory { CritiqueProviderOrder = ["gemini"] };
+            app2.Reply = (message, _) =>
+            {
+                if (message.RequestUri!.Host == "generativelanguage.googleapis.com")
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway));
+                return Task.FromResult(Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tông trung tính" } },
+                        new { date = "2026-11-24", itemIds = new[] { "a2", "q2", "g1" }, explanation = "Áo xanh phối quần be và giày trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = "2026-11-25", itemIds = new[] { "a3", "q3", "g1" }, explanation = "Áo xám phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } }
+                    }
+                }));
+            };
+            using var client2 = app2.CreateClient();
+            using var res2 = await client2.PostAsJsonAsync("/api/weekly-outfits", WeeklyRequest(withLocation: false));
+            Expect(res2.StatusCode == HttpStatusCode.OK, $"Expected 200 fail-safe when Round 2 fails, got {res2.StatusCode}");
+            var body2 = await res2.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(body2.GetProperty("days")[0].GetProperty("itemIds")[1].GetString() == "q1", "Fail-safe did not preserve Round 1 draft");
+        }));
+
+        tests.Add(("m2b weekly parses deep weather (apparentTemp, wind, uv), honors genderPreference and day anchorItemIds", async () =>
+        {
+            using var app = new ApiFactory { EnableSecondPassReview = false };
+            string? capturedUserContent = null;
+            app.Reply = async (message, ct) =>
+            {
+                if (message.RequestUri!.Host == "api.open-meteo.com")
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new
+                        {
+                            daily = new
+                            {
+                                time = new[] { "2026-11-23", "2026-11-24", "2026-11-25" },
+                                weather_code = new[] { 0, 61, 3 },
+                                temperature_2m_min = new[] { 24.0, 22.0, 23.0 },
+                                temperature_2m_max = new[] { 33.0, 28.0, 30.0 },
+                                precipitation_probability_max = new[] { 5, 70, 20 },
+                                apparent_temperature_min = new[] { 25.0, 22.5, 23.5 },
+                                apparent_temperature_max = new[] { 36.0, 29.0, 32.0 },
+                                wind_speed_10m_max = new[] { 12.4, 28.6, 15.0 },
+                                uv_index_max = new[] { 9.5, 4.0, 6.5 }
+                            }
+                        })
+                    };
+                }
+                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                capturedUserContent = payload.GetProperty("messages")[1].GetProperty("content").GetString();
+                return Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "sample_m_top_oxford_white", "sample_pants_black_trousers", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi Oxford trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tông trung tính" } },
+                        new { date = "2026-11-24", itemIds = new[] { "sample_top_navy_polo", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" }, explanation = "Áo polo xanh navy phối quần kaki be và giày sneaker trắng.", styleBadges = new[] { "Hợp trời mưa" } },
+                        new { date = "2026-11-25", itemIds = new[] { "sample_m_top_oxford_white", "sample_pants_beige_chinos", "sample_shoes_white_sneakers" }, explanation = "Áo sơ mi Oxford trắng phối quần kaki be và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
+                    }
+                });
+            };
+
+            var req = MixedGenderWeeklyRequest(noteDay1: null, noteDay2: null, noteDay3: null);
+            req["styleMemory"] = JsonSerializer.SerializeToNode(new { genderPreference = "men" });
+            req["days"]![0]!["occasion"] = "date";
+            req["days"]![0]!["anchorItemIds"] = JsonSerializer.SerializeToNode(new[] { "sample_m_top_oxford_white" });
+            req["location"] = JsonSerializer.SerializeToNode(new { latitude = 10.77, longitude = 106.70 });
+
+            using var client = app.CreateClient();
+            using var res = await client.PostAsJsonAsync("/api/weekly-outfits", req);
+            Expect(res.StatusCode == HttpStatusCode.OK, $"Expected 200, got {res.StatusCode}: {await res.Content.ReadAsStringAsync()}");
+            Expect(capturedUserContent is not null && !capturedUserContent.Contains("sample_dress_olive_midi"), "GenderPreference=men did not filter women items");
+            var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+            var w0 = body.GetProperty("days")[0].GetProperty("weather");
+            Expect(w0.GetProperty("uvIndexMax").GetDouble() == 9.5 && w0.GetProperty("windSpeedMaxKmh").GetDouble() == 12.4, "Deep weather fields missing from response");
+        }));
+
+        tests.Add(("m2b weekly women filter does not false-positive on Vietnamese 'màu men sứ'", async () =>
+        {
+            using var app = new ApiFactory { EnableSecondPassReview = false };
+            string? capturedUser = null;
+            app.Reply = async (message, ct) =>
+            {
+                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                capturedUser = payload.GetProperty("messages")[1].GetProperty("content").GetString();
+                return Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = "2026-11-23", itemIds = new[] { "w_men_su", "q_w", "g_w" }, explanation = "Áo sơ mi màu men sứ phối chân váy và giày trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = "2026-11-24", itemIds = new[] { "w_blouse", "q_w", "g_w" }, explanation = "Áo blouse phối chân váy và giày trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = "2026-11-25", itemIds = new[] { "w_men_su", "q_w", "g_w" }, explanation = "Áo sơ mi màu men sứ phối chân váy và giày trắng.", styleBadges = new[] { "Tối giản" } }
+                    }
+                });
+            };
+
+            var req = new
+            {
+                stylePreset = "minimalist",
+                styleMemory = new { genderPreference = "women" },
+                days = new[]
+                {
+                    new { date = "2026-11-23", occasion = "work" },
+                    new { date = "2026-11-24", occasion = "casual" },
+                    new { date = "2026-11-25", occasion = "work" }
+                },
+                items = new[]
+                {
+                    new { itemId = "w_men_su", name = "Áo sơ mi màu men sứ", category = "top", colors = new[] { "white" } },
+                    new { itemId = "w_blouse", name = "Áo blouse nữ", category = "top", colors = new[] { "pink" } },
+                    new { itemId = "q_w", name = "Chân váy midi", category = "skirt", colors = new[] { "black" } },
+                    new { itemId = "g_w", name = "Giày trắng", category = "shoes", colors = new[] { "white" } }
+                }
+            };
+
+            using var client = app.CreateClient();
+            using var res = await client.PostAsJsonAsync("/api/weekly-outfits", req);
+            Expect(res.StatusCode == HttpStatusCode.OK, $"Expected 200, got {res.StatusCode}");
+            Expect(capturedUser is not null && capturedUser.Contains("w_men_su", StringComparison.Ordinal),
+                "Item 'Áo sơ mi màu men sứ' was falsely filtered out by men regex");
         }));
     }
 

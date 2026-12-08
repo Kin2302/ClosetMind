@@ -15,5 +15,7 @@ public interface IDestinationSearchProvider
         WeeklyLocation? providedLocation,
         string[] concepts,
         string? userNeeds,
-        CancellationToken ct);
+        CancellationToken ct,
+        DateOnly? tripStartDate = null,
+        DateOnly? tripEndDate = null);
 }

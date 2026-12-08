@@ -4,7 +4,7 @@ namespace ClosetMind.Application.Models;
 
 public sealed class OutfitSuggestionRequest : IValidatableObject
 {
-    [Required, RegularExpression("^(study|work|casual)$")]
+    [Required, RegularExpression("^(study|work|casual|date|formal_event|active|cultural)$")]
     public string Occasion { get; init; } = "";
 
     [StringLength(500)]
@@ -15,6 +15,11 @@ public sealed class OutfitSuggestionRequest : IValidatableObject
 
     [RegularExpression("^(auto|minimalist|smart_casual|korean_soft|streetwear|old_money)$")]
     public string? StylePreset { get; init; }
+
+    public WeeklyLocation? Location { get; init; }
+
+    [MaxLength(2)]
+    public string[]? AnchorItemIds { get; init; }
 
     public StyleMemory? StyleMemory { get; init; }
 
@@ -37,6 +42,22 @@ public sealed class OutfitSuggestionRequest : IValidatableObject
             yield return new("Mã món phải khác nhau.", [nameof(Items)]);
             yield break;
         }
+
+        if (AnchorItemIds is { Length: > 0 })
+        {
+            if (AnchorItemIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128) ||
+                AnchorItemIds.Distinct(StringComparer.Ordinal).Count() != AnchorItemIds.Length)
+            {
+                yield return new("Danh sách món ghim không hợp lệ hoặc bị trùng.", [nameof(AnchorItemIds)]);
+            }
+            else
+            {
+                var validIds = Items.Where(i => i.Category != "unknown").Select(i => i.ItemId).ToHashSet(StringComparer.Ordinal);
+                if (AnchorItemIds.Any(id => !validIds.Contains(id)))
+                    yield return new("Món ghim không tồn tại trong tủ hoặc chưa rõ nhóm đồ.", [nameof(AnchorItemIds)]);
+            }
+        }
+
         if (ExcludedOutfits is null || ExcludedOutfits.Count > 30) yield break;
 
         var selections = new List<HashSet<string>>();
@@ -105,15 +126,22 @@ public sealed class OutfitItem : IValidatableObject
     [Required, MaxLength(5)]
     public List<string> StyleTags { get; init; } = [];
 
-    [Required, MaxLength(3)]
+    [Required, MaxLength(7)]
     public List<string> Occasions { get; init; } = [];
+
+    public bool? IsFavorite { get; init; }
+
+    [Range(0, 100000)]
+    public int? WearCount { get; init; }
+
+    public DateTimeOffset? LastWornAt { get; init; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext context)
     {
         string[] colors = ["black", "white", "gray", "beige", "brown", "red", "orange", "yellow", "green", "blue", "purple", "pink", "other"];
         if (Colors is not null && Colors.Any(color => !colors.Contains(color)))
             yield return new("Mã màu không hợp lệ.", [nameof(Colors)]);
-        if (Occasions is not null && Occasions.Any(value => value is not ("study" or "work" or "casual")))
+        if (Occasions is not null && Occasions.Any(value => value is not ("study" or "work" or "casual" or "date" or "formal_event" or "active" or "cultural")))
             yield return new("Mã dịp mặc không hợp lệ.", [nameof(Occasions)]);
         if (Details is not null && Details.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 60))
             yield return new("Chi tiết cần có nội dung, tối đa 60 ký tự.", [nameof(Details)]);
@@ -141,6 +169,9 @@ public sealed class StyleMemory : IValidatableObject
 
     [MaxLength(20)]
     public List<string> AvoidedItemIds { get; init; } = [];
+
+    [RegularExpression("^(any|men|women)$")]
+    public string? GenderPreference { get; init; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext context)
     {

@@ -45,9 +45,15 @@ public sealed class ClosetMindChatClient(ILlmChatOrchestrator orchestrator) : IC
         var maxResponseBytes = props is not null && props.TryGetValue("maxResponseBytes", out var mrb) && mrb is int mrbInt && mrbInt > 0
             ? mrbInt
             : 256 * 1024;
+        var reasoningEffort = props is not null && props.TryGetValue("reasoningEffort", out var re) && re is LlmReasoningEffort effort
+            ? effort
+            : LlmReasoningEffort.Low;
+        var taskRole = props is not null && props.TryGetValue("taskRole", out var tr) && tr is LlmTaskRole role
+            ? role
+            : LlmTaskRole.Primary;
 
         var rawJson = await orchestrator.CompleteJsonAsync(
-            new LlmJsonRequest(schemaName, systemPrompt, userContent, jsonSchema, maxOutputTokens, maxResponseBytes),
+            new LlmJsonRequest(schemaName, systemPrompt, userContent, jsonSchema, maxOutputTokens, maxResponseBytes, reasoningEffort, taskRole),
             cancellationToken);
 
         return new ChatResponse(new ChatMessage(ChatRole.Assistant, rawJson));

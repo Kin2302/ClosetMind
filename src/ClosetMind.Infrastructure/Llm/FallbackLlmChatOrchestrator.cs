@@ -17,7 +17,10 @@ public sealed class FallbackLlmChatOrchestrator(
         ct.ThrowIfCancellationRequested();
         var settings = options.Value;
         var byName = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
-        var ordered = settings.ProviderOrder
+        var orderSource = request.TaskRole == LlmTaskRole.Critique && settings.CritiqueProviderOrder.Length > 0
+            ? settings.CritiqueProviderOrder
+            : settings.ProviderOrder;
+        var ordered = orderSource
             .Where(name => byName.TryGetValue(name, out var p) && p.IsConfigured)
             .Select(name => byName[name])
             .Distinct()
@@ -34,8 +37,14 @@ public sealed class FallbackLlmChatOrchestrator(
         {
             var provider = ordered[i];
             var hasNext = i < ordered.Count - 1;
+            var elapsedSeconds = Stopwatch.GetElapsedTime(totalStart).TotalSeconds;
+            var remainingSeconds = Math.Max(0.5, settings.TimeoutSeconds - elapsedSeconds);
+            var budgetSeconds = hasNext && remainingSeconds > 3.0
+                ? Math.Min(provider.TimeoutSeconds, Math.Max(2.0, Math.Floor(remainingSeconds * 0.55)))
+                : Math.Min(provider.TimeoutSeconds, remainingSeconds);
+
             using var providerDeadline = CancellationTokenSource.CreateLinkedTokenSource(overallDeadline.Token);
-            providerDeadline.CancelAfter(TimeSpan.FromSeconds(provider.TimeoutSeconds));
+            providerDeadline.CancelAfter(TimeSpan.FromSeconds(budgetSeconds));
             var attemptStart = Stopwatch.GetTimestamp();
 
             try

@@ -6,6 +6,7 @@ using ClosetMind.Application.Exceptions;
 using ClosetMind.Application.Models;
 using ClosetMind.Application.Options;
 using ClosetMind.Application.Services;
+using ClosetMind.Infrastructure.Llm;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -19,14 +20,17 @@ public sealed class GeminiGarmentVisionProvider(
     private const int MaxResponseBytes = 64 * 1024;
 
     public string Name => "gemini";
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(options.Value.ApiKey);
+    public bool IsConfigured => ApiKeyPool.ParseKeys(options.Value.ApiKey, options.Value.ApiKeys).Count > 0;
 
     public async Task<GarmentRecognitionResult> RecognizeAsync(string base64Image, string mimeType, CancellationToken ct)
     {
-        var key = options.Value.ApiKey;
-        var model = options.Value.Model;
-        if (string.IsNullOrWhiteSpace(key))
+        var settings = options.Value;
+        var keys = ApiKeyPool.ParseKeys(settings.ApiKey, settings.ApiKeys);
+        var model = !string.IsNullOrWhiteSpace(settings.FastModel) ? settings.FastModel.Trim() : settings.Model.Trim();
+        if (keys.Count == 0)
             throw new AiProviderException(503, "Chưa cấu hình Gemini:ApiKey trên API.");
+
+        var key = keys[0];
 
         var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent";
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);

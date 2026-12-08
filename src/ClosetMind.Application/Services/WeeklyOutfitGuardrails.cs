@@ -16,6 +16,8 @@ internal enum GenderIntent
 /// </summary>
 internal static partial class WeeklyOutfitGuardrails
 {
+    internal static IReadOnlyDictionary<string, string> ColorToViMap => ColorToVi;
+
     private static readonly Dictionary<string, string> ColorToVi = new(StringComparer.OrdinalIgnoreCase)
     {
         ["black"] = "đen",
@@ -35,9 +37,15 @@ internal static partial class WeeklyOutfitGuardrails
 
     private static readonly string[] RawEnglishLeaks =
     [
-        "smart_casual", "korean_soft", "old_money", "weatherweight", "stylepreset",
-        "polka_dot", "oversized", "relaxed", "regular", "slim",
-        "striped", "plaid", "floral", "graphic", "textured"
+        "smart_casual", "korean_soft", "old_money", "weatherweight", "weather_weight",
+        "stylepreset", "style_preset", "polka_dot", "oversized", "relaxed", "regular", "slim",
+        "striped", "plaid", "floral", "graphic", "textured", "casual", "formal",
+        "outerwear", "accessory"
+    ];
+
+    private static readonly string[] FabricatedClaimPhrases =
+    [
+        "chống nước", "thấm nước", "thoáng mát", "tôn dáng", "vừa người"
     ];
 
     private static readonly (string Phrase, string Code)[] MultiWordColorTokens =
@@ -96,7 +104,7 @@ internal static partial class WeeklyOutfitGuardrails
     [GeneratedRegex(@"(?<!\p{L})(?:nữ|nữ\s+tính|women|female|feminine|blouse|váy|đầm|áo\s+kiểu|hai\s+dây|áo\s+yếm|croptop|crop\s+top|babydoll|peplum|camisole|bodysuit|jumpsuit|cổ\s+nơ|bèo\s+nhún|tay\s+bồng|trễ\s+vai|hở\s+vai|cúp\s+ngực|cao\s+gót|gót\s+nhọn|gót\s+vuông|búp\s+bê|mary\s+jane|slingback|heels|stiletto|pumps)(?!\p{L})", RegexOptions.CultureInvariant)]
     private static partial Regex WomenItemMarkersRegex();
 
-    [GeneratedRegex(@"(?<!\p{L})(?:nam|nam\s+tính|men|mens|menswear|male|masculine|cà\s+vạt|cravat)(?!\p{L})", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<!\p{L})(?:nam|nam\s+tính|(?<!(?:màu|vải|gốm|sứ|tráng)\s+)men|mens|menswear|male|masculine|cà\s+vạt|cravat)(?!\p{L})", RegexOptions.CultureInvariant)]
     private static partial Regex MenItemMarkersRegex();
 
     [GeneratedRegex(@"(?:không|chưa|khỏi)\s+(?:cần|kèm|dùng|mặc|mang|phối|khoác)\s+[^,.;]+", RegexOptions.CultureInvariant)]
@@ -226,6 +234,17 @@ internal static partial class WeeklyOutfitGuardrails
                 return false;
         }
 
+        var selectedMetaLower = string.Join(
+            " ",
+            selected.SelectMany(i => new[] { i.Name }.Concat(i.Details ?? []).Concat(i.StyleTags ?? [])))
+            .Normalize(NormalizationForm.FormC)
+            .ToLowerInvariant();
+        foreach (var claim in FabricatedClaimPhrases)
+        {
+            if (ContainsWord(lower, claim) && !selectedMetaLower.Contains(claim, StringComparison.Ordinal))
+                return false;
+        }
+
         if (weather is null &&
             Regex.IsMatch(lower, @"(?:trời\s+mưa|mưa\s+rào|trời\s+nắng|nhiều\s+mây|trời\s+quang|°c)", RegexOptions.CultureInvariant))
         {
@@ -337,12 +356,7 @@ internal static partial class WeeklyOutfitGuardrails
             .Where(n => n.Length > 0)
             .ToArray();
 
-        var occLabel = occasion switch
-        {
-            "study" => "đi học",
-            "work" => "đi làm",
-            _ => "đi chơi"
-        };
+        var occLabel = WardrobeContextBuilder.OccasionLabelVi(occasion);
 
         var comboText = orderedNames.Length switch
         {

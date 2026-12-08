@@ -143,10 +143,11 @@ internal static class StylistAgentChecks
             Expect(summary.GetProperty("packingTips").GetArrayLength() >= 2, "Expected weather and etiquette packing tips");
 
             var steps = body.GetProperty("agentSteps");
-            Expect(steps.GetArrayLength() == 4, $"Expected 4 agentSteps, got {steps.GetArrayLength()}");
+            Expect(steps.GetArrayLength() == 5, $"Expected 5 agentSteps (incl. Round 2 review), got {steps.GetArrayLength()}");
             Expect(steps[0].GetProperty("toolName").GetString() == "search_destination_context", "Unexpected step 0");
             Expect(steps[0].GetProperty("status").GetString() == "ok", "Expected step 0 status ok");
             Expect(steps[3].GetProperty("toolName").GetString() == "compose_travel_capsule", "Unexpected step 3");
+            Expect(steps[4].GetProperty("toolName").GetString() == "review_travel_capsule", "Unexpected step 4");
 
             var days = body.GetProperty("days");
             Expect(days.GetArrayLength() == 3, "Expected 3 days");
@@ -165,21 +166,21 @@ internal static class StylistAgentChecks
             var geoCalls = 0;
             var geminiSearchCalls = 0;
 
-            app.Reply = (req, _) =>
+            app.Reply = async (req, ct) =>
             {
                 var uri = req.RequestUri!;
                 if (uri.Host.Contains("geocoding-api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
                 {
                     geoCalls++;
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         results = new[] { new { name = "Phú Quốc", country = "Việt Nam", latitude = 10.29, longitude = 103.98 } }
-                    }));
+                    });
                 }
 
                 if (uri.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         daily = new
                         {
@@ -189,26 +190,60 @@ internal static class StylistAgentChecks
                             temperature_2m_min = new[] { 25.0, 25.5, 25.0 },
                             precipitation_probability_max = new[] { 10, 15, 20 }
                         }
-                    }));
+                    });
                 }
 
                 if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    geminiSearchCalls++;
-                    return Task.FromResult(JsonOk(new
+                    var reqBodyText = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
+                    if (reqBodyText.Contains("google_search", StringComparison.Ordinal))
+                    {
+                        geminiSearchCalls++;
+                        return JsonOk(new
+                        {
+                            candidates = new[]
+                            {
+                                new
+                                {
+                                    finishReason = "STOP",
+                                    content = new { parts = new[] { new { text = "{\"vibeSummary\":\"Phú Quốc nắng ấm hợp đồ nhẹ.\",\"dressEtiquette\":null,\"suggestedConcepts\":[\"Biển & Resort\"]}" } } }
+                                }
+                            }
+                        });
+                    }
+                    return JsonOk(new
                     {
                         candidates = new[]
                         {
                             new
                             {
                                 finishReason = "STOP",
-                                content = new { parts = new[] { new { text = "{\"vibeSummary\":\"Phú Quốc nắng ấm hợp đồ nhẹ.\",\"dressEtiquette\":null,\"suggestedConcepts\":[\"Biển & Resort\"]}" } } }
+                                content = new
+                                {
+                                    parts = new[]
+                                    {
+                                        new
+                                        {
+                                            text = JsonSerializer.Serialize(new
+                                            {
+                                                critiqueSummary = "Giữ vali gọn.",
+                                                days = new[]
+                                                {
+                                                    new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
+                                                    new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo be phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
+                                                    new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng cùng quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } }
+                                                },
+                                                missingItemHints = Array.Empty<string>()
+                                            })
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }));
+                    });
                 }
 
-                return Task.FromResult(Samples.GroqContent(new
+                return Samples.GroqContent(new
                 {
                     days = new[]
                     {
@@ -216,7 +251,7 @@ internal static class StylistAgentChecks
                         new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo be phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
                         new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng cùng quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } }
                     }
-                }));
+                });
             };
 
             using var client = app.CreateClient();
@@ -535,6 +570,270 @@ internal static class StylistAgentChecks
             var geoSearch = providers.Single(p => p.GetProperty("group").GetString() == "search" && p.GetProperty("name").GetString() == "open-meteo-geo");
             Expect(geoSearch.GetProperty("priority").GetInt32() == 2, "Expected open-meteo-geo priority 2");
             Expect(geoSearch.GetProperty("status").GetString() == "healthy", $"Expected open-meteo-geo healthy, got {geoSearch.GetProperty("status")}");
+        }));
+
+        tests.Add(("travel-pack supports >14d seasonal mode, 5D LLM destination fallback, missingItemHints, and swap ranking", async () =>
+        {
+            using var app = new ApiFactory();
+            var d1 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)).ToString("yyyy-MM-dd");
+            var d2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(31)).ToString("yyyy-MM-dd");
+            var d3 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(32)).ToString("yyyy-MM-dd");
+
+            var openMeteoWeatherCalls = 0;
+            app.Reply = async (req, ct) =>
+            {
+                var uri = req.RequestUri!;
+                if (uri.Host.Contains("geocoding-api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonOk(new { results = new[] { new { name = "Tokyo", country = "Nhật Bản", latitude = 35.68, longitude = 139.76 } } });
+                }
+                if (uri.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    openMeteoWeatherCalls++;
+                    return JsonOk(new { });
+                }
+                if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    var body = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
+                    if (body.Contains("google_search", StringComparison.Ordinal))
+                        return new HttpResponseMessage(HttpStatusCode.Forbidden);
+
+                    return JsonOk(new
+                    {
+                        candidates = new[]
+                        {
+                            new
+                            {
+                                finishReason = "STOP",
+                                content = new
+                                {
+                                    parts = new[]
+                                    {
+                                        new
+                                        {
+                                            text = JsonSerializer.Serialize(new
+                                            {
+                                                critiqueSummary = "Tối ưu vali.",
+                                                days = new[]
+                                                {
+                                                    new { date = d1, itemIds = new[] { "a1", "q1", "g1", "c1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng cùng áo khoác nâu.", styleBadges = new[] { "Tối giản" } },
+                                                    new { date = d2, itemIds = new[] { "a2", "q1", "g1", "c1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng cùng áo khoác nâu.", styleBadges = new[] { "Phối lớp" } },
+                                                    new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
+                                                },
+                                                missingItemHints = new[] { "Nên mang thêm khăn choàng mỏng cho buổi tối gió." }
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // Groq handles 5D seasonal destination synthesis + Round 1 compose
+                var groqBody = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
+                if (groqBody.Contains("destination_seasonal_profile", StringComparison.Ordinal) ||
+                    groqBody.Contains("travelWindow", StringComparison.Ordinal))
+                {
+                    return Samples.GroqContent(new
+                    {
+                        vibeSummary = "Tokyo mùa thu mát mẻ, đường phố gọn gàng hợp phối lớp tông trầm.",
+                        dressEtiquette = "Ưu tiên giày đi bộ êm và trang phục lịch sự khi vào đền.",
+                        suggestedConcepts = new[] { "Thu tối giản", "Đi bộ nhiều" },
+                        climateNuance = "Ngày mát 16-20°C, tối se lạnh 10-12°C.",
+                        terrainAndFootwear = "Đi bộ nhiều qua các ga tàu, ưu tiên sneaker êm.",
+                        culturalDressCode = "Kín đáo khi thăm đền chùa.",
+                        photoPalette = new[] { "trắng", "be", "nâu" },
+                        essentialHints = new[] { "Áo khoác nhẹ", "Giày đi bộ" }
+                    });
+                }
+
+                return Samples.GroqContent(new
+                {
+                    strategy = "Giữ vali minimal.",
+                    days = new[]
+                    {
+                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
+                    },
+                    missingItemHints = Array.Empty<string>()
+                });
+            };
+
+            var reqObj = JsonSerializer.SerializeToNode(TravelPayload(d1, d2, d3, "Tokyo"))!;
+            reqObj["packingMode"] = "minimal";
+            using var client = app.CreateClient();
+            using var resp = await client.PostAsJsonAsync("/api/stylist-agent/travel-pack", reqObj);
+            Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200 for >14d travel pack, got {resp.StatusCode}: {await resp.Content.ReadAsStringAsync()}");
+            Expect(openMeteoWeatherCalls == 0, "Expected >14d trip to skip Open-Meteo daily forecast call");
+
+            var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            var dest = body.GetProperty("destination");
+            Expect(!dest.GetProperty("usedLiveSearch").GetBoolean(), "Expected usedLiveSearch false when grounding returned 403");
+            Expect(dest.TryGetProperty("travelProfile", out var tp) && tp.GetProperty("photoPalette").GetArrayLength() == 3, "Missing 5D travelProfile from LLM synthesis");
+            var tips = body.GetProperty("packingSummary").GetProperty("packingTips").EnumerateArray().Select(x => x.GetString()!).ToArray();
+            Expect(tips.Any(t => t.Contains("khăn choàng", StringComparison.OrdinalIgnoreCase)), "Missing missingItemHints in packingTips");
+            Expect(body.GetProperty("agentSteps")[1].GetProperty("status").GetString() == "seasonal", "Expected seasonal status on >14d trip");
+        }));
+
+        tests.Add(("travel-pack destination cache respects userNeeds & month, ignores malformed search, avoids caching last-resort fallback, and avoids 'hue' false match", async () =>
+        {
+            using var app = new ApiFactory { EnableSecondPassReview = false };
+            var d1 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)).ToString("yyyy-MM-dd");
+            var d2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)).ToString("yyyy-MM-dd");
+            var d3 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)).ToString("yyyy-MM-dd");
+
+            var searchCalls = 0;
+            var returnBadSearchOnce = true;
+            app.Reply = async (req, ct) =>
+            {
+                var uri = req.RequestUri!;
+                if (uri.Host.Contains("geocoding-api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                if (uri.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+                if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    var body = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
+                    if (body.Contains("google_search", StringComparison.Ordinal))
+                    {
+                        searchCalls++;
+                        if (returnBadSearchOnce)
+                        {
+                            returnBadSearchOnce = false;
+                            return JsonOk(new
+                            {
+                                candidates = new[] { new { finishReason = "STOP", content = new { parts = new[] { new { text = "not-json-at-all" } } } } }
+                            });
+                        }
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                }
+
+                var groqBody = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
+                if (groqBody.Contains("destination_seasonal_profile", StringComparison.Ordinal) ||
+                    groqBody.Contains("travelWindow", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                }
+
+                return Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
+                    }
+                });
+            };
+
+            using var client = app.CreateClient();
+            var p1 = JsonSerializer.SerializeToNode(TravelPayload(d1, d2, d3, "Bluehue City"))!;
+            p1["userNeeds"] = "đi chùa";
+            using var r1 = await client.PostAsJsonAsync("/api/stylist-agent/travel-pack", p1);
+            Expect(r1.StatusCode == HttpStatusCode.OK, "First Bluehue call failed");
+            var b1 = await r1.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(!b1.GetProperty("destination").GetProperty("usedLiveSearch").GetBoolean(),
+                "Malformed search JSON must NOT set usedLiveSearch=true");
+            Expect(b1.GetProperty("destination").GetProperty("resolvedName").GetString() == "Bluehue City",
+                "'Bluehue City' falsely matched 'hue' in VietnamDestinations");
+
+            // Call again with identical payload: last-resort fallback must NOT be cached -> searchCalls increments!
+            using var r2 = await client.PostAsJsonAsync("/api/stylist-agent/travel-pack", p1);
+            Expect(r2.StatusCode == HttpStatusCode.OK, "Second Bluehue call failed");
+            Expect(searchCalls == 2, $"Expected last-resort fallback not to be cached (searchCalls={searchCalls})");
+        }));
+
+        tests.Add(("travel-pack swap-day ranks preferredPacked & non-adjacent first, storm triggers rain tip, and Round 2 failure falls back cleanly", async () =>
+        {
+            using var app = new ApiFactory { CritiqueProviderOrder = ["gemini"] };
+            var d1 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)).ToString("yyyy-MM-dd");
+            var d2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)).ToString("yyyy-MM-dd");
+            var d3 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)).ToString("yyyy-MM-dd");
+
+            app.Reply = async (req, ct) =>
+            {
+                var uri = req.RequestUri!;
+                if (uri.Host.Contains("geocoding-api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
+                    return JsonOk(new { results = new[] { new { name = "Đà Lạt", country = "Việt Nam", latitude = 11.94, longitude = 108.45 } } });
+                if (uri.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonOk(new
+                    {
+                        daily = new
+                        {
+                            time = new[] { d1, d2, d3 },
+                            weather_code = new[] { 95, 1, 2 }, // 95 => "storm"
+                            temperature_2m_max = new[] { 22.0, 23.0, 24.0 },
+                            temperature_2m_min = new[] { 15.0, 15.0, 16.0 }
+                        }
+                    });
+                }
+                if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
+
+                var bodyText = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
+                if (bodyText.Contains("draftPlan", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
+
+                return Samples.GroqContent(new
+                {
+                    days = new[]
+                    {
+                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
+                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
+                    }
+                });
+            };
+
+            using var client = app.CreateClient();
+            using var packResp = await client.PostAsJsonAsync("/api/stylist-agent/travel-pack", TravelPayload(d1, d2, d3, "Đà Lạt"));
+            Expect(packResp.StatusCode == HttpStatusCode.OK, "Expected 200 even when Round 2 critique returns 502");
+            var packBody = await packResp.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(packBody.GetProperty("agentSteps")[4].GetProperty("status").GetString() == "fallback", "Expected step 4 status fallback on Round 2 failure");
+            var tips = packBody.GetProperty("packingSummary").GetProperty("packingTips").EnumerateArray().Select(x => x.GetString()!).ToArray();
+            Expect(tips.Any(t => t.Contains("mưa hoặc dông", StringComparison.OrdinalIgnoreCase)), "Expected rain/storm tip for WMO storm code 95");
+
+            // Now test SwapTravelDay ranking: candidate 0 repeats prevDay full set; candidate 1 uses preferredPacked without repeating prevDay
+            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+            {
+                strategy = "Chọn bộ mới.",
+                candidates = new[]
+                {
+                    new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
+                    new { itemIds = new[] { "a2", "q1", "g1", "c1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng cùng áo khoác nâu.", styleBadges = new[] { "Phối lớp" } }
+                }
+            }));
+
+            var swapBody = new
+            {
+                destination = "Đà Lạt",
+                packingMode = "minimal",
+                targetDay = new { date = d2, occasion = "casual" },
+                currentItemIds = new[] { "a1", "q2", "g1" },
+                preferredPackedItemIds = new[] { "q1", "g1", "c1" },
+                excludedOutfits = new[] { new[] { "a1", "q2", "g1" } },
+                previousDayItemIds = new[] { "a1", "q1", "g1" },
+                items = new object[]
+                {
+                    new { itemId = "a1", name = "Áo sơ mi trắng", category = "top", colors = new[] { "white" } },
+                    new { itemId = "a2", name = "Áo len be", category = "top", colors = new[] { "beige" } },
+                    new { itemId = "q1", name = "Quần tây đen", category = "pants", colors = new[] { "black" } },
+                    new { itemId = "q2", name = "Quần kaki be", category = "pants", colors = new[] { "beige" } },
+                    new { itemId = "g1", name = "Giày sneaker trắng", category = "shoes", colors = new[] { "white" } },
+                    new { itemId = "c1", name = "Áo khoác nâu", category = "outerwear", colors = new[] { "brown" } }
+                }
+            };
+            using var swapResp = await client.PostAsJsonAsync("/api/stylist-agent/travel-pack/swap-day", swapBody);
+            Expect(swapResp.StatusCode == HttpStatusCode.OK, $"Swap failed: {swapResp.StatusCode}");
+            var swapJson = await swapResp.Content.ReadFromJsonAsync<JsonElement>();
+            var chosenIds = swapJson.GetProperty("day").GetProperty("itemIds").EnumerateArray().Select(x => x.GetString()!).ToArray();
+            Expect(chosenIds.Contains("a2") && chosenIds.Contains("c1"), "Swap ranking did not prefer non-adjacent + preferredPacked candidate");
         }));
     }
 

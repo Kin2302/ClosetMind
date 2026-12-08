@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace ClosetMind.Application.Models;
 
@@ -20,6 +21,9 @@ public sealed class TravelPackRequest : IValidatableObject
 
     [RegularExpression("^(auto|minimalist|smart_casual|korean_soft|streetwear|old_money)$")]
     public string? StylePreset { get; init; }
+
+    [RegularExpression("^(minimal|balanced|variety)$")]
+    public string? PackingMode { get; init; }
 
     public StyleMemory? StyleMemory { get; init; }
 
@@ -69,6 +73,12 @@ public sealed class TravelPackRequest : IValidatableObject
             yield return new("Danh sách chứa món rỗng.", [nameof(Items)]);
         else if (Items.Select(item => item.ItemId).Distinct(StringComparer.Ordinal).Count() != Items.Count)
             yield return new("Mã món phải khác nhau.", [nameof(Items)]);
+        else if (Days is not null)
+        {
+            var validIds = Items.Where(i => i.Category != "unknown").Select(i => i.ItemId).ToHashSet(StringComparer.Ordinal);
+            if (Days.Any(d => d?.AnchorItemIds is { Length: > 0 } anchors && anchors.Any(id => !validIds.Contains(id))))
+                yield return new("Món ghim không tồn tại trong tủ hoặc chưa rõ nhóm đồ.", [nameof(Days)]);
+        }
     }
 }
 
@@ -93,6 +103,9 @@ public sealed class TravelSwapDayRequest : IValidatableObject
 
     [RegularExpression("^(auto|minimalist|smart_casual|korean_soft|streetwear|old_money)$")]
     public string? StylePreset { get; init; }
+
+    [RegularExpression("^(minimal|balanced|variety)$")]
+    public string? PackingMode { get; init; }
 
     public StyleMemory? StyleMemory { get; init; }
 
@@ -137,6 +150,12 @@ public sealed class TravelSwapDayRequest : IValidatableObject
                 yield return new("Danh sách chứa món rỗng.", [nameof(Items)]);
             else if (Items.Select(item => item.ItemId).Distinct(StringComparer.Ordinal).Count() != Items.Count)
                 yield return new("Mã món phải khác nhau.", [nameof(Items)]);
+            else if (TargetDay?.AnchorItemIds is { Length: > 0 } anchors)
+            {
+                var validIds = Items.Where(i => i.Category != "unknown").Select(i => i.ItemId).ToHashSet(StringComparer.Ordinal);
+                if (anchors.Any(id => !validIds.Contains(id)))
+                    yield return new("Món ghim không tồn tại trong tủ hoặc chưa rõ nhóm đồ.", [nameof(TargetDay)]);
+            }
         }
 
         if (CurrentItemIds is not null && !ValidIds(CurrentItemIds, 2, 6))
@@ -163,6 +182,13 @@ public sealed class TravelSwapDayRequest : IValidatableObject
 
 public sealed record DestinationSource(string Title, string Url);
 
+public sealed record DestinationTravelProfile(
+    string ClimateNuance,
+    string TerrainAndFootwear,
+    string? CulturalDressCode,
+    string[] PhotoPalette,
+    string[] EssentialHints);
+
 public sealed record DestinationInsight(
     string Query,
     string ResolvedName,
@@ -172,7 +198,8 @@ public sealed record DestinationInsight(
     string? DressEtiquette,
     string[] SuggestedConcepts,
     bool UsedLiveSearch,
-    DestinationSource[] Sources);
+    DestinationSource[] Sources,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DestinationTravelProfile? TravelProfile = null);
 
 public sealed record PackingItemUsage(string ItemId, int WearDaysCount);
 

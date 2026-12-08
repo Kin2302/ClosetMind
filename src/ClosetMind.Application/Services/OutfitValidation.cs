@@ -42,6 +42,66 @@ public static class OutfitValidation
         return true;
     }
 
+    public static bool CanSatisfyAnchors(OutfitItem[] eligibleItems, string[]? anchorIds, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (anchorIds is null || anchorIds.Length == 0)
+            return true;
+
+        var byId = eligibleItems.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
+        var anchors = new List<OutfitItem>(anchorIds.Length);
+        foreach (var id in anchorIds)
+        {
+            if (!byId.TryGetValue(id, out var found))
+            {
+                errorMessage = "Món ghim không phù hợp với điều kiện lọc hoặc giới tính đã chọn.";
+                return false;
+            }
+            anchors.Add(found);
+        }
+
+        int CountAnchor(string cat) => anchors.Count(i => i.Category == cat);
+        if (CountAnchor("top") > 1 || CountAnchor("pants") + CountAnchor("skirt") > 1 ||
+            CountAnchor("dress") > 1 || CountAnchor("shoes") > 1 ||
+            CountAnchor("outerwear") > 1 || CountAnchor("accessory") > 2 ||
+            (CountAnchor("dress") > 0 && CountAnchor("top") + CountAnchor("pants") + CountAnchor("skirt") > 0))
+        {
+            errorMessage = "Các món đang ghim bị trùng nhóm đồ hoặc xung đột (ví dụ váy liền không đi cùng áo/quần rời).";
+            return false;
+        }
+
+        var hasDressAnchor = CountAnchor("dress") == 1;
+        var hasTopOrBottomAnchor = CountAnchor("top") > 0 || CountAnchor("pants") > 0 || CountAnchor("skirt") > 0;
+        var cats = eligibleItems.Select(i => i.Category).ToHashSet(StringComparer.Ordinal);
+
+        if (hasDressAnchor && !cats.Contains("shoes"))
+        {
+            errorMessage = "Khi ghim váy liền, tủ cần có ít nhất 1 đôi giày phù hợp để hoàn thiện bộ.";
+            return false;
+        }
+
+        if (hasTopOrBottomAnchor)
+        {
+            var canTop = CountAnchor("top") == 1 || cats.Contains("top");
+            var canBottom = CountAnchor("pants") + CountAnchor("skirt") == 1 || cats.Contains("pants") || cats.Contains("skirt");
+            if (!canTop || !canBottom)
+            {
+                errorMessage = "Tủ chưa đủ món còn lại (áo hoặc quần/chân váy) để phối cùng món đang ghim.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static bool ContainsAllAnchors(string[] itemIds, string[]? anchorIds)
+    {
+        if (anchorIds is null || anchorIds.Length == 0)
+            return true;
+        var set = itemIds.ToHashSet(StringComparer.Ordinal);
+        return anchorIds.All(set.Contains);
+    }
+
     public static object? FilterStyleMemory(StyleMemory? memory, OutfitItem[] items)
     {
         if (memory is null) return null;
@@ -63,11 +123,14 @@ public static class OutfitValidation
             .Where(validIds.Contains)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+        var genderPreference = string.IsNullOrWhiteSpace(memory.GenderPreference) || memory.GenderPreference == "any"
+            ? null
+            : memory.GenderPreference;
 
         if (likedOutfits.Length == 0 && preferredStyleTags.Length == 0 &&
-            preferredColors.Length == 0 && avoidedItemIds.Length == 0)
+            preferredColors.Length == 0 && avoidedItemIds.Length == 0 && genderPreference is null)
             return null;
 
-        return new { likedOutfits, preferredStyleTags, preferredColors, avoidedItemIds };
+        return new { likedOutfits, preferredStyleTags, preferredColors, avoidedItemIds, genderPreference };
     }
 }

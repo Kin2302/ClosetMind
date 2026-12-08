@@ -10,6 +10,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
+if (args.Contains("--eval-live", StringComparer.OrdinalIgnoreCase))
+    return await AiQualityEvalRunner.RunAsync(args);
+
 var tests = new List<(string Name, Func<Task> Run)>
 {
     ("suggestion returns real item IDs without requiring login", async () =>
@@ -1011,6 +1014,15 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public int TimeoutSeconds { get; init; } = 60;
     public int WeatherTimeoutSeconds { get; init; } = 8;
     public string GroqKey { get; init; } = "fake-groq-key";
+    public string GroqKeys { get; init; } = "";
+    public string? GroqModel { get; init; }
+    public string GeminiKeys { get; init; } = "";
+    public string OpenAiCompatEndpointUrl { get; init; } = "";
+    public string OpenAiCompatApiKey { get; init; } = "";
+    public string OpenAiCompatModel { get; init; } = "";
+    public string[]? LlmProviderOrder { get; init; }
+    public string[]? CritiqueProviderOrder { get; init; }
+    public bool EnableSecondPassReview { get; init; } = true;
     public string FashnToken { get; init; } = "fake-hf-token";
     public string ModalEndpointUrl { get; init; } = "";
     public string ModalSecret { get; init; } = "";
@@ -1061,7 +1073,13 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 ["RateLimit:TryOnDailyGlobal"] = TryOnDailyGlobal.ToString(),
                 ["RateLimit:TryOnMaxConcurrent"] = TryOnMaxConcurrent.ToString(),
                 ["Groq:ApiKey"] = GroqKey,
+                ["Groq:ApiKeys"] = GroqKeys,
                 ["Gemini:ApiKey"] = GeminiKey,
+                ["Gemini:ApiKeys"] = GeminiKeys,
+                ["OpenAiCompat:EndpointUrl"] = OpenAiCompatEndpointUrl,
+                ["OpenAiCompat:ApiKey"] = OpenAiCompatApiKey,
+                ["OpenAiCompat:Model"] = OpenAiCompatModel,
+                ["Llm:EnableSecondPassReview"] = EnableSecondPassReview.ToString(),
                 ["Recognition:TimeoutSeconds"] = RecognitionTimeoutSeconds.ToString(),
                 ["Recognition:ProviderTimeoutSeconds"] = RecognitionProviderTimeoutSeconds.ToString(),
                 ["Fashn:Token"] = FashnToken,
@@ -1092,6 +1110,18 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
                 settings[$"Admin:AllowedEmails:{i}"] = AdminAllowedEmails[i];
             for (var i = 0; i < AdminAllowedUids.Length; i++)
                 settings[$"Admin:AllowedUids:{i}"] = AdminAllowedUids[i];
+            if (!string.IsNullOrWhiteSpace(GroqModel))
+                settings["Groq:Model"] = GroqModel;
+            if (LlmProviderOrder is { Length: > 0 })
+            {
+                for (var i = 0; i < LlmProviderOrder.Length; i++)
+                    settings[$"Llm:ProviderOrder:{i}"] = LlmProviderOrder[i];
+            }
+            if (CritiqueProviderOrder is { Length: > 0 })
+            {
+                for (var i = 0; i < CritiqueProviderOrder.Length; i++)
+                    settings[$"Llm:CritiqueProviderOrder:{i}"] = CritiqueProviderOrder[i];
+            }
             if (RecognitionProviderOrder is { Length: > 0 })
             {
                 for (var i = 0; i < RecognitionProviderOrder.Length; i++)
@@ -1118,6 +1148,7 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
             }
             services.AddHttpClient("Groq").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Gemini").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("OpenAiCompat").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Fashn").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("Modal").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("OmniTry").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));

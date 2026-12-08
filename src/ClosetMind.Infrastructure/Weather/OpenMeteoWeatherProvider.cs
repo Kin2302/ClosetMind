@@ -47,7 +47,7 @@ public sealed class OpenMeteoWeatherProvider(
 
         var openMeteoUrl =
             $"https://api.open-meteo.com/v1/forecast?latitude={latText}&longitude={lonText}" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=14";
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,apparent_temperature_max,apparent_temperature_min,wind_speed_10m_max,uv_index_max&timezone=auto&forecast_days=14";
 
         var totalTimeoutSeconds = Math.Max(1, options.Value.TimeoutSeconds);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -200,6 +200,14 @@ public sealed class OpenMeteoWeatherProvider(
         var maxs = daily.GetProperty("temperature_2m_max");
         var hasRain = daily.TryGetProperty("precipitation_probability_max", out var rain) &&
                       rain.ValueKind == JsonValueKind.Array;
+        var hasApparentMin = daily.TryGetProperty("apparent_temperature_min", out var appMin) &&
+                             appMin.ValueKind == JsonValueKind.Array;
+        var hasApparentMax = daily.TryGetProperty("apparent_temperature_max", out var appMax) &&
+                             appMax.ValueKind == JsonValueKind.Array;
+        var hasWind = daily.TryGetProperty("wind_speed_10m_max", out var wind) &&
+                      wind.ValueKind == JsonValueKind.Array;
+        var hasUv = daily.TryGetProperty("uv_index_max", out var uv) &&
+                    uv.ValueKind == JsonValueKind.Array;
 
         if (dates.ValueKind != JsonValueKind.Array || codes.ValueKind != JsonValueKind.Array ||
             mins.ValueKind != JsonValueKind.Array || maxs.ValueKind != JsonValueKind.Array)
@@ -225,11 +233,20 @@ public sealed class OpenMeteoWeatherProvider(
             int? rainProb = hasRain && i < rain.GetArrayLength() && rain[i].ValueKind == JsonValueKind.Number
                 ? Math.Clamp(rain[i].GetInt32(), 0, 100)
                 : null;
+            double? apparentMinC = ReadOptionalDouble(appMin, hasApparentMin, i);
+            double? apparentMaxC = ReadOptionalDouble(appMax, hasApparentMax, i);
+            double? windMaxKmh = ReadOptionalDouble(wind, hasWind, i);
+            double? uvMax = ReadOptionalDouble(uv, hasUv, i);
             var (conditionCode, conditionVi) = MapWmoCode(code);
-            result[date] = new(date, minC, maxC, rainProb, conditionCode, conditionVi);
+            result[date] = new(date, minC, maxC, rainProb, conditionCode, conditionVi, apparentMinC, apparentMaxC, windMaxKmh, uvMax);
         }
         return result;
     }
+
+    private static double? ReadOptionalDouble(JsonElement arr, bool available, int index) =>
+        available && index < arr.GetArrayLength() && arr[index].ValueKind == JsonValueKind.Number
+            ? Math.Round(arr[index].GetDouble(), 1)
+            : null;
 
     private static Dictionary<DateOnly, DailyWeatherSummary> ParseMetNoForecast(byte[] bytes, double longitude)
     {
@@ -240,7 +257,7 @@ public sealed class OpenMeteoWeatherProvider(
 
         var offsetHours = (int)Math.Round(longitude / 15.0, MidpointRounding.AwayFromZero);
         var offset = TimeSpan.FromHours(offsetHours);
-        var byDate = new Dictionary<DateOnly, (double MinC, double MaxC, int Severity, string Code, string LabelVi)>();
+        var byDate = new Dictionary<DateOnly, (double MinC, double MaxC, int Severity, string Code, string LabelVi, double? WindMaxKmh)>();
 
         foreach (var entry in timeseries.EnumerateArray())
         {
@@ -258,31 +275,42 @@ public sealed class OpenMeteoWeatherProvider(
 
             var localDate = DateOnly.FromDateTime(utcTime.ToOffset(offset).DateTime);
             var tempC = Math.Round(tempProp.GetDouble(), 1);
+            double? windKmh = detailsProp.TryGetProperty("wind_speed", out var windProp) && windProp.ValueKind == JsonValueKind.Number
+                ? Math.Round(windProp.GetDouble() * 3.6, 1)
+                : null;
             var symbol = ExtractMetNoSymbol(dataProp);
             var (severity, condCode, condVi) = MapMetNoSymbol(symbol);
 
             if (!byDate.TryGetValue(localDate, out var acc))
             {
-                byDate[localDate] = (tempC, tempC, severity, condCode, condVi);
+                byDate[localDate] = (tempC, tempC, severity, condCode, condVi, windKmh);
             }
             else
             {
                 var nextMin = Math.Min(acc.MinC, tempC);
                 var nextMax = Math.Max(acc.MaxC, tempC);
+                var nextWind = (acc.WindMaxKmh, windKmh) switch
+                {
+                    (null, null) => (double?)null,
+                    (double a, null) => a,
+                    (null, double b) => b,
+                    (double a, double b) => Math.Max(a, b)
+                };
                 var useNewSymbol = severity > acc.Severity;
                 byDate[localDate] = (
                     nextMin,
                     nextMax,
                     useNewSymbol ? severity : acc.Severity,
                     useNewSymbol ? condCode : acc.Code,
-                    useNewSymbol ? condVi : acc.LabelVi);
+                    useNewSymbol ? condVi : acc.LabelVi,
+                    nextWind);
             }
         }
 
         var result = new Dictionary<DateOnly, DailyWeatherSummary>(byDate.Count);
         foreach (var (date, item) in byDate)
         {
-            result[date] = new(date, item.MinC, item.MaxC, PrecipitationProbability: null, item.Code, item.LabelVi);
+            result[date] = new(date, item.MinC, item.MaxC, PrecipitationProbability: null, item.Code, item.LabelVi, WindSpeedMaxKmh: item.WindMaxKmh);
         }
         return result;
     }

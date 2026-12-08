@@ -369,6 +369,92 @@ internal static class M2aChecks
                 Expect(response.StatusCode == HttpStatusCode.BadRequest, $"Expected 400 for {name}, got {response.StatusCode}");
             }));
         }
+
+        tests.Add(("m2a quick suggest supports new occasions, today weather, genderPreference, anchorItemIds, and wear history", async () =>
+        {
+            using var app = new ApiFactory();
+            var todayStr = DateTime.UtcNow.ToString("yyyy-MM-dd");
+            string? capturedUser = null;
+            app.Reply = async (req, ct) =>
+            {
+                if (req.RequestUri!.Host == "api.open-meteo.com")
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new
+                        {
+                            daily = new
+                            {
+                                time = new[] { todayStr },
+                                weather_code = new[] { 0 },
+                                temperature_2m_min = new[] { 25.0 },
+                                temperature_2m_max = new[] { 34.0 },
+                                precipitation_probability_max = new[] { 10 },
+                                uv_index_max = new[] { 10.0 }
+                            }
+                        })
+                    };
+                }
+                var payload = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                capturedUser = payload.GetProperty("messages")[1].GetProperty("content").GetString();
+                return Samples.GroqContent(new
+                {
+                    strategy = "Giữ áo trắng ghim sẵn, phối quần đen cho buổi hẹn hò trời nắng.",
+                    outfits = new[]
+                    {
+                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng chống nước thoáng mát phối quần đen.", styleBadges = new[] { "Hẹn hò" } }
+                    }
+                });
+            };
+
+            var reqBody = JsonSerializer.SerializeToNode(new
+            {
+                occasion = "date",
+                location = new { latitude = 10.77, longitude = 106.70 },
+                anchorItemIds = new[] { "a1" },
+                styleMemory = new { genderPreference = "men" },
+                items = new object[]
+                {
+                    new { itemId = "a1", name = "Áo sơ mi trắng", category = "top", colors = new[] { "white" }, occasions = new[] { "date", "cultural" }, isFavorite = true, wearCount = 0 },
+                    new { itemId = "q1", name = "Quần tây đen", category = "pants", colors = new[] { "black" }, occasions = new[] { "date", "work" }, lastWornAt = DateTimeOffset.UtcNow.AddDays(-1) },
+                    new { itemId = "g1", name = "Giày sneaker trắng", category = "shoes", colors = new[] { "white" } },
+                    new { itemId = "v1", name = "Váy liền hoa", category = "dress", colors = new[] { "pink" } }
+                },
+                excludedOutfits = Array.Empty<string[]>()
+            })!;
+
+            using var client = app.CreateClient();
+            using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", reqBody);
+            Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200, got {resp.StatusCode}: {await resp.Content.ReadAsStringAsync()}");
+            var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            var explanation = body.GetProperty("outfits")[0].GetProperty("explanation").GetString()!;
+            Expect(!explanation.Contains("chống nước", StringComparison.OrdinalIgnoreCase), "Fabricated claim was not rewritten by grounding check");
+            Expect(capturedUser is not null && capturedUser.Contains("\"uvIndexMax\":10", StringComparison.Ordinal) &&
+                   capturedUser.Contains("underworn", StringComparison.Ordinal) && !capturedUser.Contains("\"v1\""),
+                "Missing expected weather/wear/gender context in Quick Suggest prompt");
+        }));
+
+        tests.Add(("m2a quick suggest rejects conflicting anchorItemIds with 422 before calling LLM", async () =>
+        {
+            using var app = new ApiFactory();
+            app.Reply = (_, _) => throw new Exception("Conflicting anchors should not call LLM");
+            var reqBody = JsonSerializer.SerializeToNode(new
+            {
+                occasion = "casual",
+                anchorItemIds = new[] { "a1", "a2" },
+                items = new object[]
+                {
+                    new { itemId = "a1", name = "Áo 1", category = "top", colors = new[] { "white" } },
+                    new { itemId = "a2", name = "Áo 2", category = "top", colors = new[] { "black" } },
+                    new { itemId = "q1", name = "Quần 1", category = "pants", colors = new[] { "black" } }
+                },
+                excludedOutfits = Array.Empty<string[]>()
+            })!;
+
+            using var client = app.CreateClient();
+            using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", reqBody);
+            Expect(resp.StatusCode == HttpStatusCode.UnprocessableEntity, $"Expected 422 for two top anchors, got {resp.StatusCode}");
+        }));
     }
 
     private static void Expect(bool condition, string message)

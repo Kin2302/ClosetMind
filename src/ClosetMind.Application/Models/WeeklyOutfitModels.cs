@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace ClosetMind.Application.Models;
 
@@ -15,16 +16,26 @@ public sealed class WeeklyDayInput : IValidatableObject
 {
     public DateOnly Date { get; init; }
 
-    [Required, RegularExpression("^(study|work|casual)$")]
+    [Required, RegularExpression("^(study|work|casual|date|formal_event|active|cultural)$")]
     public string Occasion { get; init; } = "";
 
     [StringLength(120)]
     public string? Note { get; init; }
 
+    [MaxLength(2)]
+    public string[]? AnchorItemIds { get; init; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext context)
     {
         if (Date == default)
             yield return new("Ngày trong lịch không hợp lệ.", [nameof(Date)]);
+
+        if (AnchorItemIds is { Length: > 0 } &&
+            (AnchorItemIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128) ||
+             AnchorItemIds.Distinct(StringComparer.Ordinal).Count() != AnchorItemIds.Length))
+        {
+            yield return new("Danh sách món ghim cho ngày không hợp lệ hoặc bị trùng.", [nameof(AnchorItemIds)]);
+        }
     }
 }
 
@@ -71,6 +82,12 @@ public sealed class WeeklyOutfitRequest : IValidatableObject
             yield return new("Danh sách chứa món rỗng.", [nameof(Items)]);
         else if (Items.Select(item => item.ItemId).Distinct(StringComparer.Ordinal).Count() != Items.Count)
             yield return new("Mã món phải khác nhau.", [nameof(Items)]);
+        else if (Days is not null)
+        {
+            var validIds = Items.Where(i => i.Category != "unknown").Select(i => i.ItemId).ToHashSet(StringComparer.Ordinal);
+            if (Days.Any(d => d?.AnchorItemIds is { Length: > 0 } anchors && anchors.Any(id => !validIds.Contains(id))))
+                yield return new("Món ghim không tồn tại trong tủ hoặc chưa rõ nhóm đồ.", [nameof(Days)]);
+        }
     }
 }
 
@@ -109,6 +126,12 @@ public sealed class WeeklySwapDayRequest : IValidatableObject
                 yield return new("Danh sách chứa món rỗng.", [nameof(Items)]);
             else if (Items.Select(item => item.ItemId).Distinct(StringComparer.Ordinal).Count() != Items.Count)
                 yield return new("Mã món phải khác nhau.", [nameof(Items)]);
+            else if (TargetDay?.AnchorItemIds is { Length: > 0 } anchors)
+            {
+                var validIds = Items.Where(i => i.Category != "unknown").Select(i => i.ItemId).ToHashSet(StringComparer.Ordinal);
+                if (anchors.Any(id => !validIds.Contains(id)))
+                    yield return new("Món ghim không tồn tại trong tủ hoặc chưa rõ nhóm đồ.", [nameof(TargetDay)]);
+            }
         }
 
         if (CurrentItemIds is not null && !ValidIds(CurrentItemIds, 2, 6))
@@ -136,7 +159,11 @@ public sealed record DailyWeatherSummary(
     double TempMaxC,
     int? PrecipitationProbability,
     string ConditionCode,
-    string ConditionVi);
+    string ConditionVi,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ApparentTempMinC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ApparentTempMaxC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? WindSpeedMaxKmh = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? UvIndexMax = null);
 
 public sealed record WeeklyDayOutfit(
     DateOnly Date,

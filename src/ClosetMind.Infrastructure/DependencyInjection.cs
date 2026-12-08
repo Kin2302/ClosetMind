@@ -30,9 +30,15 @@ public static class DependencyInjection
             .Validate(value => !string.IsNullOrWhiteSpace(value.Model), "Gemini model is required.")
             .ValidateOnStart();
 
+        services.AddOptions<OpenAiCompatibleOptions>().BindConfiguration("OpenAiCompat")
+            .Validate(value => value.TimeoutSeconds is >= 1 and <= 300, "OpenAiCompat timeout must be 1–300 seconds.")
+            .Validate(value => string.IsNullOrWhiteSpace(value.EndpointUrl) || IsValidHttpsUrl(value.EndpointUrl), "OpenAiCompat:EndpointUrl must be a valid HTTPS URL.")
+            .ValidateOnStart();
+
         services.AddOptions<LlmOptions>().BindConfiguration("Llm")
             .Validate(value => value.TimeoutSeconds is >= 1 and <= 300, "Llm timeout must be 1–300 seconds.")
-            .Validate(value => value.ProviderOrder.Length > 0 && value.ProviderOrder.All(p => p is "groq" or "gemini"), "Llm provider order contains unsupported provider.")
+            .Validate(value => value.ProviderOrder.Length > 0 && value.ProviderOrder.All(p => p is "groq" or "gemini" or "openaicompat"), "Llm provider order contains unsupported provider.")
+            .Validate(value => value.CritiqueProviderOrder.All(p => p is "groq" or "gemini" or "openaicompat"), "Llm critique provider order contains unsupported provider.")
             .ValidateOnStart();
 
         services.AddOptions<WeatherOptions>().BindConfiguration("Weather")
@@ -88,7 +94,7 @@ public static class DependencyInjection
             .Configure<IOptions<TryOnOptions>>((cacheOpts, tryOnOpts) =>
                 cacheOpts.SizeLimit = (long)tryOnOpts.Value.CacheSizeLimitMb * 1024 * 1024);
 
-        foreach (var name in new[] { "Groq", "Gemini", "OpenMeteo", "MetNo", "Recognition", "Fashn", "Modal", "Fal", "OmniTry" })
+        foreach (var name in new[] { "Groq", "Gemini", "OpenAiCompat", "OpenMeteo", "MetNo", "Recognition", "Fashn", "Modal", "Fal", "OmniTry" })
         {
             services.AddHttpClient(name, client =>
                 {
@@ -102,8 +108,10 @@ public static class DependencyInjection
         services.AddHttpClient("Cloudinary", client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
+        services.AddSingleton<ApiKeyPool>();
         services.AddTransient<ILlmChatProvider, GroqLlmChatProvider>();
         services.AddTransient<ILlmChatProvider, GeminiLlmChatProvider>();
+        services.AddTransient<ILlmChatProvider, OpenAiCompatibleLlmProvider>();
         services.AddTransient<ILlmChatOrchestrator, FallbackLlmChatOrchestrator>();
         services.AddTransient<IChatClient, ClosetMindChatClient>();
 

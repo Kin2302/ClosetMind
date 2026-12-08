@@ -3,20 +3,43 @@ namespace ClosetMind.Application.Options;
 public sealed class GroqOptions
 {
     public string ApiKey { get; init; } = "";
+    public string ApiKeys { get; init; } = "";
     public string Model { get; init; } = "openai/gpt-oss-20b";
+    public string? FastModel { get; init; }
+    public string? CritiqueModel { get; init; }
     public int TimeoutSeconds { get; init; } = 60;
 }
 
 public sealed class GeminiOptions
 {
     public string ApiKey { get; init; } = "";
+    public string ApiKeys { get; init; } = "";
     public string Model { get; init; } = "gemini-3.5-flash-lite";
+    public string? FastModel { get; init; }
+    public string? CritiqueModel { get; init; }
+    public string? SearchModel { get; init; }
+    public string[] FallbackModels { get; init; } = [];
     public int TimeoutSeconds { get; init; } = 60;
+}
+
+public sealed class OpenAiCompatibleOptions
+{
+    public string EndpointUrl { get; init; } = "";
+    public string ApiKey { get; init; } = "";
+    public string ApiKeys { get; init; } = "";
+    public string Model { get; init; } = "";
+    public string? FastModel { get; init; }
+    public string? CritiqueModel { get; init; }
+    public int TimeoutSeconds { get; init; } = 30;
+    public bool StrictJsonSchema { get; init; }
+    public bool UseJsonObjectMode { get; init; }
 }
 
 public sealed class LlmOptions
 {
     public string[] ProviderOrder { get; init; } = ["groq", "gemini"];
+    public string[] CritiqueProviderOrder { get; init; } = [];
+    public bool EnableSecondPassReview { get; init; } = true;
     public int TimeoutSeconds { get; init; } = 60;
 }
 
