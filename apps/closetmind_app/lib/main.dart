@@ -12,9 +12,13 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final serverConfigStore = FileServerConfigStore();
-  final savedBaseUrl = kAllowServerUrlOverride
+  var savedBaseUrl = kAllowServerUrlOverride
       ? await serverConfigStore.loadBaseUrl()
       : null;
+  if (savedBaseUrl != null && ServerUrlParser.isPrivateLanUrl(savedBaseUrl)) {
+    await serverConfigStore.clearBaseUrl();
+    savedBaseUrl = null;
+  }
 
   var firebaseReady = false;
   try {
@@ -35,6 +39,7 @@ Future<void> main() async {
       wardrobeRepository: FirestoreWardrobeRepository(),
       serverConfigStore: serverConfigStore,
       initialServerBaseUrl: savedBaseUrl,
+      warmUpServerOnStart: true,
     ),
   );
 }

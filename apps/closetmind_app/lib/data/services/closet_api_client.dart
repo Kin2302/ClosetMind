@@ -46,19 +46,22 @@ class ServerHealthResult {
 
 /// Authenticated HTTP client for the ClosetMind .NET 10 AI Gateway.
 class ClosetApiClient {
+  static const String defaultProductionBaseUrl =
+      'https://closetmind-jkn9.onrender.com';
+
   ClosetApiClient({
     String? baseUrl,
     String? initialOverrideUrl,
     http.Client? httpClient,
     required this._getIdToken,
-    this._timeout = const Duration(seconds: 30),
+    this._timeout = const Duration(seconds: 60),
     this.allowInsecureHttp = kAllowServerUrlOverride,
     this.allowRuntimeOverride = kAllowServerUrlOverride,
   }) : defaultBaseUrl = _normalizeBaseUrl(
          baseUrl ??
              const String.fromEnvironment(
                'API_BASE_URL',
-               defaultValue: 'http://10.0.2.2:5000',
+               defaultValue: defaultProductionBaseUrl,
              ),
        ),
        _baseUrl = _normalizeBaseUrl(
@@ -69,7 +72,7 @@ class ClosetApiClient {
              : (baseUrl ??
                    const String.fromEnvironment(
                      'API_BASE_URL',
-                     defaultValue: 'http://10.0.2.2:5000',
+                     defaultValue: defaultProductionBaseUrl,
                    )),
        ),
        _http = httpClient ?? http.Client();
@@ -81,6 +84,7 @@ class ClosetApiClient {
   final Duration _timeout;
   final bool allowInsecureHttp;
   final bool allowRuntimeOverride;
+  bool _warmUpInFlight = false;
 
   String get baseUrl => _baseUrl;
 
@@ -117,13 +121,29 @@ class ClosetApiClient {
     return result.ok;
   }
 
-  Future<ServerHealthResult> checkHealthAt(String targetBaseUrl) async {
+  /// Sends a non-blocking `/health` ping so Render Free Tier wakes up early.
+  Future<void> warmUp({Duration timeout = const Duration(seconds: 55)}) async {
+    if (_warmUpInFlight) return;
+    _warmUpInFlight = true;
+    try {
+      await _http.get(Uri.parse('$_baseUrl/health')).timeout(timeout);
+    } catch (_) {
+      // Best-effort background warmup; never surface startup errors.
+    } finally {
+      _warmUpInFlight = false;
+    }
+  }
+
+  Future<ServerHealthResult> checkHealthAt(
+    String targetBaseUrl, {
+    Duration timeout = const Duration(seconds: 55),
+  }) async {
     final normalized = _normalizeBaseUrl(targetBaseUrl);
     final stopwatch = Stopwatch()..start();
     try {
       final response = await _http
           .get(Uri.parse('$normalized/health'))
-          .timeout(const Duration(seconds: 5));
+          .timeout(timeout);
       stopwatch.stop();
       if (response.statusCode == 200) {
         return ServerHealthResult(
@@ -144,7 +164,7 @@ class ClosetApiClient {
         ok: false,
         elapsedMs: stopwatch.elapsedMilliseconds,
         errorMessage:
-            'Quá thời gian chờ (5s). Kiểm tra Visual Studio đã bấm F5, chung Wi-Fi và đã mở cổng 5080.',
+            'Máy chủ phản hồi chậm (có thể đang khởi động lại sau khi nghỉ). Vui lòng đợi thêm vài giây rồi thử lại.',
       );
     } on SocketException {
       stopwatch.stop();
@@ -152,7 +172,7 @@ class ClosetApiClient {
         ok: false,
         elapsedMs: stopwatch.elapsedMilliseconds,
         errorMessage:
-            'Không thể kết nối tới $normalized. Kiểm tra IP Wi-Fi và Firewall cổng 5080.',
+            'Không thể kết nối tới $normalized. Hãy kiểm tra mạng và địa chỉ máy chủ.',
       );
     } catch (_) {
       stopwatch.stop();
@@ -275,7 +295,7 @@ class ClosetApiClient {
       );
     } on TimeoutException {
       throw const ClosetApiException(
-        'Máy chủ AI phản hồi quá chậm. Vui lòng thử lại sau ít phút.',
+        'Máy chủ AI đang khởi động lại hoặc phản hồi chậm (mất khoảng 30–50 giây ở lượt đầu). Vui lòng bấm thử lại sau vài giây.',
       );
     } on SocketException {
       throw const ClosetApiException(
@@ -316,7 +336,7 @@ class ClosetApiClient {
       return _parseJsonResponse(response);
     } on TimeoutException {
       throw const ClosetApiException(
-        'Máy chủ AI phản hồi quá chậm. Vui lòng thử lại sau ít phút.',
+        'Máy chủ AI đang khởi động lại hoặc phản hồi chậm (mất khoảng 30–50 giây ở lượt đầu). Vui lòng bấm thử lại sau vài giây.',
       );
     } on SocketException {
       throw const ClosetApiException(
@@ -368,8 +388,14 @@ class ClosetApiClient {
       );
     }
     if (response.statusCode >= 500) {
+      final fallback =
+          (response.statusCode == 502 ||
+              response.statusCode == 503 ||
+              response.statusCode == 504)
+          ? 'Máy chủ AI đang khởi động lại. Vui lòng đợi 20–30 giây rồi thử lại.'
+          : 'Dịch vụ AI đang tạm bận. Vui lòng thử lại sau.';
       throw ClosetApiException(
-        serverMessage ?? 'Dịch vụ AI đang tạm bận. Vui lòng thử lại sau.',
+        serverMessage ?? fallback,
         statusCode: response.statusCode,
       );
     }

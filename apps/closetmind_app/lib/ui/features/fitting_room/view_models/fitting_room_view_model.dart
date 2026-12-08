@@ -7,6 +7,7 @@ import '../../../../data/repositories/auth_repository.dart';
 import '../../../../data/repositories/fitting_room_repository.dart';
 import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/cloudinary_media_service.dart';
+import '../../../../data/services/gallery_saver_service.dart';
 import '../../../../data/services/garment_photo_picker.dart';
 import '../../../../data/services/try_on_service.dart';
 import '../../../../domain/models/fitting_room_models.dart';
@@ -20,13 +21,15 @@ class FittingRoomViewModel extends ChangeNotifier {
     required this._imageLoader,
     required this._mediaUploadService,
     required this._photoPicker,
-  });
+    GallerySaverService? gallerySaver,
+  }) : _gallerySaver = gallerySaver ?? MethodChannelGallerySaverService();
 
   final FittingRoomRepository _repository;
   final TryOnService _tryOnService;
   final TryOnImageLoader _imageLoader;
   final MediaUploadService _mediaUploadService;
   final GarmentPhotoPicker _photoPicker;
+  final GallerySaverService _gallerySaver;
 
   AppUser? _user;
   List<GarmentItem> _localItems = const [];
@@ -34,6 +37,9 @@ class FittingRoomViewModel extends ChangeNotifier {
   bool _isLoadingLobby = false;
   bool _isBusy = false;
   String? _errorMessage;
+  String? _noticeMessage;
+  String? _closingBySelfCode;
+  String? _pendingInviteCode;
 
   FittingRoom? _activeRoom;
   List<RoomMember> _members = const [];
@@ -69,6 +75,27 @@ class FittingRoomViewModel extends ChangeNotifier {
   bool get isLoadingLobby => _isLoadingLobby;
   bool get isBusy => _isBusy;
   String? get errorMessage => _errorMessage;
+  String? get noticeMessage => _noticeMessage;
+  String? get pendingInviteCode => _pendingInviteCode;
+
+  void queuePendingInviteCode(String rawInput) {
+    final code = FittingRoomCode.extract(rawInput);
+    if (code == null || _pendingInviteCode == code) return;
+    _pendingInviteCode = code;
+    notifyListeners();
+  }
+
+  String? consumePendingInviteCode() {
+    final code = _pendingInviteCode;
+    _pendingInviteCode = null;
+    return code;
+  }
+
+  void clearPendingInviteCode() {
+    if (_pendingInviteCode == null) return;
+    _pendingInviteCode = null;
+    notifyListeners();
+  }
 
   FittingRoom? get activeRoom => _activeRoom;
   List<RoomMember> get members => _members;
@@ -276,7 +303,22 @@ class FittingRoomViewModel extends ChangeNotifier {
     _comments = const [];
     _resetTryOnState();
     _errorMessage = null;
+    _noticeMessage = null;
+    _closingBySelfCode = null;
     notifyListeners();
+  }
+
+  void _clearActiveRoomLocalState() {
+    _tryOnSeq++;
+    _cancelSubscriptions();
+    _activeRoom = null;
+    _members = const [];
+    _rackItems = const [];
+    _looks = const [];
+    _activeLookId = null;
+    _votes = const [];
+    _comments = const [];
+    _resetTryOnState();
   }
 
   void updateLocalItems(List<GarmentItem> items) {
@@ -288,6 +330,12 @@ class FittingRoomViewModel extends ChangeNotifier {
   void clearError() {
     if (_errorMessage == null) return;
     _errorMessage = null;
+    notifyListeners();
+  }
+
+  void clearNotice() {
+    if (_noticeMessage == null) return;
+    _noticeMessage = null;
     notifyListeners();
   }
 
@@ -320,6 +368,7 @@ class FittingRoomViewModel extends ChangeNotifier {
 
     _isBusy = true;
     _errorMessage = null;
+    _noticeMessage = null;
     notifyListeners();
 
     try {
@@ -360,6 +409,7 @@ class FittingRoomViewModel extends ChangeNotifier {
 
     _isBusy = true;
     _errorMessage = null;
+    _noticeMessage = null;
     notifyListeners();
 
     try {
@@ -381,16 +431,7 @@ class FittingRoomViewModel extends ChangeNotifier {
   Future<void> leaveActiveRoom() async {
     final room = _activeRoom;
     final uid = _user?.uid;
-    _tryOnSeq++;
-    _cancelSubscriptions();
-    _activeRoom = null;
-    _members = const [];
-    _rackItems = const [];
-    _looks = const [];
-    _activeLookId = null;
-    _votes = const [];
-    _comments = const [];
-    _resetTryOnState();
+    _clearActiveRoomLocalState();
     _errorMessage = null;
     notifyListeners();
 
@@ -406,10 +447,12 @@ class FittingRoomViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> closeRoom(FittingRoom room) async {
+  Future<bool> closeRoom(FittingRoom room) async {
     final uid = _user?.uid;
-    if (uid == null || room.hostUid != uid) return;
+    if (uid == null || room.hostUid != uid) return false;
     _errorMessage = null;
+    _noticeMessage = null;
+    _closingBySelfCode = room.roomCode;
 
     try {
       await _repository.updateRoomSettings(
@@ -417,14 +460,24 @@ class FittingRoomViewModel extends ChangeNotifier {
         status: 'closed',
       );
       await _cleanupRoomMedia(room);
+      _hostedRooms = _hostedRooms
+          .where((r) => r.roomCode != room.roomCode)
+          .toList(growable: false);
       if (_activeRoom?.roomCode == room.roomCode) {
         await leaveActiveRoom();
       } else {
-        await loadHostedRooms();
+        unawaited(loadHostedRooms());
       }
+      _noticeMessage =
+          'Đã đóng phòng #${room.roomCode} và dọn ảnh thử đồ.';
+      notifyListeners();
+      return true;
     } catch (_) {
       _errorMessage = 'Không thể đóng phòng lúc này. Vui lòng thử lại.';
       notifyListeners();
+      return false;
+    } finally {
+      _closingBySelfCode = null;
     }
   }
 
@@ -1113,6 +1166,7 @@ class FittingRoomViewModel extends ChangeNotifier {
       tryOnService: _tryOnService,
       imageLoader: _imageLoader,
       photoPicker: _photoPicker,
+      gallerySaver: _gallerySaver,
     )..bindUser(_user?.uid);
     vm.seedRoomOutfit(
       look.items.map((e) => e.toTempGarmentItem()).toList(growable: false),
@@ -1547,8 +1601,23 @@ class FittingRoomViewModel extends ChangeNotifier {
     _roomSub = _repository.watchRoom(code).listen(
       (updated) {
         if (updated == null) {
-          _activeRoom = null;
-          _errorMessage = 'Phòng thay đồ này không còn tồn tại.';
+          _clearActiveRoomLocalState();
+          _errorMessage = null;
+          _noticeMessage = 'Phòng thay đồ này không còn tồn tại.';
+          if (_user != null) {
+            unawaited(loadHostedRooms());
+          }
+        } else if (!updated.isOpen) {
+          if (_closingBySelfCode == updated.roomCode) return;
+          _clearActiveRoomLocalState();
+          _hostedRooms = _hostedRooms
+              .where((r) => r.roomCode != updated.roomCode)
+              .toList(growable: false);
+          _errorMessage = null;
+          _noticeMessage = 'Phòng #${updated.roomCode} đã được chủ phòng đóng.';
+          if (_user != null) {
+            unawaited(loadHostedRooms());
+          }
         } else {
           _activeRoom = updated;
         }

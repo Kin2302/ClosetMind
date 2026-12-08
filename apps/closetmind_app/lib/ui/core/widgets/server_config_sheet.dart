@@ -155,7 +155,7 @@ class _ServerConfigSheetState extends State<_ServerConfigSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Nhập IPv4 máy tính chạy Visual Studio F5 cùng mạng Wi-Fi (VD: 192.168.4.16:5080) hoặc URL Cloud Run.',
+              'Mặc định kết nối máy chủ Render live (lượt đầu có thể mất 30–50 giây để thức dậy). Khi chạy thử máy chủ cục bộ cùng Wi-Fi, bạn có thể nhập IPv4 (VD: 192.168.4.16:5080).',
               style: textTheme.bodySmall,
             ),
             const SizedBox(height: 14),
@@ -175,7 +175,7 @@ class _ServerConfigSheetState extends State<_ServerConfigSheet> {
               },
               decoration: InputDecoration(
                 labelText: 'Địa chỉ máy chủ',
-                hintText: '192.168.4.16:5080',
+                hintText: 'https://closetmind-jkn9.onrender.com',
                 errorText: _validationError,
                 prefixIcon: Icon(
                   Icons.dns_outlined,

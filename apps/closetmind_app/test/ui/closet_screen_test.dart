@@ -108,10 +108,12 @@ void main() {
 
       await tester.tap(find.byKey(const Key('empty_seed_sample_button')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sample_pack_option_women')));
+      await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('clear_sample_button')), findsOneWidget);
       expect(find.text('Đồ mẫu · Xóa'), findsOneWidget);
-      expect(find.text('Áo · 5'), findsOneWidget);
+      expect(find.text('Áo · 6'), findsOneWidget);
     },
   );
 
@@ -158,13 +160,35 @@ void main() {
       // Weather pill shown on Walk-in Top Bar.
       expect(find.text('29°C · Mưa nhẹ'), findsOneWidget);
 
-      // Seed 14 sample garments from Account Sheet.
+      // Seed Women sample garments from Account Sheet, then switch to Men pack.
       await tester.tap(find.byKey(const Key('account_avatar_button')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('seed_sample_button')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sample_pack_option_women')));
+      await tester.pumpAndSettle();
 
-      expect(find.text('Áo · 5'), findsOneWidget);
+      expect(find.text('Áo · 6'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('account_avatar_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('seed_sample_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Đang dùng'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('sample_pack_option_men')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Áo · 8'), findsOneWidget);
+
+      // Switch back to Women pack for Dress cabinet flow below.
+      await tester.tap(find.byKey(const Key('account_avatar_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('seed_sample_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sample_pack_option_women')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Áo · 6'), findsOneWidget);
 
       // Verify Android 48dp tap targets & labeled controls on Walk-in screen.
       final walkinSemantics = tester.ensureSemantics();
@@ -275,6 +299,8 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('empty_seed_sample_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sample_pack_option_women')));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('closet_search_toggle_button')));

@@ -56,6 +56,18 @@ class _TryOnScreenState extends State<TryOnScreen> {
   bool _projectShareConsent = false;
   bool _isProjecting = false;
 
+  Future<void> _handleSaveResult(TryOnViewModel vm) async {
+    final saved = await vm.saveCurrentResultToGallery();
+    if (!mounted || !saved) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Đã lưu ảnh vào Thư viện ảnh (ClosetMind).'),
+        ),
+      );
+  }
+
   Future<void> _handleRunTryOn(TryOnViewModel vm) async {
     if (vm.needsPersonalPhotoConsent) {
       final accepted = await showTryOnConsentSheet(context);
@@ -90,7 +102,7 @@ class _TryOnScreenState extends State<TryOnScreen> {
         builder: (context, constraints) {
           final useFixedViewport =
               widget.roomLaunch == null &&
-              constraints.maxHeight >= 640 &&
+              constraints.maxHeight >= (vm.sessionHistory.isEmpty ? 640 : 740) &&
               textScale <= 1.25 &&
               vm.errorMessage == null &&
               vm.lastPartialNotice == null &&
@@ -107,7 +119,12 @@ class _TryOnScreenState extends State<TryOnScreen> {
                     onSelectMode: vm.isRunning ? null : vm.setMode,
                   ),
                   const SizedBox(height: 8),
-                  Expanded(child: TryOnStageCard(vm: vm)),
+                  Expanded(
+                    child: TryOnStageCard(
+                      vm: vm,
+                      onSaveResult: () => _handleSaveResult(vm),
+                    ),
+                  ),
                   if (selectedGarments.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     _SelectedGarmentsStrip(
@@ -174,7 +191,10 @@ class _TryOnScreenState extends State<TryOnScreen> {
                 const SizedBox(height: 10),
                 SizedBox(
                   height: mirrorHeight,
-                  child: TryOnStageCard(vm: vm),
+                  child: TryOnStageCard(
+                    vm: vm,
+                    onSaveResult: () => _handleSaveResult(vm),
+                  ),
                 ),
                 if (widget.roomLaunch != null && vm.hasResult) ...[
                   const SizedBox(height: 12),

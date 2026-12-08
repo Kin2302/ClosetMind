@@ -4,6 +4,7 @@ import 'package:closetmind_app/data/repositories/auth_repository.dart';
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/data/services/garment_photo_picker.dart';
 import 'package:closetmind_app/domain/models/fitting_room_models.dart';
+import 'package:closetmind_app/ui/core/routing/app_router.dart';
 import 'package:closetmind_app/ui/features/fitting_room/view_models/fitting_room_view_model.dart';
 import 'package:closetmind_app/ui/features/try_on/view_models/try_on_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,16 +24,28 @@ void main() {
   );
 
   group('FittingRoomCode', () {
-    test('extracts 6-char code from raw input, #hash, deep link, and invite text', () {
+    test('extracts 6-char code from raw input, #hash, Web URL, deep link, and invite text', () {
       expect(FittingRoomCode.extract('cm84k2'), 'CM84K2');
       expect(FittingRoomCode.extract('#CM84K2'), 'CM84K2');
+      expect(
+        FittingRoomCode.inviteUri('cm84k2'),
+        'https://closetmind-9980c.web.app/app/rooms/CM84K2',
+      );
+      expect(
+        FittingRoomCode.extract('https://closetmind-9980c.web.app/app/rooms/cm84k2'),
+        'CM84K2',
+      );
+      expect(
+        FittingRoomCode.extract('https://closetmind-9980c.web.app/app/rooms/cm84k2?ref=qr'),
+        'CM84K2',
+      );
       expect(
         FittingRoomCode.extract('closetmind://fitting-room/cm84k2'),
         'CM84K2',
       );
       expect(
         FittingRoomCode.extract(
-          'Mời bạn vào phòng!\nMã phòng: CM84K2\nLink: closetmind://fitting-room/CM84K2',
+          'Mời bạn vào phòng!\nMã phòng: CM84K2\nLink: https://closetmind-9980c.web.app/app/rooms/CM84K2',
         ),
         'CM84K2',
       );
@@ -212,10 +225,16 @@ void main() {
       expect(hostVm.consentAiTemp, isFalse);
       expect(hostVm.consentShareToRoom, isFalse);
 
-      // Đóng phòng -> xóa ảnh tryon-results trên Cloudinary.
-      await hostVm.closeRoom(hostVm.activeRoom!);
+      // Đóng phòng -> xóa ảnh tryon-results trên Cloudinary, chủ phòng thoát ra sảnh, khách tự thoát kèm thông báo.
+      final closedOk = await hostVm.closeRoom(hostVm.activeRoom!);
+      await pumpEventQueue();
+      expect(closedOk, isTrue);
       expect(mediaService.deletedPublicIds, isNotEmpty);
       expect(hostVm.activeRoom, isNull);
+      expect(hostVm.noticeMessage, contains('Đã đóng phòng #CM84K2'));
+      expect(hostVm.hostedRooms, isEmpty);
+      expect(guestVm.activeRoom, isNull);
+      expect(guestVm.noticeMessage, contains('đã được chủ phòng đóng'));
     });
 
     test('Moodboard Canvas: default anatomical placement, frame move, sticker resize/layer, scratchpad transfer & per-frame comments', () async {
@@ -402,6 +421,31 @@ void main() {
       await pumpEventQueue();
       expect(hostVm.activeRoom, isNull);
       expect(hostVm.errorMessage, isNull);
+    });
+
+    test('pendingInviteCode survives bindUser login transition and extractInviteCodeFromUri parses Web & custom links', () {
+      expect(
+        extractInviteCodeFromUri(
+          Uri.parse('https://closetmind-9980c.web.app/app/rooms/cm84k2'),
+        ),
+        'CM84K2',
+      );
+      expect(
+        extractInviteCodeFromUri(
+          Uri.parse('closetmind://fitting-room/DALA26'),
+        ),
+        'DALA26',
+      );
+      expect(extractInviteCodeFromUri(Uri.parse('/closet')), isNull);
+
+      guestVm.bindUser(null);
+      guestVm.queuePendingInviteCode('https://closetmind-9980c.web.app/app/rooms/CM84K2');
+      expect(guestVm.pendingInviteCode, 'CM84K2');
+
+      guestVm.bindUser(guestUser);
+      expect(guestVm.pendingInviteCode, 'CM84K2');
+      expect(guestVm.consumePendingInviteCode(), 'CM84K2');
+      expect(guestVm.pendingInviteCode, isNull);
     });
   });
 }

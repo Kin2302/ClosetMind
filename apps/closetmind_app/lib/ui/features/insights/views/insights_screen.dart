@@ -449,9 +449,11 @@ class _DistributionCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 5),
-                      Text(
-                        '${WardrobeCatalog.colorLabel(entry.colorCode)} (${(entry.ratio * 100).round()}%)',
-                        style: ClosetTypography.tabular(textTheme.bodySmall),
+                      Flexible(
+                        child: Text(
+                          '${WardrobeCatalog.colorLabel(entry.colorCode)} (${(entry.ratio * 100).round()}%)',
+                          style: ClosetTypography.tabular(textTheme.bodySmall),
+                        ),
                       ),
                     ],
                   ),

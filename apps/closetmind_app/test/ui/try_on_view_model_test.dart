@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/data/services/closet_api_client.dart';
+import 'package:closetmind_app/data/services/gallery_saver_service.dart';
 import 'package:closetmind_app/data/services/garment_photo_picker.dart';
 import 'package:closetmind_app/data/services/try_on_service.dart';
 import 'package:closetmind_app/ui/features/try_on/view_models/try_on_view_model.dart';
@@ -15,11 +16,13 @@ void main() {
   TryOnViewModel createVm({
     FakeTryOnService? service,
     FakeGarmentPhotoPicker? picker,
+    GallerySaverService? gallerySaver,
   }) {
     final vm = TryOnViewModel(
       tryOnService: service ?? FakeTryOnService(),
       imageLoader: FakeTryOnImageLoader(),
       photoPicker: picker ?? FakeGarmentPhotoPicker(),
+      gallerySaver: gallerySaver ?? _FakeGallerySaverService(),
     );
     vm.bindUser('uid-1');
     vm.updateItems(buildSampleGarments());
@@ -159,5 +162,58 @@ void main() {
       expect(vm.hasResult, isFalse);
       expect(vm.errorMessage, 'Hàng đợi thử đồ đang đầy. Vui lòng thử lại sau.');
     });
+
+    test('lưu lịch sử phiên (tối đa 10, chống trùng, xóa khi đổi user) và lưu ảnh về thư viện', () async {
+      final saver = _FakeGallerySaverService();
+      final vm = createVm(gallerySaver: saver);
+
+      await vm.runTryOn();
+      expect(vm.sessionHistory, hasLength(1));
+      final firstId = vm.sessionHistory.first.id;
+      expect(vm.activeHistoryId, firstId);
+
+      // Chạy bộ thứ 2 -> lên đầu danh sách.
+      final pants = vm.supportedGarments.firstWhere((e) => e.category == 'pants');
+      vm.toggleGarment(pants);
+      await vm.runTryOn();
+      expect(vm.sessionHistory, hasLength(2));
+      expect(vm.sessionHistory.first.id, isNot(firstId));
+
+      // Chọn lại mục lịch sử đầu tiên -> khôi phục kết quả.
+      vm.selectHistoryEntry(firstId);
+      expect(vm.activeHistoryId, firstId);
+      expect(vm.hasResult, isTrue);
+
+      // Lưu ảnh thành công.
+      expect(await vm.saveCurrentResultToGallery(), isTrue);
+      expect(saver.savedFilenames, hasLength(1));
+      expect(saver.savedFilenames.first, endsWith('.png'));
+
+      // Lỗi khi lưu -> báo lỗi nhưng không mất ảnh đang xem.
+      saver.failWith = const ClosetApiException('Bộ nhớ máy đã đầy.');
+      expect(await vm.saveCurrentResultToGallery(), isFalse);
+      expect(vm.errorMessage, 'Bộ nhớ máy đã đầy.');
+      expect(vm.hasResult, isTrue);
+
+      // Đổi user -> xóa sạch lịch sử phiên.
+      vm.bindUser('uid-2');
+      expect(vm.sessionHistory, isEmpty);
+      expect(vm.activeHistoryId, isNull);
+    });
   });
+}
+
+class _FakeGallerySaverService implements GallerySaverService {
+  final List<String> savedFilenames = [];
+  ClosetApiException? failWith;
+
+  @override
+  Future<void> saveTryOnImage({
+    required Uint8List bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    if (failWith != null) throw failWith!;
+    savedFilenames.add(filename);
+  }
 }

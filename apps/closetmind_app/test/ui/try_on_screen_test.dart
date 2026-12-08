@@ -250,4 +250,45 @@ void main() {
       expect(find.byKey(const Key('run_tryon_button')), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Thử đồ AI: hiện nút Lưu ảnh và dải lịch sử phiên sau khi có kết quả, không tràn ở 390x844',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(() {
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final vm = TryOnViewModel(
+        tryOnService: FakeTryOnService(),
+        imageLoader: FakeTryOnImageLoader(),
+        photoPicker: FakeGarmentPhotoPicker(),
+      );
+      vm.bindUser('uid-test');
+      vm.updateItems(buildSampleGarments());
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ClosetTheme.light(),
+          home: ChangeNotifierProvider<TryOnViewModel>.value(
+            value: vm,
+            child: const Scaffold(body: TryOnScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('run_tryon_button')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('save_tryon_result_button')), findsOneWidget);
+      expect(find.byKey(const Key('tryon_session_history_strip')), findsOneWidget);
+    },
+  );
 }

@@ -54,7 +54,7 @@ class RoomInviteSheet extends StatelessWidget {
               Text('Mời bạn vào phòng', style: textTheme.headlineMedium),
               const SizedBox(height: 6),
               Text(
-                'Bạn bè chỉ cần nhập mã 6 ký tự hoặc dán lời mời để cùng ghép đồ và bình chọn realtime.',
+                'Bạn bè có thể quét mã QR, mở link trên Web hoặc dán vào App để cùng ghép đồ và bình chọn realtime.',
                 style: textTheme.bodyMedium?.copyWith(color: colors.warmUmber),
               ),
               const SizedBox(height: 20),

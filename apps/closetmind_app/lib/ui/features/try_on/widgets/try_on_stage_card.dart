@@ -13,9 +13,10 @@ import 'before_after_slider.dart';
 /// Houses Idle preview (standard model / personal photo / empty picker),
 /// 1:1 [BeforeAfterSlider] result, and Storytelling Loading vignette.
 class TryOnStageCard extends StatelessWidget {
-  const TryOnStageCard({super.key, required this.vm});
+  const TryOnStageCard({super.key, required this.vm, this.onSaveResult});
 
   final TryOnViewModel vm;
+  final VoidCallback? onSaveResult;
 
   static const BorderRadius _cardRadius = BorderRadius.all(Radius.circular(20));
 
@@ -65,7 +66,11 @@ class TryOnStageCard extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        _StageFooterControls(vm: vm),
+        _StageFooterControls(vm: vm, onSaveResult: onSaveResult),
+        if (!vm.isRunning && vm.sessionHistory.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          _SessionHistoryStrip(vm: vm),
+        ],
         if (vm.lastPartialNotice != null) ...[
           const SizedBox(height: 6),
           Semantics(
@@ -187,6 +192,8 @@ class _StageViewportContent extends StatelessWidget {
         vm.selectedModel.assetPath,
         fit: BoxFit.cover,
         alignment: Alignment.topCenter,
+        cacheWidth: 900,
+        filterQuality: FilterQuality.medium,
         semanticLabel: vm.selectedModel.label,
         errorBuilder: (_, _, _) => Center(
           child: Text(vm.selectedModel.label, style: textTheme.bodyMedium),
@@ -199,6 +206,8 @@ class _StageViewportContent extends StatelessWidget {
         vm.personalPhoto!.bytes,
         fit: BoxFit.cover,
         alignment: Alignment.topCenter,
+        cacheWidth: 900,
+        filterQuality: FilterQuality.medium,
         semanticLabel: 'Ảnh cá nhân bạn đã chọn',
       );
     }
@@ -341,9 +350,10 @@ class _ThreeDotProgressRow extends StatelessWidget {
 }
 
 class _StageFooterControls extends StatelessWidget {
-  const _StageFooterControls({required this.vm});
+  const _StageFooterControls({required this.vm, this.onSaveResult});
 
   final TryOnViewModel vm;
+  final VoidCallback? onSaveResult;
 
   @override
   Widget build(BuildContext context) {
@@ -374,6 +384,25 @@ class _StageFooterControls extends StatelessWidget {
                 style: textTheme.labelMedium?.copyWith(color: colors.deepSage),
               ),
             ),
+          TextButton.icon(
+            key: const Key('save_tryon_result_button'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              foregroundColor: colors.deepTerracottaInk,
+            ),
+            onPressed: vm.isSavingResult ? null : onSaveResult,
+            icon: vm.isSavingResult
+                ? SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.deepTerracottaInk,
+                    ),
+                  )
+                : const Icon(Icons.download_rounded, size: 18),
+            label: Text(vm.isSavingResult ? 'Đang lưu...' : 'Lưu ảnh'),
+          ),
           TextButton.icon(
             key: const Key('close_tryon_result_button'),
             style: TextButton.styleFrom(
@@ -515,6 +544,88 @@ class _ModelPresetPill extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SessionHistoryStrip extends StatelessWidget {
+  const _SessionHistoryStrip({required this.vm});
+
+  final TryOnViewModel vm;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+    final entries = vm.sessionHistory;
+
+    return SizedBox(
+      key: const Key('tryon_session_history_strip'),
+      height: 54,
+      child: Row(
+        children: [
+          Text(
+            'Đã thử',
+            style: textTheme.labelSmall?.copyWith(color: colors.warmUmber),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: entries.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final entry = entries[index];
+                final isSelected =
+                    vm.hasResult && vm.activeHistoryId == entry.id;
+                final label = entry.garmentNames.isNotEmpty
+                    ? 'Xem lại lần thử ${entry.garmentNames.join(", ")}'
+                    : 'Xem lại lần thử ${index + 1}';
+
+                return Semantics(
+                  button: true,
+                  selected: isSelected,
+                  label: label,
+                  child: Tooltip(
+                    message: label,
+                    child: InkWell(
+                      key: Key('tryon_history_item_${entry.id}'),
+                      onTap: () => vm.selectHistoryEntry(entry.id),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 48,
+                        height: 52,
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: colors.canvas,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isSelected
+                                ? colors.terracotta
+                                : colors.hairlineSand,
+                            width: isSelected ? 2 : 1,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(7),
+                          child: Image.memory(
+                            entry.resultBytes,
+                            fit: BoxFit.cover,
+                            alignment: Alignment.topCenter,
+                            cacheWidth: 160,
+                            filterQuality: FilterQuality.low,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

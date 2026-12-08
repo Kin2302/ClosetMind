@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +10,7 @@ import 'data/repositories/planner_repository.dart';
 import 'data/repositories/wardrobe_repository.dart';
 import 'data/services/closet_api_client.dart';
 import 'data/services/cloudinary_media_service.dart';
+import 'data/services/gallery_saver_service.dart';
 import 'data/services/garment_photo_picker.dart';
 import 'data/services/garment_recognition_service.dart';
 import 'data/services/open_meteo_client.dart';
@@ -39,9 +42,11 @@ class ClosetMindApp extends StatefulWidget {
     this._plannerService,
     this._tryOnService,
     this._tryOnImageLoader,
+    this._gallerySaverService,
     this._fittingRoomRepository,
     this._serverConfigStore,
     this._initialServerBaseUrl,
+    this.warmUpServerOnStart = false,
   });
 
   final AuthRepository authRepository;
@@ -57,9 +62,11 @@ class ClosetMindApp extends StatefulWidget {
   final OutfitPlannerService? _plannerService;
   final TryOnService? _tryOnService;
   final TryOnImageLoader? _tryOnImageLoader;
+  final GallerySaverService? _gallerySaverService;
   final FittingRoomRepository? _fittingRoomRepository;
   final ServerConfigStore? _serverConfigStore;
   final String? _initialServerBaseUrl;
+  final bool warmUpServerOnStart;
 
   @override
   State<ClosetMindApp> createState() => _ClosetMindAppState();
@@ -122,10 +129,13 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
       service:
           widget._plannerService ?? ApiOutfitPlannerService(apiClient: _apiClient),
     );
+    final gallerySaver =
+        widget._gallerySaverService ?? MethodChannelGallerySaverService();
     _tryOnViewModel = TryOnViewModel(
       tryOnService: _tryOnService,
       imageLoader: _tryOnImageLoader,
       photoPicker: _photoPicker,
+      gallerySaver: gallerySaver,
     );
     _fittingRoomViewModel = FittingRoomViewModel(
       repository: widget._fittingRoomRepository ?? FirestoreFittingRoomRepository(),
@@ -133,8 +143,9 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
       imageLoader: _tryOnImageLoader,
       mediaUploadService: _mediaUploadService,
       photoPicker: _photoPicker,
+      gallerySaver: gallerySaver,
     );
-    _router = buildAppRouter(_authViewModel);
+    _router = buildAppRouter(_authViewModel, _fittingRoomViewModel);
 
     _closetViewModel.bindUser(_authViewModel.user?.uid);
     _plannerViewModel.bindUser(_authViewModel.user?.uid);
@@ -143,6 +154,9 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
     _authViewModel.addListener(_syncWardrobeUser);
     _closetViewModel.addListener(_syncWardrobeItems);
     _plannerViewModel.addListener(_syncWeatherCity);
+    if (widget.warmUpServerOnStart) {
+      unawaited(_apiClient.warmUp());
+    }
   }
 
   Future<void> _detachAllRealtime() => Future.wait([
@@ -157,6 +171,9 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
     _plannerViewModel.bindUser(uid);
     _tryOnViewModel.bindUser(uid);
     _fittingRoomViewModel.bindUser(user);
+    if (widget.warmUpServerOnStart && user != null) {
+      unawaited(_apiClient.warmUp());
+    }
   }
 
   void _syncWardrobeItems() {

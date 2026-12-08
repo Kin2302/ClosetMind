@@ -79,7 +79,7 @@ void main() {
     ]);
     expect(body['location'], {'latitude': 10.7769, 'longitude': 106.7009});
     expect(body['stylePreset'], 'minimalist');
-    expect((body['items'] as List), hasLength(14));
+    expect((body['items'] as List), hasLength(20));
     final memory = body['styleMemory'] as Map<String, dynamic>;
     expect(memory['preferredColors'], ['white']);
     expect(memory['likedOutfits'], [

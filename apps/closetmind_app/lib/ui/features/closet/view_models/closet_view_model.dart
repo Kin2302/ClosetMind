@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/wardrobe_repository.dart';
+import '../../../../data/seed/sample_garments_seed.dart';
 import '../../../../data/services/cloudinary_media_service.dart';
 import '../../../../data/services/open_meteo_client.dart';
 import '../../../../domain/models/garment_item.dart';
@@ -52,6 +53,8 @@ class ClosetViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   bool get hasSampleItems => _items.any((item) => item.isSample);
+
+  SampleWardrobePack? get loadedSamplePack => detectLoadedSamplePack(_items);
 
   /// Allows any signed-in account by default (for demo/judges on empty wardrobe),
   /// or restricts to `SAMPLE_SEED_EMAIL` when explicitly configured via `--dart-define`.
@@ -192,8 +195,10 @@ class ClosetViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> seedSampleWardrobe() => _runMutation(
-    (uid) => _wardrobeRepository.seedSampleGarments(uid),
+  Future<bool> seedSampleWardrobe({
+    SampleWardrobePack pack = SampleWardrobePack.women,
+  }) => _runMutation(
+    (uid) => _wardrobeRepository.seedSampleGarments(uid, pack: pack),
     failureMessage: 'Không thể nạp tủ đồ mẫu lúc này. Vui lòng thử lại.',
   );
 

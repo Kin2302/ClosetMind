@@ -1,3 +1,4 @@
+import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/domain/models/garment_item.dart';
 import 'package:closetmind_app/domain/models/weather_snapshot.dart';
 import 'package:closetmind_app/ui/features/closet/view_models/closet_view_model.dart';
@@ -56,8 +57,21 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(seeded, isTrue);
-      expect(vm.items.length, 15);
+      expect(vm.items.length, 21);
       expect(vm.hasSampleItems, isTrue);
+      expect(vm.loadedSamplePack, SampleWardrobePack.women);
+
+      final switchedMen = await vm.seedSampleWardrobe(pack: SampleWardrobePack.men);
+      await Future<void>.delayed(Duration.zero);
+      expect(switchedMen, isTrue);
+      expect(vm.items.length, 19);
+      expect(vm.loadedSamplePack, SampleWardrobePack.men);
+
+      final switchedBoth = await vm.seedSampleWardrobe(pack: SampleWardrobePack.both);
+      await Future<void>.delayed(Duration.zero);
+      expect(switchedBoth, isTrue);
+      expect(vm.items.length, 30);
+      expect(vm.loadedSamplePack, SampleWardrobePack.both);
 
       final cleared = await vm.clearSampleWardrobe();
       await Future<void>.delayed(Duration.zero);
@@ -66,6 +80,7 @@ void main() {
       expect(vm.items.length, 1);
       expect(vm.items.single.id, 'real-1');
       expect(vm.hasSampleItems, isFalse);
+      expect(vm.loadedSamplePack, isNull);
     });
 
     test('filters by category and Vietnamese color/name search', () async {
@@ -83,7 +98,7 @@ void main() {
       expect(vm.filteredItems.single.id, 'sample_dress_olive_midi');
 
       vm.resetFilters();
-      expect(vm.filteredItems.length, 14);
+      expect(vm.filteredItems.length, 20);
     });
 
     test('toggleFavorite and markWornToday update garment state', () async {

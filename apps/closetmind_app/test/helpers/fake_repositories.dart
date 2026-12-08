@@ -155,10 +155,16 @@ class InMemoryWardrobeRepository implements WardrobeRepository {
   }
 
   @override
-  Future<void> seedSampleGarments(String uid) async {
+  Future<void> seedSampleGarments(
+    String uid, {
+    SampleWardrobePack pack = SampleWardrobePack.women,
+  }) async {
     if (shouldFailMutation) throw Exception('Seed failed');
+    final samples = buildSampleGarments(pack: pack);
+    final nextIds = samples.map((e) => e.id).toSet();
+    _items.removeWhere((item) => item.isSample && !nextIds.contains(item.id));
     final existingIds = _items.map((e) => e.id).toSet();
-    for (final sample in buildSampleGarments()) {
+    for (final sample in samples) {
       if (!existingIds.contains(sample.id)) {
         _items.add(sample);
       }

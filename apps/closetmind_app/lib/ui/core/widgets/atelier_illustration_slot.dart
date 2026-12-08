@@ -87,6 +87,8 @@ class _AtelierIllustrationSlotState extends State<AtelierIllustrationSlot>
   Widget build(BuildContext context) {
     final colors = context.closetColors;
     final dimension = widget.size ?? (widget.compact ? 128.0 : 188.0);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final decodePx = (dimension * dpr).round().clamp(160, 720);
 
     final illustration = SizedBox(
       width: dimension,
@@ -96,6 +98,8 @@ class _AtelierIllustrationSlotState extends State<AtelierIllustrationSlot>
         child: Image.asset(
           widget.scene.assetPath,
           fit: BoxFit.contain,
+          cacheWidth: decodePx,
+          filterQuality: FilterQuality.medium,
           errorBuilder: (_, _, _) => CustomPaint(
             size: Size.square(dimension),
             painter: _AtelierFallbackPainter(

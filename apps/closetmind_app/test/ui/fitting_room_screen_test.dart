@@ -2,10 +2,14 @@ import 'package:closetmind_app/app.dart';
 import 'package:closetmind_app/data/repositories/auth_repository.dart';
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/domain/models/fitting_room_models.dart';
+import 'package:closetmind_app/ui/core/theme/closet_theme.dart';
 import 'package:closetmind_app/ui/core/widgets/floating_nav_dock.dart';
+import 'package:closetmind_app/ui/features/fitting_room/view_models/fitting_room_view_model.dart';
+import 'package:closetmind_app/ui/features/fitting_room/views/fitting_room_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 
 import '../helpers/fake_repositories.dart';
 
@@ -138,6 +142,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Mời bạn vào phòng'), findsOneWidget);
       expect(find.text('CM84K2'), findsOneWidget);
+      expect(
+        FittingRoomCode.inviteShareText('CM84K2', 'Đồ đi cà phê'),
+        contains('https://closetmind-9980c.web.app/app/rooms/CM84K2'),
+      );
       Navigator.of(tester.element(find.text('Mời bạn vào phòng'))).pop();
       await tester.pumpAndSettle();
 
@@ -274,6 +282,124 @@ void main() {
         ),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'Đóng phòng có hộp xác nhận 2 bước: từ Cài đặt phòng và từ nút Đóng ngoài sảnh đều thoát về sảnh kèm thông báo',
+    (tester) async {
+      const host = AppUser(
+        uid: 'host-1',
+        email: 'host@closetmind.vn',
+        displayName: 'Minh Anh',
+      );
+      final env = await pumpFittingRoom(tester, user: host);
+
+      await tester.enterText(
+        find.byKey(const Key('create_room_title_field')),
+        'Phòng test đóng',
+      );
+      await tester.tap(find.byKey(const Key('create_room_button')));
+      await tester.pumpAndSettle();
+
+      // Mở Cài đặt phòng -> bấm Đóng phòng -> bấm Hủy ở hộp xác nhận -> vẫn ở trong phòng.
+      await tester.tap(find.byKey(const Key('open_room_settings_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('close_room_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Đóng phòng #CM84K2?'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('cancel_close_room_dialog_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Phòng test đóng'), findsOneWidget);
+      expect(find.byType(FloatingNavDock), findsNothing);
+
+      // Mở lại Cài đặt -> xác nhận đóng -> thoát về sảnh và hiện thông báo.
+      await tester.tap(find.byKey(const Key('open_room_settings_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('close_room_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm_close_room_dialog_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FloatingNavDock), findsOneWidget);
+      expect(find.byKey(const Key('fitting_room_notice_banner')), findsOneWidget);
+      expect(find.byKey(const Key('lobby_close_room_CM84K2')), findsNothing);
+
+      // Tạo phòng thứ 2 -> rời ra sảnh -> bấm nút Đóng ngoài sảnh -> xác nhận đóng.
+      env.roomRepo.fixedNextRoomCode = 'DALA26';
+      await tester.enterText(
+        find.byKey(const Key('create_room_title_field')),
+        'Chọn đồ đi Đà Lạt',
+      );
+      await tester.tap(find.byKey(const Key('create_room_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('leave_room_button')));
+      await tester.pumpAndSettle();
+
+      final lobbyCloseBtn = find.byKey(const Key('lobby_close_room_DALA26'));
+      expect(lobbyCloseBtn, findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, -250));
+      await tester.pumpAndSettle();
+      await tester.tap(lobbyCloseBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Đóng phòng #DALA26?'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirm_close_room_dialog_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('fitting_room_notice_banner')), findsOneWidget);
+      expect(find.byKey(const Key('lobby_close_room_DALA26')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Bấm nút Quét QR ở sảnh Phòng chung sẽ nhận mã từ scanner và tự động vào phòng',
+    (tester) async {
+      final repo = InMemoryFittingRoomRepository()..fixedNextRoomCode = 'CM84K2';
+      await repo.createRoom(
+        host: const AppUser(
+          uid: 'uid-host',
+          email: 'host@closetmind.vn',
+          displayName: 'Minh Anh',
+        ),
+        title: 'Phòng QR Test',
+        allowGuestContribute: true,
+      );
+
+      final vm = FittingRoomViewModel(
+        repository: repo,
+        tryOnService: FakeTryOnService(),
+        imageLoader: FakeTryOnImageLoader(),
+        mediaUploadService: FakeMediaUploadService(),
+        photoPicker: FakeGarmentPhotoPicker(),
+      );
+      vm.bindUser(
+        const AppUser(
+          uid: 'uid-guest',
+          email: 'guest@closetmind.vn',
+          displayName: 'Khách Mời',
+        ),
+      );
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ClosetTheme.light(),
+          home: ChangeNotifierProvider<FittingRoomViewModel>.value(
+            value: vm,
+            child: FittingRoomScreen(
+              qrScannerOverride: (_) async => 'CM84K2',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('scan_room_qr_button')));
+      await tester.pumpAndSettle();
+
+      expect(vm.activeRoom?.roomCode, 'CM84K2');
+      expect(find.text('Phòng QR Test'), findsOneWidget);
     },
   );
 }

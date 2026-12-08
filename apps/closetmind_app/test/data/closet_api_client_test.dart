@@ -11,6 +11,15 @@ import 'package:http_parser/http_parser.dart';
 
 void main() {
   group('ClosetApiClient', () {
+    test('defaults baseUrl to Render live production URL', () {
+      final client = ClosetApiClient(
+        httpClient: MockClient((_) async => http.Response('{"status":"ok"}', 200)),
+        getIdToken: () async => 'jwt',
+      );
+      expect(client.baseUrl, 'https://closetmind-jkn9.onrender.com');
+      expect(client.defaultBaseUrl, 'https://closetmind-jkn9.onrender.com');
+    });
+
     test('attaches Bearer token and decodes JSON on 200 OK', () async {
       String? capturedAuth;
       String? capturedPath;
@@ -353,6 +362,57 @@ void main() {
         isFalse,
       );
     });
+
+    test('warmUp sends GET /health, deduplicates concurrent calls, and swallows errors', () async {
+      var calls = 0;
+      final client = ClosetApiClient(
+        baseUrl: 'https://api.closetmind.test',
+        httpClient: MockClient((request) async {
+          calls++;
+          expect(request.url.path, '/health');
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          return http.Response('down', 503);
+        }),
+        getIdToken: () async => null,
+      );
+
+      await Future.wait([client.warmUp(), client.warmUp()]);
+      expect(calls, 1);
+
+      final throwingClient = ClosetApiClient(
+        baseUrl: 'https://api.closetmind.test',
+        httpClient: MockClient((_) async => throw Exception('offline')),
+        getIdToken: () async => null,
+      );
+      await throwingClient.warmUp();
+    });
+
+    test('returns waking-up message on 503 without custom title/detail', () async {
+      final client = ClosetApiClient(
+        baseUrl: 'https://api.closetmind.test',
+        httpClient: MockClient(
+          (_) async => http.Response(
+            jsonEncode({'status': 503, 'title': 'Service Unavailable'}),
+            503,
+            headers: {'content-type': 'application/problem+json'},
+          ),
+        ),
+        getIdToken: () async => 'jwt-token',
+      );
+
+      await expectLater(
+        () => client.postJson('/api/outfit-suggestions', {}),
+        throwsA(
+          isA<ClosetApiException>()
+              .having((e) => e.statusCode, 'statusCode', 503)
+              .having(
+                (e) => e.message,
+                'message',
+                contains('khởi động lại'),
+              ),
+        ),
+      );
+    });
   });
 
   group('ServerUrlParser', () {
@@ -372,6 +432,17 @@ void main() {
       expect(ServerUrlParser.normalizeUserInput(''), isNull);
       expect(ServerUrlParser.normalizeUserInput('ftp://192.168.1.1'), isNull);
       expect(ServerUrlParser.normalizeUserInput('192.168.1.1 5080'), isNull);
+    });
+
+    test('isPrivateLanUrl detects LAN/http URLs and allows HTTPS Render URL', () {
+      expect(ServerUrlParser.isPrivateLanUrl('http://192.168.4.16:5080'), isTrue);
+      expect(ServerUrlParser.isPrivateLanUrl('http://10.0.2.2:5080'), isTrue);
+      expect(ServerUrlParser.isPrivateLanUrl('http://localhost:5080'), isTrue);
+      expect(ServerUrlParser.isPrivateLanUrl('http://example.com'), isTrue);
+      expect(
+        ServerUrlParser.isPrivateLanUrl('https://closetmind-jkn9.onrender.com'),
+        isFalse,
+      );
     });
   });
 

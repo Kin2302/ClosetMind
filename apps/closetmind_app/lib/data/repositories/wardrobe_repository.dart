@@ -7,7 +7,10 @@ abstract class WardrobeRepository {
   Stream<List<GarmentItem>> watchGarments(String uid);
   Future<GarmentItem> createGarment(String uid, GarmentItem item);
   Future<void> updateGarment(String uid, GarmentItem item);
-  Future<void> seedSampleGarments(String uid);
+  Future<void> seedSampleGarments(
+    String uid, {
+    SampleWardrobePack pack = SampleWardrobePack.women,
+  });
   Future<void> clearSampleGarments(String uid);
   Future<void> setFavorite(String uid, String garmentId, bool isFavorite);
   Future<void> markWornToday(String uid, GarmentItem item);
@@ -69,10 +72,21 @@ class FirestoreWardrobeRepository implements WardrobeRepository {
   }
 
   @override
-  Future<void> seedSampleGarments(String uid) async {
-    final samples = buildSampleGarments();
-    final batch = _firestore.batch();
+  Future<void> seedSampleGarments(
+    String uid, {
+    SampleWardrobePack pack = SampleWardrobePack.women,
+  }) async {
     final col = _garmentsCol(uid);
+    final existing = await col.where('isSample', isEqualTo: true).get();
+    final samples = buildSampleGarments(pack: pack);
+    final nextIds = samples.map((e) => e.id).toSet();
+
+    final batch = _firestore.batch();
+    for (final doc in existing.docs) {
+      if (!nextIds.contains(doc.id)) {
+        batch.delete(doc.reference);
+      }
+    }
     for (final item in samples) {
       batch.set(col.doc(item.id), item.toFirestoreMap());
     }

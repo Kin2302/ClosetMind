@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/services/closet_api_client.dart';
+import '../../../../data/services/gallery_saver_service.dart';
 import '../../../../data/services/garment_photo_picker.dart';
 import '../../../../data/services/try_on_service.dart';
 import '../../../../domain/models/garment_item.dart';
@@ -9,18 +10,46 @@ enum TryOnPersonMode { standardModel, personalPhoto }
 
 enum TryOnProgressStage { idle, preparingImages, processingGpu, completed }
 
+@immutable
+class TryOnSessionEntry {
+  const TryOnSessionEntry({
+    required this.id,
+    required this.cacheKey,
+    required this.beforeBytes,
+    required this.resultBytes,
+    required this.contentType,
+    required this.fromCache,
+    required this.garmentNames,
+    this.partialNotice,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String cacheKey;
+  final Uint8List beforeBytes;
+  final Uint8List resultBytes;
+  final String contentType;
+  final bool fromCache;
+  final List<String> garmentNames;
+  final String? partialNotice;
+  final DateTime createdAt;
+}
+
 class TryOnViewModel extends ChangeNotifier {
   TryOnViewModel({
     required this._tryOnService,
     required this._imageLoader,
     required this._photoPicker,
-  });
+    GallerySaverService? gallerySaver,
+  }) : _gallerySaver = gallerySaver ?? MethodChannelGallerySaverService();
 
   final TryOnService _tryOnService;
   final TryOnImageLoader _imageLoader;
   final GarmentPhotoPicker _photoPicker;
+  final GallerySaverService _gallerySaver;
 
   static const int maxOutfitItems = 4;
+  static const int maxSessionHistory = 10;
 
   String? _uid;
   List<GarmentItem> _allItems = const [];
@@ -34,11 +63,16 @@ class TryOnViewModel extends ChangeNotifier {
   TryOnProgressStage _stage = TryOnProgressStage.idle;
   Uint8List? _beforeBytes;
   Uint8List? _resultBytes;
+  String _resultContentType = 'image/png';
   bool _resultFromCache = false;
+  bool _isSavingResult = false;
   String? _lastPartialNotice;
   String? _errorMessage;
 
   int _requestSeq = 0;
+  int _historySeq = 0;
+  String? _activeHistoryId;
+  final List<TryOnSessionEntry> _sessionHistory = [];
   final Map<String, ({Uint8List before, TryOnRunResult result})> _sessionCache = {};
 
   List<GarmentItem> get supportedGarments => _allItems
@@ -72,10 +106,15 @@ class TryOnViewModel extends ChangeNotifier {
       _stage == TryOnProgressStage.processingGpu;
   Uint8List? get beforeBytes => _beforeBytes;
   Uint8List? get resultBytes => _resultBytes;
+  String get resultContentType => _resultContentType;
   bool get hasResult => _beforeBytes != null && _resultBytes != null;
   bool get resultFromCache => _resultFromCache;
+  bool get isSavingResult => _isSavingResult;
   String? get lastPartialNotice => _lastPartialNotice;
   String? get errorMessage => _errorMessage;
+  List<TryOnSessionEntry> get sessionHistory =>
+      List<TryOnSessionEntry>.unmodifiable(_sessionHistory);
+  String? get activeHistoryId => _activeHistoryId;
 
   bool get hasValidPerson {
     if (_mode == TryOnPersonMode.standardModel) return true;
@@ -106,6 +145,8 @@ class TryOnViewModel extends ChangeNotifier {
     _personalPhotoConsented = false;
     _selectedGarmentIds = const [];
     _clearResultInternal();
+    _sessionHistory.clear();
+    _activeHistoryId = null;
     _sessionCache.clear();
     _errorMessage = null;
     notifyListeners();
@@ -331,10 +372,18 @@ class TryOnViewModel extends ChangeNotifier {
     final cacheKey = _buildCacheKey(garments);
     final cached = _sessionCache[cacheKey];
     if (cached != null) {
-      _beforeBytes = cached.before;
-      _resultBytes = cached.result.imageBytes;
+      final entry = _recordHistoryEntry(
+        cacheKey: cacheKey,
+        beforeBytes: cached.before,
+        result: cached.result,
+        garments: garments,
+      );
+      _beforeBytes = entry.beforeBytes;
+      _resultBytes = entry.resultBytes;
+      _resultContentType = entry.contentType;
       _resultFromCache = true;
-      _lastPartialNotice = cached.result.partialNotice;
+      _lastPartialNotice = entry.partialNotice;
+      _activeHistoryId = entry.id;
       _stage = TryOnProgressStage.completed;
       _errorMessage = null;
       notifyListeners();
@@ -392,10 +441,18 @@ class TryOnViewModel extends ChangeNotifier {
       if (seq != _requestSeq) return;
 
       _sessionCache[cacheKey] = (before: personLoaded.bytes, result: result);
-      _beforeBytes = personLoaded.bytes;
-      _resultBytes = result.imageBytes;
-      _resultFromCache = result.fromCache;
-      _lastPartialNotice = result.partialNotice;
+      final entry = _recordHistoryEntry(
+        cacheKey: cacheKey,
+        beforeBytes: personLoaded.bytes,
+        result: result,
+        garments: garments,
+      );
+      _beforeBytes = entry.beforeBytes;
+      _resultBytes = entry.resultBytes;
+      _resultContentType = entry.contentType;
+      _resultFromCache = entry.fromCache;
+      _lastPartialNotice = entry.partialNotice;
+      _activeHistoryId = entry.id;
       _stage = TryOnProgressStage.completed;
     } on ClosetApiException catch (e) {
       if (seq != _requestSeq) return;
@@ -432,12 +489,89 @@ class TryOnViewModel extends ChangeNotifier {
     return '$personKey|${ids.join(",")}|flat-lay';
   }
 
+  void selectHistoryEntry(String id) {
+    if (isRunning) return;
+    for (final entry in _sessionHistory) {
+      if (entry.id == id) {
+        _beforeBytes = entry.beforeBytes;
+        _resultBytes = entry.resultBytes;
+        _resultContentType = entry.contentType;
+        _resultFromCache = entry.fromCache;
+        _lastPartialNotice = entry.partialNotice;
+        _activeHistoryId = entry.id;
+        _errorMessage = null;
+        _stage = TryOnProgressStage.completed;
+        notifyListeners();
+        return;
+      }
+    }
+  }
+
+  Future<bool> saveCurrentResultToGallery() async {
+    final bytes = _resultBytes;
+    if (bytes == null || bytes.isEmpty || _isSavingResult) return false;
+    _isSavingResult = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final lower = _resultContentType.toLowerCase();
+      final ext = lower.contains('jpeg') || lower.contains('jpg')
+          ? 'jpg'
+          : lower.contains('webp')
+          ? 'webp'
+          : 'png';
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      await _gallerySaver.saveTryOnImage(
+        bytes: bytes,
+        filename: 'closetmind_tryon_$stamp.$ext',
+        contentType: _resultContentType,
+      );
+      return true;
+    } on ClosetApiException catch (e) {
+      _errorMessage = e.message;
+      return false;
+    } catch (_) {
+      _errorMessage = 'Không thể lưu ảnh vào Thư viện ảnh. Vui lòng thử lại.';
+      return false;
+    } finally {
+      _isSavingResult = false;
+      notifyListeners();
+    }
+  }
+
+  TryOnSessionEntry _recordHistoryEntry({
+    required String cacheKey,
+    required Uint8List beforeBytes,
+    required TryOnRunResult result,
+    required List<GarmentItem> garments,
+  }) {
+    _sessionHistory.removeWhere((e) => e.cacheKey == cacheKey);
+    final entry = TryOnSessionEntry(
+      id: 'tryon_${++_historySeq}',
+      cacheKey: cacheKey,
+      beforeBytes: beforeBytes,
+      resultBytes: result.imageBytes,
+      contentType: result.contentType,
+      fromCache: result.fromCache,
+      garmentNames: garments.map((e) => e.name).toList(growable: false),
+      partialNotice: result.partialNotice,
+      createdAt: DateTime.now(),
+    );
+    _sessionHistory.insert(0, entry);
+    if (_sessionHistory.length > maxSessionHistory) {
+      _sessionHistory.removeRange(maxSessionHistory, _sessionHistory.length);
+    }
+    return entry;
+  }
+
   void _clearResultInternal() {
     _stage = TryOnProgressStage.idle;
     _beforeBytes = null;
     _resultBytes = null;
+    _resultContentType = 'image/png';
     _resultFromCache = false;
     _lastPartialNotice = null;
+    _activeHistoryId = null;
   }
 
   @override

@@ -17,9 +17,12 @@ import '../widgets/moodboard_canvas.dart';
 import '../widgets/room_comments_sheet.dart';
 import '../widgets/room_garment_dock.dart';
 import '../widgets/room_invite_sheet.dart';
+import '../widgets/room_qr_scanner_sheet.dart';
 
 class FittingRoomScreen extends StatefulWidget {
-  const FittingRoomScreen({super.key});
+  const FittingRoomScreen({super.key, this.qrScannerOverride});
+
+  final Future<String?> Function(BuildContext context)? qrScannerOverride;
 
   @override
   State<FittingRoomScreen> createState() => _FittingRoomScreenState();
@@ -31,15 +34,53 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
   bool _allowGuestContribute = true;
   bool _requestedLobbyLoad = false;
   bool _isDockOpen = false;
+  bool _joiningPendingInvite = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _requestedLobbyLoad) return;
-      _requestedLobbyLoad = true;
-      context.read<FittingRoomViewModel>().loadHostedRooms();
+      if (!mounted) return;
+      final vm = context.read<FittingRoomViewModel>();
+      if (!_requestedLobbyLoad) {
+        _requestedLobbyLoad = true;
+        vm.loadHostedRooms();
+      }
+      _tryJoinPendingInvite(vm);
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final vm = context.read<FittingRoomViewModel>();
+    if (vm.pendingInviteCode != null && !_joiningPendingInvite) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _tryJoinPendingInvite(context.read<FittingRoomViewModel>());
+      });
+    }
+  }
+
+  Future<void> _tryJoinPendingInvite(FittingRoomViewModel vm) async {
+    if (_joiningPendingInvite || vm.isBusy || vm.currentUser == null) return;
+    final code = vm.consumePendingInviteCode();
+    if (code == null) return;
+    _joiningPendingInvite = true;
+    _codeController.text = code;
+    try {
+      await vm.joinRoomByInput(code);
+    } finally {
+      _joiningPendingInvite = false;
+    }
+  }
+
+  Future<void> _scanQrCode(FittingRoomViewModel vm) async {
+    final scanner = widget.qrScannerOverride ?? showRoomQrScannerSheet;
+    final code = await scanner(context);
+    if (!mounted || code == null || code.trim().isEmpty) return;
+    _codeController.text = code;
+    await vm.joinRoomByInput(code);
   }
 
   @override
@@ -144,6 +185,39 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
     );
   }
 
+  Future<void> _confirmCloseRoom(
+    FittingRoomViewModel vm,
+    FittingRoom room,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text('Đóng phòng #${room.roomCode}?'),
+        content: const Text(
+          'Phòng sẽ đóng vĩnh viễn, ảnh thử đồ AI tạm sẽ được dọn sạch và mọi người trong phòng sẽ quay về sảnh chờ.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('cancel_close_room_dialog_button'),
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Hủy'),
+          ),
+          TextButton(
+            key: const Key('confirm_close_room_dialog_button'),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: Text(
+              'Xác nhận đóng',
+              style: TextStyle(color: context.closetColors.crimson),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await vm.closeRoom(room);
+    }
+  }
+
   void _openRoomSettingsSheet(FittingRoomViewModel vm, FittingRoom room) {
     showModalBottomSheet<void>(
       context: context,
@@ -188,13 +262,13 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
                       const SizedBox(height: 16),
                       TactileButton(
                         key: const Key('close_room_button'),
-                        label: 'Đóng phòng & dọn ảnh thử đồ',
+                        label: 'Đóng phòng & thoát ra sảnh',
                         icon: const Icon(Icons.lock_outline_rounded),
                         variant: ClosetButtonVariant.destructive,
                         expanded: true,
                         onPressed: () async {
                           Navigator.of(sheetCtx).pop();
-                          await model.closeRoom(liveRoom);
+                          await _confirmCloseRoom(vm, liveRoom);
                         },
                       ),
                     ],
@@ -240,6 +314,13 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
           'Ghép bộ realtime 2 lớp: bình chọn cùng bạn bè (0 tốn AI) rồi mặc thử AI chung có cache.',
           style: textTheme.bodyMedium?.copyWith(color: colors.warmUmber),
         ),
+        if (vm.noticeMessage != null) ...[
+          const SizedBox(height: 14),
+          _NoticeBanner(
+            message: vm.noticeMessage!,
+            onDismiss: vm.clearNotice,
+          ),
+        ],
         if (vm.errorMessage != null) ...[
           const SizedBox(height: 14),
           _ErrorBanner(
@@ -358,6 +439,32 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
                       ),
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Semantics(
+                    button: true,
+                    excludeSemantics: true,
+                    label: 'Quét mã QR mời vào phòng',
+                    child: Tooltip(
+                      message: 'Quét mã QR',
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Material(
+                          color: colors.softStone,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            key: const Key('scan_room_qr_button'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: vm.isBusy ? null : () => _scanQrCode(vm),
+                            child: Icon(
+                              Icons.qr_code_scanner_rounded,
+                              color: colors.charcoalInk,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -386,7 +493,7 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
             _HostedRoomCard(
               room: hosted,
               onRejoin: () => vm.joinRoomByInput(hosted.roomCode),
-              onClose: () => vm.closeRoom(hosted),
+              onClose: () => _confirmCloseRoom(vm, hosted),
             ),
             const SizedBox(height: 10),
           ],
@@ -677,6 +784,7 @@ class _HostedRoomCard extends StatelessWidget {
             excludeSemantics: true,
             label: 'Đóng phòng ${room.title}',
             child: TextButton(
+              key: Key('lobby_close_room_${room.roomCode}'),
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               onPressed: onClose,
               child: const Text('Đóng'),
@@ -706,6 +814,49 @@ class _FramedSection extends StatelessWidget {
         border: Border.all(color: colors.hairlineSand),
       ),
       child: child,
+    );
+  }
+}
+
+class _NoticeBanner extends StatelessWidget {
+  const _NoticeBanner({required this.message, required this.onDismiss});
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    return Container(
+      key: const Key('fitting_room_notice_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: colors.sageMist,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.deepSage.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: colors.deepSage),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                message,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.deepSage,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Đóng thông báo',
+            onPressed: onDismiss,
+            icon: Icon(Icons.close_rounded, size: 18, color: colors.deepSage),
+          ),
+        ],
+      ),
     );
   }
 }

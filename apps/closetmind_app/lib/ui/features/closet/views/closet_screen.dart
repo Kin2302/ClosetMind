@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../data/seed/sample_garments_seed.dart';
 import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/server_config_store.dart';
 import '../../../../domain/models/garment_item.dart';
@@ -134,12 +135,152 @@ class _ClosetScreenState extends State<ClosetScreen> {
     }
   }
 
+  void _showSamplePackPickerSheet(ClosetViewModel closetVm) {
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+    final activePack = closetVm.loadedSamplePack;
+
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colors.hairlineSand,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Semantics(
+                header: true,
+                child: Text(
+                  'Chọn bộ tủ đồ mẫu',
+                  style: textTheme.headlineMedium,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Đồ mẫu giúp bạn thử nhanh AI phối đồ và thử đồ ảo. Món đồ thật bạn tự thêm luôn được giữ nguyên.',
+                style: textTheme.bodySmall?.copyWith(color: colors.warmUmber),
+              ),
+              const SizedBox(height: 16),
+              for (final option in kSamplePackOptions) ...[
+                Material(
+                  color: activePack == option.id
+                      ? colors.sageMist
+                      : colors.softStone,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    key: Key('sample_pack_option_${option.id.name}'),
+                    onTap: () async {
+                      Navigator.of(sheetContext).pop();
+                      await closetVm.seedSampleWardrobe(pack: option.id);
+                    },
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 68),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: activePack == option.id
+                              ? colors.deepSage
+                              : colors.hairlineSand,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        option.label,
+                                        style: textTheme.titleMedium,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${option.count} món',
+                                      style: ClosetTypography.tabular(
+                                        textTheme.labelMedium?.copyWith(
+                                          color: colors.deepTerracottaInk,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  option.summary,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: colors.warmUmber,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          if (activePack == option.id)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.deepSage,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Đang dùng',
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: colors.canvas,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            )
+                          else
+                            Icon(
+                              Icons.arrow_forward_ios_rounded,
+                              size: 16,
+                              color: colors.warmUmber,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showAccountSheet(AuthViewModel authVm, ClosetViewModel closetVm) {
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
     final user = authVm.user;
-    final canSeedSamples =
-        closetVm.canSeedSampleFor(user?.email) && !closetVm.hasSampleItems;
+    final canSeedSamples = closetVm.canSeedSampleFor(user?.email);
 
     showModalBottomSheet<void>(
       context: context,
@@ -180,13 +321,15 @@ class _ClosetScreenState extends State<ClosetScreen> {
               if (canSeedSamples) ...[
                 TactileButton(
                   key: const Key('seed_sample_button'),
-                  label: 'Nạp tủ đồ mẫu (14 món)',
+                  label: closetVm.hasSampleItems
+                      ? 'Đổi bộ tủ đồ mẫu (Nam / Nữ)'
+                      : 'Nạp tủ đồ mẫu (Nam / Nữ)',
                   icon: const Icon(Icons.auto_awesome_outlined),
                   variant: ClosetButtonVariant.aiAccent,
                   expanded: true,
-                  onPressed: () async {
+                  onPressed: () {
                     Navigator.of(sheetContext).pop();
-                    await closetVm.seedSampleWardrobe();
+                    _showSamplePackPickerSheet(closetVm);
                   },
                 ),
                 const SizedBox(height: 10),
@@ -376,7 +519,7 @@ class _ClosetScreenState extends State<ClosetScreen> {
                         onAddFirst: _openAddGarment,
                         onSeedSample: (!vm.hasSampleItems &&
                                 vm.canSeedSampleFor(authVm.user?.email))
-                            ? vm.seedSampleWardrobe
+                            ? () => _showSamplePackPickerSheet(vm)
                             : null,
                       ),
                     ),
@@ -1183,7 +1326,7 @@ class _EmptyWardrobeState extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Thêm món đầu tiên hoặc thử nhanh với tủ đồ mẫu 14 món.',
+              'Thêm món đầu tiên hoặc chọn nhanh tủ đồ mẫu Nam / Nữ.',
               style: textTheme.bodySmall?.copyWith(color: colors.warmUmber),
               textAlign: TextAlign.center,
             ),
@@ -1200,7 +1343,7 @@ class _EmptyWardrobeState extends StatelessWidget {
               const SizedBox(height: 8),
               TactileButton(
                 key: const Key('empty_seed_sample_button'),
-                label: 'Dùng thử với tủ đồ mẫu (14 món)',
+                label: 'Dùng thử với tủ đồ mẫu',
                 icon: const Icon(Icons.auto_awesome_outlined),
                 variant: ClosetButtonVariant.secondary,
                 expanded: true,

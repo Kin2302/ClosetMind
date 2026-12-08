@@ -7,9 +7,14 @@ import 'garment_item.dart';
 
 /// Generates, parses, and formats 6-character fitting room codes.
 abstract final class FittingRoomCode {
+  static const String webOrigin = 'https://closetmind-9980c.web.app';
   static const String _alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   static final Random _secureRandom = Random.secure();
   static final RegExp _exactPattern = RegExp(r'^[A-HJ-NP-Z2-9]{6}$');
+  static final RegExp _webUriPattern = RegExp(
+    r'/app/rooms/([A-HJ-NP-Z2-9]{6})(?:[/?#]|$)',
+    caseSensitive: false,
+  );
   static final RegExp _uriPattern = RegExp(
     r'fitting-room/([A-HJ-NP-Z2-9]{6})',
     caseSensitive: false,
@@ -28,11 +33,14 @@ abstract final class FittingRoomCode {
 
   static bool isValid(String code) => _exactPattern.hasMatch(code.trim().toUpperCase());
 
-  /// Extracts a 6-char room code from raw input, `#CODE`, deep link, or pasted invite text.
+  /// Extracts a 6-char room code from raw input, `#CODE`, Web/app invite link, or pasted invite text.
   static String? extract(String raw) {
     final upper = raw.trim().toUpperCase();
     if (upper.isEmpty) return null;
     if (_exactPattern.hasMatch(upper)) return upper;
+
+    final webMatch = _webUriPattern.firstMatch(upper);
+    if (webMatch != null) return webMatch.group(1);
 
     final uriMatch = _uriPattern.firstMatch(upper);
     if (uriMatch != null) return uriMatch.group(1);
@@ -43,7 +51,8 @@ abstract final class FittingRoomCode {
     return null;
   }
 
-  static String inviteUri(String code) => 'closetmind://fitting-room/$code';
+  static String inviteUri(String code) =>
+      '$webOrigin/app/rooms/${code.trim().toUpperCase()}';
 
   static String inviteShareText(String code, String roomTitle) {
     final cleanTitle = roomTitle.trim().isEmpty ? 'Phòng thay đồ chung' : roomTitle.trim();

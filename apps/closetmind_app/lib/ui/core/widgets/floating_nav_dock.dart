@@ -68,42 +68,44 @@ class FloatingNavDock extends StatelessWidget {
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 62),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xD6FFFFFF),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: colors.hairlineSand.withValues(alpha: 0.85),
+        child: RepaintBoundary(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 62),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xD6FFFFFF),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: colors.hairlineSand.withValues(alpha: 0.85),
+                    ),
                   ),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    for (var i = 0; i < _items.length; i++)
-                      if (currentIndex == i)
-                        Flexible(
-                          child: _DockButton(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (var i = 0; i < _items.length; i++)
+                        if (currentIndex == i)
+                          Flexible(
+                            child: _DockButton(
+                              key: Key('dock_tab_$i'),
+                              item: _items[i],
+                              selected: true,
+                              onTap: () => onSelect(i),
+                            ),
+                          )
+                        else
+                          _DockButton(
                             key: Key('dock_tab_$i'),
                             item: _items[i],
-                            selected: true,
+                            selected: false,
                             onTap: () => onSelect(i),
                           ),
-                        )
-                      else
-                        _DockButton(
-                          key: Key('dock_tab_$i'),
-                          item: _items[i],
-                          selected: false,
-                          onTap: () => onSelect(i),
-                        ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

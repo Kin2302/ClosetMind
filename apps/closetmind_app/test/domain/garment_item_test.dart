@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/domain/models/garment_item.dart';
 import 'package:closetmind_app/domain/models/wardrobe_catalog.dart';
@@ -59,18 +61,38 @@ void main() {
       expect(parsed.isFavorite, isFalse);
     });
 
-    test('sample wardrobe seed has 14 valid items covering core categories', () {
-      final samples = buildSampleGarments();
-      expect(samples.length, 14);
-      expect(samples.every((e) => e.isSample), isTrue);
-      expect(samples.every((e) => e.localAssetPath != null), isTrue);
-      expect(samples.map((e) => e.id).toSet().length, 14);
-      expect(samples.any((e) => e.category == 'top'), isTrue);
-      expect(samples.any((e) => e.category == 'pants'), isTrue);
-      expect(samples.any((e) => e.category == 'skirt'), isTrue);
-      expect(samples.any((e) => e.category == 'dress'), isTrue);
-      expect(samples.any((e) => e.category == 'outerwear'), isTrue);
-      expect(samples.any((e) => e.category == 'shoes'), isTrue);
+    test('sample wardrobe seed has women (20), men (18), and both (29) packs with valid assets', () {
+      final women = buildSampleGarments(pack: SampleWardrobePack.women);
+      final men = buildSampleGarments(pack: SampleWardrobePack.men);
+      final both = buildSampleGarments(pack: SampleWardrobePack.both);
+
+      expect(women.length, 20);
+      expect(men.length, 18);
+      expect(both.length, 29);
+
+      expect(women.every((e) => e.isSample), isTrue);
+      expect(men.every((e) => e.isSample), isTrue);
+      expect(both.every((e) => e.isSample), isTrue);
+      expect(both.every((e) => e.localAssetPath != null), isTrue);
+      expect(both.map((e) => e.id).toSet().length, 29);
+
+      for (final item in both) {
+        expect(File(item.localAssetPath!).existsSync(), isTrue,
+            reason: 'Missing asset ${item.localAssetPath}');
+      }
+
+      expect(detectLoadedSamplePack(women), SampleWardrobePack.women);
+      expect(detectLoadedSamplePack(men), SampleWardrobePack.men);
+      expect(detectLoadedSamplePack(both), SampleWardrobePack.both);
+      expect(detectLoadedSamplePack(const []), isNull);
+
+      expect(women.any((e) => e.category == 'top'), isTrue);
+      expect(women.any((e) => e.category == 'pants'), isTrue);
+      expect(women.any((e) => e.category == 'skirt'), isTrue);
+      expect(women.any((e) => e.category == 'dress'), isTrue);
+      expect(women.any((e) => e.category == 'outerwear'), isTrue);
+      expect(women.any((e) => e.category == 'shoes'), isTrue);
+      expect(women.any((e) => e.category == 'accessory'), isTrue);
     });
 
     test('WardrobeCatalog formats VND and relative last worn dates', () {

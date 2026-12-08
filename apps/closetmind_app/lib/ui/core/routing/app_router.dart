@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../../domain/models/fitting_room_models.dart';
 import '../../features/auth/view_models/auth_view_model.dart';
 import '../../features/auth/views/login_screen.dart';
 import '../../features/closet/views/cabinet_inside_screen.dart';
@@ -16,23 +17,80 @@ import '../../features/planner/views/planner_screen.dart';
 import '../../features/try_on/views/try_on_screen.dart';
 import '../widgets/floating_nav_dock.dart';
 
-GoRouter buildAppRouter(AuthViewModel authViewModel) {
+/// Extracts a 6-character room invite code from deep links such as
+/// `https://closetmind-9980c.web.app/app/rooms/CM84K2` or
+/// `closetmind://fitting-room/CM84K2`.
+String? extractInviteCodeFromUri(Uri uri) {
+  final segments = uri.pathSegments
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList(growable: false);
+
+  if (uri.scheme.toLowerCase() == 'closetmind' &&
+      uri.host.toLowerCase() == 'fitting-room') {
+    if (segments.isNotEmpty) {
+      return FittingRoomCode.extract(segments.first);
+    }
+    return null;
+  }
+
+  if (segments.length >= 3 &&
+      segments[0].toLowerCase() == 'app' &&
+      segments[1].toLowerCase() == 'rooms') {
+    return FittingRoomCode.extract(segments[2]);
+  }
+
+  return null;
+}
+
+GoRouter buildAppRouter(
+  AuthViewModel authViewModel, [
+  FittingRoomViewModel? fittingRoomViewModel,
+]) {
   return GoRouter(
     initialLocation: '/closet',
     refreshListenable: authViewModel,
+    onException: (context, state, router) {
+      final inviteCode = extractInviteCodeFromUri(state.uri);
+      if (inviteCode != null) {
+        fittingRoomViewModel?.queuePendingInviteCode(inviteCode);
+        router.go(authViewModel.isAuthenticated ? '/fitting-room' : '/login');
+        return;
+      }
+      router.go(authViewModel.isAuthenticated ? '/closet' : '/login');
+    },
     redirect: (context, state) {
       final isLoggedIn = authViewModel.isAuthenticated;
       final onLoginRoute = state.matchedLocation == '/login';
+      final inviteCode = extractInviteCodeFromUri(state.uri);
+
+      if (inviteCode != null) {
+        fittingRoomViewModel?.queuePendingInviteCode(inviteCode);
+        return isLoggedIn ? '/fitting-room' : '/login';
+      }
 
       if (!isLoggedIn && !onLoginRoute) {
         return '/login';
       }
       if (isLoggedIn && onLoginRoute) {
+        if (fittingRoomViewModel?.pendingInviteCode != null) {
+          return '/fitting-room';
+        }
         return '/closet';
       }
       return null;
     },
     routes: [
+      GoRoute(
+        path: '/app/rooms/:code',
+        redirect: (context, state) {
+          final code = state.pathParameters['code'];
+          if (code != null) {
+            fittingRoomViewModel?.queuePendingInviteCode(code);
+          }
+          return authViewModel.isAuthenticated ? '/fitting-room' : '/login';
+        },
+      ),
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),

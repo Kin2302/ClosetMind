@@ -239,10 +239,12 @@ class GarmentImage extends StatelessWidget {
     super.key,
     required this.item,
     this.fit = BoxFit.cover,
+    this.cacheWidth = 420,
   });
 
   final GarmentItem item;
   final BoxFit fit;
+  final int? cacheWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -260,6 +262,8 @@ class GarmentImage extends StatelessWidget {
       return Image.network(
         item.imageUrl!,
         fit: fit,
+        cacheWidth: cacheWidth,
+        filterQuality: FilterQuality.medium,
         excludeFromSemantics: true,
         errorBuilder: (_, _, _) => fallback(),
       );
@@ -268,6 +272,8 @@ class GarmentImage extends StatelessWidget {
       return Image.asset(
         item.localAssetPath!,
         fit: fit,
+        cacheWidth: cacheWidth,
+        filterQuality: FilterQuality.medium,
         excludeFromSemantics: true,
         errorBuilder: (_, _, _) => fallback(),
       );

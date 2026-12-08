@@ -131,4 +131,29 @@ abstract final class ServerUrlParser {
       path: uri.path.isEmpty ? null : uri.path,
     ).toString();
   }
+
+  /// Returns true for local/LAN addresses (`localhost`, `127.*`, `10.*`,
+  /// `192.168.*`, `172.16-31.*`, `0.0.0.0`) or any cleartext `http://` URL.
+  static bool isPrivateLanUrl(String raw) {
+    final normalized = normalizeUserInput(raw);
+    if (normalized == null) return false;
+    final uri = Uri.tryParse(normalized);
+    if (uri == null || uri.host.isEmpty) return false;
+    if (uri.scheme.toLowerCase() == 'http') return true;
+    final host = uri.host.toLowerCase();
+    if (host == 'localhost' || host == '0.0.0.0' || host == '::1') {
+      return true;
+    }
+    final parts = host.split('.');
+    if (parts.length == 4) {
+      final a = int.tryParse(parts[0]);
+      final b = int.tryParse(parts[1]);
+      if (a != null && b != null) {
+        if (a == 10 || a == 127) return true;
+        if (a == 192 && b == 168) return true;
+        if (a == 172 && b >= 16 && b <= 31) return true;
+      }
+    }
+    return false;
+  }
 }
