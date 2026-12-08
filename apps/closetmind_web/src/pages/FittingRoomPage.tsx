@@ -134,6 +134,7 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
 
   const autoJoinedCodeRef = useRef<string | null>(null);
   const closingBySelfRef = useRef<string | null>(null);
+  const autoCollapsedDockRoomRef = useRef<string | null>(null);
 
   // Load user's own closet & hosted rooms (live mode)
   useEffect(() => {
@@ -160,10 +161,22 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
   useEffect(() => {
     const state = location.state as { openInvite?: boolean } | null;
     if (!isPreview && activeRoom && state?.openInvite) {
+      setIsDockOpen(false);
       setInviteOpen(true);
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [isPreview, activeRoom, location.state, location.pathname, navigate]);
+
+  useEffect(() => {
+    if (!activeRoom) {
+      autoCollapsedDockRoomRef.current = null;
+      return;
+    }
+    if (looks.length >= 2 && autoCollapsedDockRoomRef.current !== activeRoom.roomCode) {
+      autoCollapsedDockRoomRef.current = activeRoom.roomCode;
+      setIsDockOpen(false);
+    }
+  }, [activeRoom?.roomCode, looks.length]);
 
   const cleanupOwnedRoomTryOnCache = (room: FittingRoom) => {
     for (const c of room.tryOnCache) {

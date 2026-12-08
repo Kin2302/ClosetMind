@@ -169,55 +169,18 @@ export function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route
-            path="/app/closet"
             element={
               <ProtectedRoute>
-                <AppShell>
-                  <ClosetPage />
-                </AppShell>
+                <AppShell />
               </ProtectedRoute>
             }
-          />
-          <Route
-            path="/app/planner"
-            element={
-              <ProtectedRoute>
-                <AppShell>
-                  <PlannerPage />
-                </AppShell>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/app/try-on"
-            element={
-              <ProtectedRoute>
-                <AppShell>
-                  <TryOnPage />
-                </AppShell>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/app/rooms"
-            element={
-              <ProtectedRoute>
-                <AppShell>
-                  <FittingRoomPage />
-                </AppShell>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/app/rooms/:roomCode"
-            element={
-              <ProtectedRoute>
-                <AppShell>
-                  <FittingRoomPage />
-                </AppShell>
-              </ProtectedRoute>
-            }
-          />
+          >
+            <Route path="/app/closet" element={<ClosetPage />} />
+            <Route path="/app/planner" element={<PlannerPage />} />
+            <Route path="/app/try-on" element={<TryOnPage />} />
+            <Route path="/app/rooms" element={<FittingRoomPage />} />
+            <Route path="/app/rooms/:roomCode" element={<FittingRoomPage />} />
+          </Route>
           <Route path="/app" element={<Navigate to="/app/closet" replace />} />
           <Route
             path="/admin"

@@ -23,7 +23,7 @@ import type { GarmentItem } from './sampleGarments';
 import { firestoreDb } from '../lib/firebase';
 import {
   commentFromMap,
-  defaultFrameSlotFor,
+  defaultFramePosition,
   fittingRoomFromMap,
   garmentToRoomSnapshot,
   generateRoomCode,
@@ -44,6 +44,7 @@ import {
   toTryOnResultMap,
   toVoteMap,
   voteFromMap,
+  withDefaultFrameSlot,
   type FittingRoom,
   type RoomComment,
   type RoomGarmentSnapshot,
@@ -239,21 +240,26 @@ export async function createRoomWithOutfits(params: {
   for (let i = 0; i < validOutfits.length; i++) {
     const outfit = validOutfits[i];
     const safeLookTitle = (outfit.title.trim() || `Bộ #${i + 1}`).slice(0, 40);
-    const items = outfit.garments
-      .slice(0, MAX_LOOK_ITEMS)
-      .map((g) => garmentToRoomSnapshot(g, host.uid, hostName));
+    const positionedItems: RoomGarmentSnapshot[] = [];
+    for (const g of outfit.garments.slice(0, MAX_LOOK_ITEMS)) {
+      positionedItems.push(
+        withDefaultFrameSlot(garmentToRoomSnapshot(g, host.uid, hostName), positionedItems),
+      );
+    }
+    const frameOrigin = defaultFramePosition(i);
 
     if (i === 0) {
       await updateDoc(doc(looksCol(room.roomCode), 'look_1'), {
         title: safeLookTitle,
-        items: items.map(toBoardItemMap),
+        frameX: frameOrigin.x,
+        frameY: frameOrigin.y,
+        items: positionedItems.map(toBoardItemMap),
         updatedAt: Timestamp.fromDate(now),
       });
       continue;
     }
 
     const lookId = `look_${i + 1}`;
-    const pos = defaultFrameSlotFor(lookId);
     const emptyLook: RoomOutfitLook = {
       id: lookId,
       title: safeLookTitle,
@@ -261,15 +267,15 @@ export async function createRoomWithOutfits(params: {
       authorName: hostName,
       items: [],
       tryOnPreview: null,
-      frameX: pos.posX,
-      frameY: pos.posY,
+      frameX: frameOrigin.x,
+      frameY: frameOrigin.y,
       createdAt: now,
       updatedAt: now,
     };
     await setDoc(doc(looksCol(room.roomCode), lookId), toLookMap(emptyLook));
-    if (items.length > 0) {
+    if (positionedItems.length > 0) {
       await updateDoc(doc(looksCol(room.roomCode), lookId), {
-        items: items.map(toBoardItemMap),
+        items: positionedItems.map(toBoardItemMap),
         updatedAt: Timestamp.fromDate(now),
       });
     }

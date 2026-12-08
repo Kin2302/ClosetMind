@@ -636,7 +636,7 @@ function AtelierTrunkScene({
               <boxGeometry args={[0.2, 0.3, 0.018]} />
               <meshStandardMaterial map={luggageTagTex} roughness={0.55} />
             </mesh>
-            <group ref={roomAnchorRef} position={[0.04, -0.15, 0.12]} />
+            <group ref={roomAnchorRef} position={[0.42, -0.24, 0.16]} />
           </group>
 
           {/* Seam Amber Glow (only visible while AI is generating) */}
@@ -691,7 +691,7 @@ function AtelierTrunkScene({
               <boxGeometry args={[0.9, 0.018, 0.09]} />
               <meshStandardMaterial color={ELASTIC_STRAP_COLOR} roughness={0.65} />
             </mesh>
-            <group ref={daysAnchorRef} position={[0, 0.34, 0.15]} />
+            <group ref={daysAnchorRef} position={[-0.14, 0.44, -0.46]} />
           </group>
 
           {/* ==================== INTERIOR: MAIN COMPARTMENT (Ngăn xếp đồ) ==================== */}
@@ -758,7 +758,7 @@ function AtelierTrunkScene({
               </RoundedBox>
             </group>
 
-            <group ref={packingAnchorRef} position={[0.02, 0.42, 0.08]} />
+            <group ref={packingAnchorRef} position={[0.18, 0.48, -0.46]} />
           </group>
 
           {/* ==================== HINGED LID ==================== */}
@@ -847,7 +847,7 @@ function AtelierTrunkScene({
                     <meshStandardMaterial color={BRASS_COLOR} metalness={0.82} roughness={0.25} />
                   </mesh>
                 ))}
-                <group ref={journeyAnchorRef} position={[0, 0.04, 0.14]} />
+                <group ref={journeyAnchorRef} position={[0.56, -0.34, 0.14]} />
               </group>
             </group>
           </group>

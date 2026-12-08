@@ -17,7 +17,6 @@ import {
   Luggage,
   MapPin,
   PackageCheck,
-  Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -323,11 +322,11 @@ export function TravelSuitcaseStage({
     () => [
       {
         id: 'journey',
-        title: 'Hành trình & AI',
-        subtitle: plan?.agentSteps.length
-          ? `${plan.agentSteps.length} bước suy luận`
-          : 'Bối cảnh điểm đến',
-        icon: Sparkles,
+        title: 'Cẩm nang điểm đến',
+        subtitle: plan
+          ? `${plan.destination}${tempLabel ? ` · ${tempLabel}` : ''}`
+          : 'Giới thiệu & lưu ý mặc',
+        icon: MapPin,
       },
       {
         id: 'days',

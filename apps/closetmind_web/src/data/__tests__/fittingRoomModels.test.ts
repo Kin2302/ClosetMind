@@ -8,13 +8,17 @@ import {
   cleanLocalAssetPath,
   computeLookSignature,
   computeLookTryOnGarmentKey,
+  defaultFramePosition,
   defaultFrameSlotFor,
   extractRoomCode,
+  FRAME_TOTAL_HEIGHT,
+  FRAME_WIDTH,
   garmentToRoomSnapshot,
   generateRoomCode,
   getLookTryOnResults,
   isOwnedRoomTryOnPublicId,
   isValidRoomCode,
+  resolveSafeLookFrameOrigin,
   resolveSnapshotImageUrl,
   toBoardItemMap,
   toFittingRoomMap,
@@ -245,5 +249,34 @@ describe('fittingRoomModels', () => {
     expect(parsed.rawCreatedAt).toBe(preciseTs);
     const serialized = toTryOnResultMap(parsed);
     expect(serialized.createdAt).toBe(preciseTs);
+  });
+
+  it('lays out 5 outfit frames in a non-overlapping 3-top 2-bottom grid and heals legacy 0..1 coordinates', () => {
+    const rects = Array.from({ length: 5 }, (_, i) => {
+      const pos = defaultFramePosition(i);
+      return {
+        x1: pos.x,
+        y1: pos.y,
+        x2: pos.x + FRAME_WIDTH,
+        y2: pos.y + FRAME_TOTAL_HEIGHT,
+      };
+    });
+
+    for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i];
+        const b = rects[j];
+        const overlaps = !(a.x2 <= b.x1 || b.x2 <= a.x1 || a.y2 <= b.y1 || b.y2 <= a.y1);
+        expect(overlaps).toBe(false);
+      }
+    }
+
+    expect(resolveSafeLookFrameOrigin({ frameX: 0.22, frameY: 0.52 }, 2)).toEqual(
+      defaultFramePosition(2),
+    );
+    expect(resolveSafeLookFrameOrigin({ frameX: 260, frameY: 180 }, 2)).toEqual({
+      x: 260,
+      y: 180,
+    });
   });
 });

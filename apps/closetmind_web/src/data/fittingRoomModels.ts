@@ -204,6 +204,20 @@ export function defaultFramePosition(index: number): { x: number; y: number } {
   };
 }
 
+export function resolveSafeLookFrameOrigin(
+  look: Pick<RoomOutfitLook, 'frameX' | 'frameY'>,
+  index: number,
+): { x: number; y: number } {
+  const fallback = defaultFramePosition(index);
+  if (look.frameX == null || look.frameY == null) {
+    return fallback;
+  }
+  if (look.frameX < 10 && look.frameY < 10) {
+    return fallback;
+  }
+  return { x: look.frameX, y: look.frameY };
+}
+
 export function nextFreeFramePosition(
   looks: readonly Pick<RoomOutfitLook, 'frameX' | 'frameY'>[],
 ): { x: number; y: number } {

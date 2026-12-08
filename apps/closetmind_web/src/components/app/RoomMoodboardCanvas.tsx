@@ -29,7 +29,6 @@ import {
   AI_WING_SINGLE_WIDTH,
   clampNumber,
   computeLookSignature,
-  defaultFramePosition,
   defaultFrameSlotFor,
   FRAME_BODY_HEIGHT,
   FRAME_FOOTER_HEIGHT,
@@ -40,6 +39,7 @@ import {
   MAX_LOOKS,
   MOODBOARD_HEIGHT,
   MOODBOARD_WIDTH,
+  resolveSafeLookFrameOrigin,
   resolveSnapshotImageUrl,
   type FittingRoom,
   type RoomGarmentSnapshot,
@@ -224,11 +224,7 @@ export function RoomMoodboardCanvas({
   }, [looks, room.tryOnCache]);
 
   const frameOriginOf = useCallback((look: RoomOutfitLook, index: number) => {
-    const fallback = defaultFramePosition(index);
-    return {
-      x: look.frameX ?? fallback.x,
-      y: look.frameY ?? fallback.y,
-    };
+    return resolveSafeLookFrameOrigin(look, index);
   }, []);
 
   const clientToScene = useCallback((clientX: number, clientY: number) => {
@@ -299,6 +295,21 @@ export function RoomMoodboardCanvas({
     const ty = usableHeight / 2 - centerY * nextScale + 12;
     applyTransform(tx, ty, nextScale);
   }, [looks, room.tryOnCache, collapsedWings, frameOriginOf, applyTransform]);
+
+  const autoFittedRoomRef = useRef<string | null>(null);
+  useEffect(() => {
+    autoFittedRoomRef.current = null;
+  }, [room.roomCode]);
+
+  useEffect(() => {
+    if (looks.length < 2) return;
+    if (autoFittedRoomRef.current === room.roomCode) return;
+    autoFittedRoomRef.current = room.roomCode;
+    const raf = window.requestAnimationFrame(() => {
+      fitAllFrames();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [room.roomCode, looks.length, fitAllFrames]);
 
   const zoomAtCenter = useCallback(
     (nextScaleRaw: number) => {

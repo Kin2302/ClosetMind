@@ -1,11 +1,25 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { motion, useReducedMotion } from 'motion/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { CalendarDays, LogOut, Shirt, Sparkles, Users } from 'lucide-react';
 import { getGreetingName, useAuth } from '../../auth/AuthContext';
 import { checkBackendHealth, type BackendHealthStatus } from '../../lib/apiHealth';
 
-export function AppShell({ children }: { children: ReactNode }) {
+const NAV_ITEMS = [
+  { to: '/app/closet', devPrefix: '/dev/closet-preview', num: '01', label: 'Tủ đồ', mobileLabel: 'Tủ đồ', icon: Shirt },
+  { to: '/app/planner', devPrefix: '/dev/planner-preview', num: '02', label: 'Phối đồ', mobileLabel: 'Phối đồ', icon: CalendarDays },
+  { to: '/app/try-on', devPrefix: '/dev/tryon-preview', num: '03', label: 'Thử đồ AI', mobileLabel: 'Thử đồ', icon: Sparkles },
+  { to: '/app/rooms', devPrefix: '/dev/room-preview', num: '04', label: 'Phòng chung', mobileLabel: 'Phòng chung', icon: Users },
+] as const;
+
+function resolveSectionIndex(pathname: string): number {
+  const idx = NAV_ITEMS.findIndex(
+    (item) => pathname.startsWith(item.to) || pathname.startsWith(item.devPrefix),
+  );
+  return idx >= 0 ? idx : 0;
+}
+
+export function AppShell({ children }: { children?: ReactNode }) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -14,6 +28,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isRoomRoute =
     location.pathname.startsWith('/app/rooms') ||
     location.pathname.startsWith('/dev/room-preview');
+
+  const sectionIndex = resolveSectionIndex(location.pathname);
+  const sectionKey = NAV_ITEMS[sectionIndex]?.to ?? location.pathname;
+  const prevSectionIndexRef = useRef(sectionIndex);
+  const [navDirection, setNavDirection] = useState<1 | -1>(1);
+
+  useEffect(() => {
+    if (sectionIndex !== prevSectionIndexRef.current) {
+      setNavDirection(sectionIndex > prevSectionIndexRef.current ? 1 : -1);
+      prevSectionIndexRef.current = sectionIndex;
+    }
+  }, [sectionIndex]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -53,121 +79,46 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
 
             <nav aria-label="Điều hướng ứng dụng" className="hidden items-center gap-1 md:flex">
-              <NavLink
-                to="/app/closet"
-                className={({ isActive }) =>
-                  `relative flex h-16 items-center gap-2 whitespace-nowrap px-4 text-[15px] no-underline transition-colors ${
-                    isActive ? 'font-semibold text-ink' : 'font-medium text-umber hover:text-ink'
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <Shirt className="h-4 w-4" aria-hidden="true" />
-                    <span
-                      className={`text-xs font-semibold tracking-[0.08em] tabular-nums ${
-                        isActive ? 'text-terra-ink' : 'text-umber'
-                      }`}
-                    >
-                      01
-                    </span>
-                    <span>Tủ đồ</span>
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-full bg-espresso"
-                      />
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) =>
+                      `relative flex h-16 items-center gap-2 whitespace-nowrap px-4 text-[15px] no-underline transition-colors active:scale-[0.97] ${
+                        isActive ? 'font-semibold text-ink' : 'font-medium text-umber hover:text-ink'
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                        <span
+                          className={`text-xs font-semibold tracking-[0.08em] tabular-nums ${
+                            isActive ? 'text-terra-ink' : 'text-umber'
+                          }`}
+                        >
+                          {item.num}
+                        </span>
+                        <span>{item.label}</span>
+                        {isActive && (
+                          <motion.span
+                            layoutId="app-nav-underline"
+                            transition={
+                              prefersReduced
+                                ? { duration: 0 }
+                                : { type: 'spring', stiffness: 460, damping: 36 }
+                            }
+                            aria-hidden="true"
+                            className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-full bg-espresso"
+                          />
+                        )}
+                      </>
                     )}
-                  </>
-                )}
-              </NavLink>
-
-              <NavLink
-                to="/app/planner"
-                className={({ isActive }) =>
-                  `relative flex h-16 items-center gap-2 whitespace-nowrap px-4 text-[15px] no-underline transition-colors ${
-                    isActive ? 'font-semibold text-ink' : 'font-medium text-umber hover:text-ink'
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <CalendarDays className="h-4 w-4" aria-hidden="true" />
-                    <span
-                      className={`text-xs font-semibold tracking-[0.08em] tabular-nums ${
-                        isActive ? 'text-terra-ink' : 'text-umber'
-                      }`}
-                    >
-                      02
-                    </span>
-                    <span>Phối đồ</span>
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-full bg-espresso"
-                      />
-                    )}
-                  </>
-                )}
-              </NavLink>
-
-              <NavLink
-                to="/app/try-on"
-                className={({ isActive }) =>
-                  `relative flex h-16 items-center gap-2 whitespace-nowrap px-4 text-[15px] no-underline transition-colors ${
-                    isActive ? 'font-semibold text-ink' : 'font-medium text-umber hover:text-ink'
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    <span
-                      className={`text-xs font-semibold tracking-[0.08em] tabular-nums ${
-                        isActive ? 'text-terra-ink' : 'text-umber'
-                      }`}
-                    >
-                      03
-                    </span>
-                    <span>Thử đồ AI</span>
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-full bg-espresso"
-                      />
-                    )}
-                  </>
-                )}
-              </NavLink>
-
-              <NavLink
-                to="/app/rooms"
-                className={({ isActive }) =>
-                  `relative flex h-16 items-center gap-2 whitespace-nowrap px-4 text-[15px] no-underline transition-colors ${
-                    isActive ? 'font-semibold text-ink' : 'font-medium text-umber hover:text-ink'
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <Users className="h-4 w-4" aria-hidden="true" />
-                    <span
-                      className={`text-xs font-semibold tracking-[0.08em] tabular-nums ${
-                        isActive ? 'text-terra-ink' : 'text-umber'
-                      }`}
-                    >
-                      04
-                    </span>
-                    <span>Phòng chung</span>
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-full bg-espresso"
-                      />
-                    )}
-                  </>
-                )}
-              </NavLink>
+                  </NavLink>
+                );
+              })}
             </nav>
           </div>
 
@@ -203,7 +154,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={handleSignOut}
               aria-label="Đăng xuất"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-sand bg-surface text-umber transition-colors hover:bg-stone hover:text-ink md:hidden cursor-pointer"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-sand bg-surface text-umber transition-colors hover:bg-stone hover:text-ink active:scale-[0.97] md:hidden cursor-pointer"
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -220,68 +171,61 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      {/* Main Content */}
-      <motion.main
-        initial={prefersReduced ? false : { opacity: 0, y: 10 }}
-        animate={prefersReduced ? undefined : { opacity: 1, y: 0 }}
-        transition={prefersReduced ? { duration: 0 } : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-        className={`min-w-0 ${isRoomRoute ? 'pb-[76px] md:pb-0' : 'pb-28 md:pb-12'}`}
-      >
-        {children}
-      </motion.main>
+      {/* Main Content with Smooth Directional Route Transition */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.main
+          key={sectionKey}
+          initial={prefersReduced ? { opacity: 0 } : { opacity: 0, x: navDirection * 14 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -navDirection * 10 }}
+          transition={{
+            duration: prefersReduced ? 0.1 : 0.22,
+            ease: [0.23, 1, 0.32, 1],
+          }}
+          className={`min-w-0 ${isRoomRoute ? 'pb-[76px] md:pb-0' : 'pb-28 md:pb-12'}`}
+        >
+          {children ?? <Outlet />}
+        </motion.main>
+      </AnimatePresence>
 
-      {/* Mobile Bottom Dock */}
+      {/* Mobile Bottom Dock with Gliding Pill */}
       <nav
         aria-label="Thanh điều hướng di động"
         className="fixed inset-x-3 bottom-4 z-30 flex items-center justify-between gap-1 rounded-full border border-sand bg-surface/95 p-1.5 shadow-md backdrop-blur-md md:hidden"
       >
-        <NavLink
-          to="/app/closet"
-          className={({ isActive }) =>
-            `flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-xs font-medium leading-tight no-underline transition-colors ${
-              isActive ? 'bg-espresso text-alabaster' : 'text-umber'
-            }`
-          }
-        >
-          <Shirt className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Tủ đồ</span>
-        </NavLink>
-
-        <NavLink
-          to="/app/planner"
-          className={({ isActive }) =>
-            `flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-xs font-medium leading-tight no-underline transition-colors ${
-              isActive ? 'bg-espresso text-alabaster' : 'text-umber'
-            }`
-          }
-        >
-          <CalendarDays className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Phối đồ</span>
-        </NavLink>
-
-        <NavLink
-          to="/app/try-on"
-          className={({ isActive }) =>
-            `flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-xs font-medium leading-tight no-underline transition-colors ${
-              isActive ? 'bg-espresso text-alabaster' : 'text-umber'
-            }`
-          }
-        >
-          <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Thử đồ</span>
-        </NavLink>
-
-        <NavLink
-          to="/app/rooms"
-          className={({ isActive }) =>
-            `flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-xs font-medium leading-tight no-underline transition-colors ${
-              isActive ? 'bg-espresso text-alabaster' : 'text-umber'
-            }`
-          }
-        >
-          <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Phòng chung</span>
-        </NavLink>
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) =>
+                `relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-xs font-medium leading-tight no-underline transition-colors active:scale-[0.97] ${
+                  isActive ? 'text-alabaster' : 'text-umber'
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <motion.span
+                      layoutId="app-mobile-dock-pill"
+                      transition={
+                        prefersReduced
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 460, damping: 36 }
+                      }
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-full bg-espresso"
+                    />
+                  )}
+                  <Icon className="relative z-10 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="relative z-10">{item.mobileLabel}</span>
+                </>
+              )}
+            </NavLink>
+          );
+        })}
       </nav>
     </div>
   );

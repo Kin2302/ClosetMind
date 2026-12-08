@@ -1078,28 +1078,52 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
               role="tab"
               aria-selected={activeMode === 'weekly'}
               onClick={() => setActiveMode('weekly')}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`relative inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors active:scale-[0.97] cursor-pointer ${
                 activeMode === 'weekly'
-                  ? 'bg-espresso text-alabaster'
+                  ? 'text-alabaster'
                   : 'text-umber hover:text-ink'
               }`}
             >
-              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Lịch tuần</span>
+              {activeMode === 'weekly' && (
+                <motion.span
+                  layoutId="planner-mode-pill"
+                  transition={
+                    prefersReduced
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 460, damping: 36 }
+                  }
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-full bg-espresso"
+                />
+              )}
+              <CalendarDays className="relative z-10 h-3.5 w-3.5" aria-hidden="true" />
+              <span className="relative z-10">Lịch tuần</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeMode === 'travel'}
               onClick={() => setActiveMode('travel')}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`relative inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors active:scale-[0.97] cursor-pointer ${
                 activeMode === 'travel'
-                  ? 'bg-espresso text-alabaster'
+                  ? 'text-alabaster'
                   : 'text-umber hover:text-ink'
               }`}
             >
-              <Luggage className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Vali du lịch AI</span>
+              {activeMode === 'travel' && (
+                <motion.span
+                  layoutId="planner-mode-pill"
+                  transition={
+                    prefersReduced
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 460, damping: 36 }
+                  }
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-full bg-espresso"
+                />
+              )}
+              <Luggage className="relative z-10 h-3.5 w-3.5" aria-hidden="true" />
+              <span className="relative z-10">Vali du lịch AI</span>
             </button>
           </div>
 
@@ -1221,7 +1245,27 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           </div>
           <div className="h-[460px] animate-pulse rounded-3xl bg-stone" />
         </div>
-      ) : activeMode === 'travel' ? (
+      ) : (
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={activeMode}
+            initial={
+              prefersReduced
+                ? { opacity: 0 }
+                : { opacity: 0, x: activeMode === 'travel' ? 14 : -14 }
+            }
+            animate={{ opacity: 1, x: 0 }}
+            exit={
+              prefersReduced
+                ? { opacity: 0 }
+                : { opacity: 0, x: activeMode === 'travel' ? -10 : 10 }
+            }
+            transition={{
+              duration: prefersReduced ? 0.1 : 0.2,
+              ease: [0.23, 1, 0.32, 1],
+            }}
+          >
+            {activeMode === 'travel' ? (
         !wardrobeReady ? (
           <div className="flex min-h-[360px] flex-col items-center justify-center rounded-3xl border border-sand bg-surface p-8 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-terra-wash text-terra-ink">
@@ -1482,6 +1526,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
             isOpeningRoom={isOpeningRoom}
           />
         </div>
+      )}
+          </motion.div>
+        </AnimatePresence>
       )}
 
       {/* Config & Style Memory Drawer */}
