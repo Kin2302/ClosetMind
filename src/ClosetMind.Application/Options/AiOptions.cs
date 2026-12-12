@@ -37,7 +37,7 @@ public sealed class OpenAiCompatibleOptions
 
 public sealed class LlmOptions
 {
-    public string[] ProviderOrder { get; init; } = ["groq", "gemini"];
+    public string[] ProviderOrder { get; set; } = ["gemini", "groq"];
     public string[] CritiqueProviderOrder { get; init; } = [];
     public bool EnableSecondPassReview { get; init; } = true;
     public int TimeoutSeconds { get; init; } = 60;

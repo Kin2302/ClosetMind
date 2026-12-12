@@ -1131,6 +1131,13 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
         });
         builder.ConfigureServices(services =>
         {
+            services.PostConfigure<ClosetMind.Application.Options.LlmOptions>(options =>
+            {
+                // Mock checks were written with Groq primary; production appsettings is Gemini-first.
+                options.ProviderOrder = LlmProviderOrder is { Length: > 0 }
+                    ? LlmProviderOrder
+                    : ["groq", "gemini", "openaicompat"];
+            });
             if (Time is not null) services.AddSingleton(Time);
             if (RequireAuth && SigningKey is not null)
             {

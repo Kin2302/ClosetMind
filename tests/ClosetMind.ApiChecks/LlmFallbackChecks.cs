@@ -338,7 +338,7 @@ internal static class LlmFallbackChecks
             app.Reply = async (req, ct) =>
             {
                 paths.Add(req.RequestUri!.AbsolutePath);
-                if (req.RequestUri.AbsolutePath.Contains("gemini-3-flash-preview", StringComparison.Ordinal))
+                if (req.RequestUri.AbsolutePath.Contains("gemini-4-hydrogen", StringComparison.Ordinal))
                     return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
 
                 fastBody = await req.Content!.ReadAsStringAsync(ct);
@@ -355,7 +355,7 @@ internal static class LlmFallbackChecks
             using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200 after intra-provider fallback, got {resp.StatusCode}");
             Expect(paths.Count == 2 &&
-                   paths[0].Contains("gemini-3-flash-preview", StringComparison.Ordinal) &&
+                   paths[0].Contains("gemini-4-hydrogen", StringComparison.Ordinal) &&
                    paths[1].Contains("gemini-3.5-flash-lite", StringComparison.Ordinal),
                 $"Expected primary -> fast fallback, got: {string.Join(",", paths)}");
             Expect(fastBody is not null && fastBody.Contains("\"thinkingLevel\":\"LOW\"", StringComparison.Ordinal),

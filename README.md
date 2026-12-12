@@ -58,8 +58,9 @@ Không đặt khóa bí mật trong `appsettings.json`, `launchSettings.json`, `
 | `Cors:AllowedOrigins:0` | Tùy chọn | `[]` | Danh sách origin được phép (nếu gọi từ web) |
 | `RateLimit:StandardPerMinute` | Không | `30` | Giới hạn/phút/user cho nhóm `ai-standard` |
 | `RateLimit:TryOnPerMinute` | Không | `6` | Giới hạn/phút/user cho nhóm `ai-tryon` |
-| `Gemini:ApiKey` | Cho nhận diện | `""` | Khóa Gemini API (nhận diện ảnh món đồ) |
-| `Groq:ApiKey` | Có (phối đồ) | `""` | Khóa Groq API (`openai/gpt-oss-20b`) |
+| `Gemini:ApiKey` | Có | `""` | Khóa Gemini chính (Stylist Gemini 4, nhận diện ảnh, tra cứu du lịch) |
+| `Gemini:ApiKeys` | Nên có | `""` | Nhiều khóa Gemini xoay vòng, ngăn bằng dấu phẩy |
+| `Groq:ApiKey` | Không | `""` | Khóa Groq dự phòng (chỉ dùng khi Gemini lỗi) |
 | `TryOn:ProviderOrder:0..2` | Không | `modal,fal,huggingface` | Thứ tự ưu tiên provider Try-On |
 | `Modal:EndpointUrl` | Nếu dùng Modal | `""` | URL endpoint FastAPI từ `modal deploy` |
 | `Modal:Secret` | Nếu dùng Modal | `""` | Trùng giá trị `TRYON_API_SECRET` trong Modal Secret |
