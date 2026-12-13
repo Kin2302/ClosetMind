@@ -1,0 +1,167 @@
+{
+  "datasetName": "ClosetMind 29 Real Garments Benchmark",
+  "imageBaseDir": "apps/closetmind_web/public/assets/sample_garments",
+  "items": [
+    { "id": "sample_top_white_tee", "name": "Áo thun trắng", "cat": "top", "colors": ["white"], "formality": "casual", "weight": "light", "packs": ["women", "men"], "lastWornDays": 2, "enLabel": "clean white cotton crew-neck t-shirt casual light" },
+    { "id": "sample_top_cream_shirt", "name": "Áo sơ mi be", "cat": "top", "colors": ["beige"], "formality": "smart_casual", "weight": "light", "packs": ["women", "men"], "lastWornDays": 5, "enLabel": "beige button-up smart casual light shirt" },
+    { "id": "sample_top_navy_polo", "name": "Áo polo navy", "cat": "top", "colors": ["blue"], "formality": "smart_casual", "weight": "medium", "packs": ["women", "men"], "lastWornDays": 9, "enLabel": "navy blue knit polo shirt smart casual" },
+    { "id": "sample_top_striped_knit", "name": "Áo len sọc trắng đen", "cat": "top", "colors": ["white", "black"], "formality": "casual", "weight": "medium", "packs": ["women"], "lastWornDays": 14, "enLabel": "striped white black knit sweater casual medium" },
+    { "id": "sample_top_black_turtleneck", "name": "Áo cổ lọ đen", "cat": "top", "colors": ["black"], "formality": "formal", "weight": "heavy", "packs": ["women"], "lastWornDays": 20, "enLabel": "black fitted turtleneck knit formal warm" },
+    { "id": "sample_w_top_pastel_blouse", "name": "Blouse hồng phấn", "cat": "top", "colors": ["pink"], "formality": "smart_casual", "weight": "light", "packs": ["women"], "lastWornDays": 8, "enLabel": "pastel pink soft chiffon blouse smart casual" },
+    { "id": "sample_pants_black_trousers", "name": "Quần tây đen", "cat": "pants", "colors": ["black"], "formality": "formal", "weight": "medium", "packs": ["women", "men"], "lastWornDays": 7, "enLabel": "tailored black dress trousers formal" },
+    { "id": "sample_pants_beige_chinos", "name": "Quần kaki be", "cat": "pants", "colors": ["beige"], "formality": "smart_casual", "weight": "light", "packs": ["women", "men"], "lastWornDays": 3, "enLabel": "beige chino trousers smart casual light" },
+    { "id": "sample_w_pants_wide_jeans", "name": "Jeans rộng xanh", "cat": "pants", "colors": ["blue"], "formality": "casual", "weight": "medium", "packs": ["women"], "lastWornDays": 4, "enLabel": "blue wide-leg denim jeans casual" },
+    { "id": "sample_skirt_brown_midi", "name": "Chân váy midi nâu", "cat": "skirt", "colors": ["brown"], "formality": "smart_casual", "weight": "light", "packs": ["women"], "lastWornDays": 14, "enLabel": "brown pleated midi skirt modest smart casual" },
+    { "id": "sample_skirt_black_mini", "name": "Chân váy chữ A đen", "cat": "skirt", "colors": ["black"], "formality": "casual", "weight": "light", "isShort": true, "packs": ["women"], "lastWornDays": 11, "enLabel": "black short a-line mini skirt casual" },
+    { "id": "sample_dress_olive_midi", "name": "Váy liền xanh rêu", "cat": "dress", "colors": ["green"], "formality": "smart_casual", "weight": "light", "packs": ["women"], "lastWornDays": 18, "enLabel": "olive green midi dress modest smart casual light" },
+    { "id": "sample_dress_black_slip", "name": "Váy liền đen suông", "cat": "dress", "colors": ["black"], "formality": "formal", "weight": "medium", "packs": ["women"], "lastWornDays": 16, "enLabel": "black minimalist slip dress formal" },
+    { "id": "sample_outer_beige_trench", "name": "Trench coat be", "cat": "outerwear", "colors": ["beige"], "formality": "smart_casual", "weight": "heavy", "packs": ["women"], "lastWornDays": 25, "enLabel": "beige trench coat warm vintage outerwear" },
+    { "id": "sample_outer_charcoal_blazer", "name": "Blazer xám than", "cat": "outerwear", "colors": ["gray"], "formality": "formal", "weight": "medium", "packs": ["women", "men"], "lastWornDays": 11, "enLabel": "charcoal gray structured blazer formal presentation" },
+    { "id": "sample_w_outer_cropped_cardigan", "name": "Cardigan len kem", "cat": "outerwear", "colors": ["beige"], "formality": "casual", "weight": "medium", "packs": ["women"], "lastWornDays": 8, "enLabel": "cream knit cropped cardigan cozy layered" },
+    { "id": "sample_w_outer_denim_jacket", "name": "Áo khoác jeans", "cat": "outerwear", "colors": ["blue"], "formality": "casual", "weight": "medium", "packs": ["women", "men"], "lastWornDays": 10, "enLabel": "blue denim jacket casual outerwear" },
+    { "id": "sample_shoes_white_sneakers", "name": "Sneaker trắng", "cat": "shoes", "colors": ["white"], "formality": "casual", "weight": "light", "packs": ["women", "men"], "lastWornDays": 1, "enLabel": "white minimal leather sneakers comfortable walking" },
+    { "id": "sample_w_shoes_black_loafers", "name": "Loafer da đen", "cat": "shoes", "colors": ["black"], "formality": "smart_casual", "weight": "medium", "packs": ["women"], "lastWornDays": 6, "enLabel": "black leather loafers smart casual polished" },
+    { "id": "sample_w_acc_leather_tote", "name": "Túi tote da nâu", "cat": "accessory", "colors": ["brown"], "formality": "smart_casual", "weight": "light", "packs": ["women"], "lastWornDays": 4, "enLabel": "brown leather tote bag work campus" },
+    { "id": "sample_m_top_black_tee", "name": "Áo thun đen nam", "cat": "top", "colors": ["black"], "formality": "casual", "weight": "light", "packs": ["men"], "lastWornDays": 3, "enLabel": "black cotton crew-neck t-shirt casual" },
+    { "id": "sample_m_top_oxford_white", "name": "Sơ mi Oxford trắng", "cat": "top", "colors": ["white"], "formality": "smart_casual", "weight": "light", "packs": ["men"], "lastWornDays": 5, "enLabel": "white oxford button-down shirt smart casual clean" },
+    { "id": "sample_m_top_oxford_blue", "name": "Sơ mi Oxford xanh", "cat": "top", "colors": ["blue"], "formality": "smart_casual", "weight": "light", "packs": ["men"], "lastWornDays": 7, "enLabel": "light blue oxford shirt office presentation" },
+    { "id": "sample_m_top_gray_hoodie", "name": "Hoodie nỉ xám", "cat": "top", "colors": ["gray"], "formality": "casual", "weight": "heavy", "isHoodie": true, "packs": ["men"], "lastWornDays": 6, "enLabel": "gray fleece hoodie warm casual" },
+    { "id": "sample_m_top_olive_knit", "name": "Áo len xanh rêu", "cat": "top", "colors": ["green"], "formality": "casual", "weight": "medium", "packs": ["men"], "lastWornDays": 18, "enLabel": "olive green knit sweater warm vintage" },
+    { "id": "sample_m_pants_indigo_jeans", "name": "Jeans xanh đậm", "cat": "pants", "colors": ["blue"], "formality": "casual", "weight": "medium", "packs": ["men"], "lastWornDays": 2, "enLabel": "dark indigo straight denim jeans casual" },
+    { "id": "sample_m_outer_black_bomber", "name": "Bomber đen", "cat": "outerwear", "colors": ["black"], "formality": "casual", "weight": "heavy", "packs": ["men"], "lastWornDays": 12, "enLabel": "black insulated bomber jacket cold weather" },
+    { "id": "sample_m_shoes_brown_loafers", "name": "Giày lười da nâu", "cat": "shoes", "colors": ["brown"], "formality": "smart_casual", "weight": "medium", "packs": ["men"], "lastWornDays": 10, "enLabel": "brown leather loafers smart casual" },
+    { "id": "sample_m_acc_crossbody_bag", "name": "Túi đeo chéo đen", "cat": "accessory", "colors": ["black"], "formality": "casual", "weight": "light", "packs": ["men"], "lastWornDays": 4, "enLabel": "black nylon crossbody bag casual travel" }
+  ],
+  "cases": [
+    {
+      "id": "C01_study_women",
+      "title": "Đi học nút sẵn (Tủ Nữ, 29°C)",
+      "request": { "hardConstraints": { "pack": "women" }, "styleQueryEn": "comfortable campus study casual clean", "context": { "tempC": 29 }, "planningGoal": { "mode": "single_top3" } },
+      "expect": { "minOutfits": 3 }
+    },
+    {
+      "id": "C02_work_presentation_men",
+      "title": "Đi làm / Thuyết trình (Tủ Nam — chặn Hoodie)",
+      "request": { "hardConstraints": { "pack": "men", "presentationMode": true }, "styleQueryEn": "smart casual office presentation polished", "context": { "tempC": 27 }, "planningGoal": { "mode": "single_top3" } },
+      "expect": { "noHoodie": true, "minOutfits": 3 }
+    },
+    {
+      "id": "C03_ban_black_women",
+      "title": "Cấm đồ đen (Tủ Nữ)",
+      "request": { "hardConstraints": { "pack": "women", "bannedColors": ["black"] }, "styleQueryEn": "fresh daylight outfit", "context": { "tempC": 28 }, "planningGoal": { "mode": "single_top3" } },
+      "expect": { "bannedColors": ["black"], "minOutfits": 3 }
+    },
+    {
+      "id": "C04_dresscode_A_white_beige",
+      "title": "Dress code A: Trắng–Be",
+      "request": { "hardConstraints": { "pack": "women", "dressCodeColors": ["white", "beige"], "dressCodeName": "A: Trắng–Be" }, "styleQueryEn": "monochrome white and beige minimal", "context": { "tempC": 26 }, "planningGoal": { "mode": "single_top3" } },
+      "expect": { "minOutfits": 2 }
+    },
+    {
+      "id": "C05_dresscode_C_earthy",
+      "title": "Dress code C: Nâu–Rêu–Be",
+      "request": { "hardConstraints": { "pack": "women", "dressCodeColors": ["brown", "green", "beige"], "dressCodeName": "C: Nâu–Rêu–Be" }, "styleQueryEn": "earthy brown olive green and beige", "context": { "tempC": 24 }, "planningGoal": { "mode": "single_top3" } },
+      "expect": { "minOutfits": 2 }
+    },
+    {
+      "id": "C06_conflict_ban_black_vs_dc_B",
+      "title": "Mâu thuẫn: Cấm đen vs Dress code B (Đen–Trắng)",
+      "request": { "hardConstraints": { "pack": "women", "bannedColors": ["black"], "dressCodeColors": ["black", "white"], "dressCodeName": "B: Đen–Trắng", "presentationMode": true }, "styleQueryEn": "crisp white presentation", "context": { "tempC": 27 }, "planningGoal": { "mode": "single_top3" } },
+      "expect": { "bannedColors": ["black"], "expectConflictNote": true, "minOutfits": 1 }
+    },
+    {
+      "id": "C07_soft_relax_empty_pool",
+      "title": "Ép rỗng tủ -> Tự nới mềm có thông báo",
+      "request": { "hardConstraints": { "pack": "women", "bannedColors": ["white", "beige", "black", "blue", "brown", "green", "pink", "gray"], "modestRequired": true }, "styleQueryEn": "modest hot weather", "context": { "tempC": 34 }, "planningGoal": { "mode": "single_top3" } },
+      "expect": { "expectStatus": "soft_relaxed", "noShort": true, "noHeavy": true }
+    },
+    {
+      "id": "C08_weekly_7days_women",
+      "title": "Lịch 7 ngày chống lặp phân tầng (Tủ Nữ)",
+      "request": {
+        "hardConstraints": { "pack": "women" },
+        "styleQueryEn": "balanced 7-day versatile wardrobe",
+        "context": {
+          "tempC": 27,
+          "days": [
+            { "dayLabel": "Thứ 2", "occasion": "Đi làm", "tempC": 28, "formalBias": 1.0 },
+            { "dayLabel": "Thứ 3", "occasion": "Đi học", "tempC": 30, "formalBias": 0.0 },
+            { "dayLabel": "Thứ 4", "occasion": "Hẹn hò", "tempC": 24, "formalBias": 0.5 },
+            { "dayLabel": "Thứ 5", "occasion": "Thuyết trình", "tempC": 27, "formalBias": 1.0 },
+            { "dayLabel": "Thứ 6", "occasion": "Đi làm", "tempC": 26, "formalBias": 0.5 },
+            { "dayLabel": "Thứ 7", "occasion": "Dạo phố", "tempC": 29, "formalBias": 0.0 },
+            { "dayLabel": "Chủ nhật", "occasion": "Cafe", "tempC": 23, "formalBias": 0.0 }
+          ]
+        },
+        "planningGoal": { "mode": "weekly_no_repeat" }
+      },
+      "expect": { "weeklyDays": 7, "noRepeatTops": true, "noAdjacentRepeatBots": true }
+    },
+    {
+      "id": "C09_travel_dalat_with_coats",
+      "title": "Vali Đà Lạt 14°C đủ áo khoác (4 ngày)",
+      "request": {
+        "hardConstraints": { "pack": "women" },
+        "styleQueryEn": "Dalat misty morning warm layered vintage",
+        "context": {
+          "tempC": 14,
+          "days": [
+            { "dayLabel": "Ngày 1", "occasion": "Săn mây", "tempC": 14, "formalBias": 0.2 },
+            { "dayLabel": "Ngày 2", "occasion": "Cafe", "tempC": 18, "formalBias": 0.2 },
+            { "dayLabel": "Ngày 3", "occasion": "Dạo phố", "tempC": 20, "formalBias": 0.0 },
+            { "dayLabel": "Ngày 4", "occasion": "Sân bay", "tempC": 22, "formalBias": 0.0 }
+          ]
+        },
+        "planningGoal": { "mode": "travel_capsule", "packMode": "minimal" }
+      },
+      "expect": { "travelDays": 4, "expectCIR": false }
+    },
+    {
+      "id": "C10_travel_dalat_missing_coat_cir",
+      "title": "Vali Đà Lạt 14°C thiếu áo khoác -> Bật CIR",
+      "stripOuterwear": true,
+      "request": {
+        "hardConstraints": { "pack": "women" },
+        "styleQueryEn": "Dalat misty morning warm layered vintage",
+        "context": {
+          "tempC": 14,
+          "days": [
+            { "dayLabel": "Ngày 1", "occasion": "Săn mây", "tempC": 14, "formalBias": 0.2 },
+            { "dayLabel": "Ngày 2", "occasion": "Cafe", "tempC": 18, "formalBias": 0.2 }
+          ]
+        },
+        "planningGoal": { "mode": "travel_capsule", "packMode": "minimal" }
+      },
+      "expect": { "travelDays": 2, "expectCIR": true }
+    },
+    {
+      "id": "C11_travel_angiang_34c_modest",
+      "title": "Vali An Giang 34°C · Rào nóng & Kín đáo Chùa/Miếu",
+      "request": {
+        "hardConstraints": { "pack": "women", "modestRequired": true },
+        "styleQueryEn": "An Giang hot sun modest respectful temple travel",
+        "context": {
+          "tempC": 34,
+          "days": [
+            { "dayLabel": "Ngày 1", "occasion": "Miếu Bà", "tempC": 34, "formalBias": 0.3 },
+            { "dayLabel": "Ngày 2", "occasion": "Rừng tràm", "tempC": 34, "formalBias": 0.0 },
+            { "dayLabel": "Ngày 3", "occasion": "Chợ Châu Đốc", "tempC": 33.5, "formalBias": 0.0 }
+          ]
+        },
+        "planningGoal": { "mode": "travel_capsule", "packMode": "minimal" }
+      },
+      "expect": { "travelDays": 3, "noShort": true, "noHeavy": true, "noOuterwear": true }
+    },
+    {
+      "id": "C12_men_pinned_item_rotation",
+      "title": "Tủ Nam 18 món · Ghim Blazer xám than + Xoay vòng Ngày 2",
+      "request": {
+        "hardConstraints": { "pack": "men", "pinnedItemIds": ["sample_outer_charcoal_blazer"], "presentationMode": true },
+        "styleQueryEn": "smart casual blazer presentation",
+        "context": { "tempC": 25 },
+        "planningGoal": { "mode": "single_top3", "day2Rotation": true }
+      },
+      "expect": { "pinnedId": "sample_outer_charcoal_blazer", "minOutfits": 2 }
+    }
+  ]
+}

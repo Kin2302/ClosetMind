@@ -24,3 +24,8 @@ apps/closetmind_app/android/app/google-services.json
 *.keystore
 Landing page ClosetMind.zip
 .firebase/
+tmp/
+ml/.venv/
+ml/artifacts/
+*.pt
+*.onnx

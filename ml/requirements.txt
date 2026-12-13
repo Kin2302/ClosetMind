@@ -1,0 +1,19 @@
+# Core runtime & local HTTP service (CPU-friendly)
+numpy>=1.26,<3.0
+pydantic>=2.6,<3.0
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+pillow>=10.0,<12.0
+onnx>=1.16,<2.0
+onnxruntime>=1.18,<2.0
+pytest>=8.0,<9.0
+httpx>=0.27,<1.0
+
+# PyTorch CPU wheel (local test & ONNX export). On Colab GPU, PyTorch CUDA is preinstalled.
+# Local install: pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+# Colab GPU training extras (installed inside Colab script automatically):
+# open_clip_torch>=2.26
+# datasets>=2.20
+# scikit-learn>=1.5
+# tqdm>=4.66
