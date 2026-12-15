@@ -563,7 +563,7 @@ export function PlannerConfigDrawer({
             <div className="border-t border-sand bg-surface px-6 py-4">
               {!canMakeOutfit && (
                 <p className="mt-0 mb-2.5 text-xs text-terra-ink">
-                  Tủ đồ cần ít nhất Áo + Quần/Chân váy (hoặc Váy liền + Giày) để tạo lịch.
+                  Tủ đồ cần ít nhất Áo + Quần/Chân váy (hoặc Váy liền) để tạo lịch.
                 </p>
               )}
               <ShimmerCta

@@ -46,6 +46,9 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
       );
       _selectedDay = 0;
       _noticeMessage = result.notice;
+      _weeklyUnderstood = result.understood;
+      _weeklyMissingItems = result.missingItems;
+      _weeklyExhaustedDayIndex = null;
     } catch (e) {
       if (_uid == uid) _errorMessage = _message(e);
     } finally {
@@ -90,6 +93,7 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
     if (_draftPlan == null || isBusy) return;
     _clearInlineEditState();
     _draftPlan = null;
+    _weeklyExhaustedDayIndex = null;
     _selectedDay = _todayIndex(_savedPlan);
     _errorMessage = null;
     _noticeMessage = _savedPlan != null
@@ -98,7 +102,7 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
     _notify();
   }
 
-  Future<void> swapDay(int index) async {
+  Future<void> swapDay(int index, {bool resetSkipped = false}) async {
     final uid = _uid;
     final current = plan;
     if (uid == null ||
@@ -121,11 +125,12 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
     _errorMessage = null;
     _noticeMessage = null;
     _notify();
+    final baseSkipped = resetSkipped ? const <List<String>>[] : day.skippedOutfits;
     try {
       final result = await _service.swapDay(
         context: _context(),
         target: day,
-        excluded: _validSets(day.skippedOutfits, valid),
+        excluded: _validSets(baseSkipped, valid),
         previousDayItemIds: index > 0
             ? current.days[index - 1].pruned(valid)?.itemIds
             : null,
@@ -134,14 +139,22 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
             : null,
       );
       if (_uid != uid) return;
+      if (result.understood.isNotEmpty) {
+        _weeklyUnderstood = result.understood;
+      }
+      if (result.missingItems.isNotEmpty) {
+        _weeklyMissingItems = result.missingItems;
+      }
       final next = result.day;
-      if (next == null) {
+      if (isExhaustedStatus(result.status) || next == null) {
+        _weeklyExhaustedDayIndex = index;
         _noticeMessage =
             result.notice ?? 'Không còn bộ mới phù hợp cho ngày này.';
         return;
       }
+      _weeklyExhaustedDayIndex = null;
       final skipped = _capLast(
-        [...day.skippedOutfits, day.itemIds],
+        [...baseSkipped, day.itemIds],
         WeeklyDayPlan.maxSkipped,
       );
       final days = [...current.days];
@@ -238,7 +251,7 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
     final uid = _uid;
     if (uid == null || isBusy || isQuickWorn(look)) return;
     final ids = look.itemIds;
-    if (ids.length < 2 || !ids.every(validItemIds.contains)) return;
+    if (ids.isEmpty || !ids.every(validItemIds.contains)) return;
     if (await _commitWorn(uid, ids)) _quickWorn.add(outfitKey(look.itemIds));
     _notify();
   }
@@ -290,15 +303,22 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
 
   // ───────────── Phối nhanh hôm nay ─────────────
 
-  void requestQuickSuggestionForGarment(GarmentItem item) {
-    _quickAnchorItemIds =
-        item.category != 'unknown' ? [item.id] : const [];
-    _quickPreferences = '';
-    _analysis = null;
+  void _resetQuickSessionResults() {
     _quickOutfits = const [];
     _quickExcluded.clear();
+    _quickUnderstood = const [];
+    _quickMissingItems = const [];
+    _quickExhausted = false;
     _quickError = null;
     _quickNotice = null;
+  }
+
+  void requestQuickSuggestionForGarment(GarmentItem item) {
+    _quickAnchorItemIds = isEmbeddableCategory(item.category)
+        ? [item.id]
+        : const [];
+    _quickPreferences = '';
+    _resetQuickSessionResults();
     _pendingQuickOpen = true;
     _notify();
   }
@@ -310,14 +330,14 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
       next.add(itemId);
     }
     _quickAnchorItemIds = _sanitizeAnchors(next);
-    _analysis = null;
+    _resetQuickSessionResults();
     _notify();
   }
 
   void clearQuickAnchorItems() {
     if (_quickAnchorItemIds.isEmpty) return;
     _quickAnchorItemIds = const [];
-    _analysis = null;
+    _resetQuickSessionResults();
     _notify();
   }
 
@@ -330,7 +350,7 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
   void setQuickOccasion(String value) {
     if (value == _quickOccasion) return;
     _quickOccasion = value;
-    _analysis = null; // token gắn với dịp mặc nên phải xác nhận lại
+    _resetQuickSessionResults();
     _notify();
   }
 
@@ -338,51 +358,15 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
     final text = value.length > 500 ? value.substring(0, 500) : value;
     if (text == _quickPreferences) return;
     _quickPreferences = text;
-    _analysis = null;
+    _resetQuickSessionResults();
     _notify();
   }
 
-  /// Bước 1: Backend hiểu mong muốn tiếng Việt và trả thẻ xác nhận.
-  Future<void> analyzeQuick() async {
-    final uid = _uid;
-    final text = _quickPreferences.trim();
-    if (uid == null || _isQuickBusy || text.isEmpty) return;
-    if (!canMakeOutfit) {
-      _quickError = PlannerViewModel.missingItemsMessage;
-      _notify();
-      return;
-    }
-    _isQuickBusy = true;
-    _quickError = null;
-    _quickNotice = null;
-    _notify();
-    try {
-      final result = await _service.analyzePreferences(
-        context: _context(),
-        occasion: _quickOccasion,
-        preferences: text,
-        anchorItemIds: _sanitizeAnchors(_quickAnchorItemIds),
-      );
-      if (_uid == uid) _analysis = result;
-    } catch (e) {
-      if (_uid == uid) _quickError = _message(e);
-    } finally {
-      if (_uid == uid) {
-        _isQuickBusy = false;
-        _notify();
-      }
-    }
-  }
-
-  /// Bước 2 (hoặc gọi thẳng khi không có mong muốn riêng).
+  /// Phối nhanh 1 bước qua Lõi AI mới.
   Future<void> suggestQuick({bool more = false}) async {
     final uid = _uid;
     if (uid == null || _isQuickBusy) return;
     final text = _quickPreferences.trim();
-    final analysis = _analysis;
-    if (text.isNotEmpty && (analysis == null || analysis.needsClarification)) {
-      return;
-    }
     if (!canMakeOutfit) {
       _quickError = PlannerViewModel.missingItemsMessage;
       _notify();
@@ -399,6 +383,9 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
       while (_quickExcluded.length > PlannerViewModel.maxQuickExcluded) {
         _quickExcluded.removeAt(0);
       }
+    } else {
+      _quickExcluded.clear();
+      _quickExhausted = false;
     }
 
     _isQuickBusy = true;
@@ -410,7 +397,6 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
         context: _context(),
         occasion: _quickOccasion,
         preferences: text,
-        confirmationToken: text.isEmpty ? null : analysis!.confirmationToken,
         anchorItemIds: _sanitizeAnchors(_quickAnchorItemIds),
         excluded: [..._quickExcluded],
       );
@@ -418,19 +404,30 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
       final valid = validItemIds;
       final outfits = result.outfits
           .where(
-            (look) => look.itemIds.length >= 2 && look.itemIds.every(valid.contains),
+            (look) => look.itemIds.isNotEmpty && look.itemIds.every(valid.contains),
           )
           .toList();
-      if (outfits.isEmpty) {
+      _quickUnderstood = result.understood;
+      _quickMissingItems = result.missingItems;
+      final exhausted =
+          isExhaustedStatus(result.status) ||
+          (outfits.isEmpty && _quickExcluded.isNotEmpty);
+      if (exhausted) {
+        _quickExhausted = true;
+        _quickOutfits = const [];
+        _quickNotice = result.notice;
+      } else if (outfits.isEmpty) {
+        _quickExhausted = false;
+        _quickOutfits = const [];
         _quickNotice = result.notice ??
             'Không còn bộ mới phù hợp. Hãy thêm món vào tủ hoặc đổi mong muốn.';
       } else {
+        _quickExhausted = false;
         _quickOutfits = outfits;
         _quickNotice = result.notice;
       }
     } on ClosetApiException catch (e) {
       if (_uid == uid) {
-        if (e.statusCode == 409) _analysis = null;
         _quickError = e.message;
       }
     } catch (_) {
@@ -444,25 +441,22 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
   }
 
   void resetQuick() {
-    _analysis = null;
-    _quickOutfits = const [];
-    _quickExcluded.clear();
-    _quickError = null;
-    _quickNotice = null;
+    _resetQuickSessionResults();
     _notify();
   }
 
-  /// Backend chỉ nhận bộ loại trừ gồm 2–3 món chính hợp lệ.
+  /// Backend nhận bộ loại trừ gồm 1–3 món chính hợp lệ (hỗ trợ váy liền 1 món).
   List<String>? _mainIds(List<String> ids) {
     final byId = itemsById;
     final main = ids
         .where((id) => PlannerViewModel._mainCategories.contains(byId[id]?.category))
         .toSet()
         .toList();
-    if (main.length < 2 || main.length > 3) return null;
+    if (main.isEmpty || main.length > 3) return null;
     final cats = main.map((id) => byId[id]!.category).toList();
     final dress =
-        main.length == 2 && cats.contains('dress') && cats.contains('shoes');
+        cats.contains('dress') &&
+        (main.length == 1 || (main.length == 2 && cats.contains('shoes')));
     final separates =
         cats.contains('top') &&
         (cats.contains('pants') || cats.contains('skirt')) &&

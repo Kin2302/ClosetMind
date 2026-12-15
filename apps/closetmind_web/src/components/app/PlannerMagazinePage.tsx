@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   BurstReactionButton,
   CollapsiblePanel,
@@ -8,6 +8,8 @@ import {
 import {
   AlertCircle,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   CloudRain,
   CloudSun,
@@ -95,6 +97,9 @@ export function PlannerMagazinePage({
   onCancelInlineEdits,
   onAskFriendsThisLook,
   isOpeningRoom = false,
+  occasionLabelOverride,
+  onPrevDay,
+  onNextDay,
 }: {
   day: WeeklyDayPlan;
   dayIndex: number;
@@ -118,6 +123,9 @@ export function PlannerMagazinePage({
   onCancelInlineEdits: () => void;
   onAskFriendsThisLook?: () => void;
   isOpeningRoom?: boolean;
+  occasionLabelOverride?: string;
+  onPrevDay?: () => void;
+  onNextDay?: () => void;
 }) {
   const prefersReduced = useReducedMotion();
   const [editingGarmentId, setEditingGarmentId] = useState<string | null>(null);
@@ -215,96 +223,99 @@ export function PlannerMagazinePage({
     onCancelInlineEdits();
   };
 
+  const pageKey = `${day.date}:${flipVersion}`;
   const pageNumber = String(dayIndex + 1).padStart(2, '0');
   const totalNumber = String(totalDays).padStart(2, '0');
+  const hasPrevPage = Boolean(onPrevDay) && dayIndex > 0;
+  const hasNextPage = Boolean(onNextDay) && dayIndex < totalDays - 1;
 
   return (
-    <div style={{ perspective: '1200px' }}>
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.article
-          key={`${day.date}:${flipVersion}`}
-          initial={
-            prefersReduced
-              ? false
-              : {
-                  opacity: 0,
-                  x: flipDirection > 0 ? 28 : -28,
-                  rotateY: flipDirection > 0 ? 8 : -8,
-                }
-          }
-          animate={
-            prefersReduced
-              ? undefined
-              : {
-                  opacity: 1,
-                  x: 0,
-                  rotateY: 0,
-                }
-          }
-          exit={
-            prefersReduced
-              ? undefined
-              : {
-                  opacity: 0,
-                  x: flipDirection > 0 ? -24 : 24,
-                  rotateY: flipDirection > 0 ? -6 : 6,
-                }
-          }
-          transition={
-            prefersReduced
-              ? { duration: 0 }
-              : { duration: 0.34, ease: [0.22, 1, 0.36, 1] }
-          }
-          className="overflow-hidden rounded-3xl border border-sand bg-surface shadow-xs"
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12">
-            {/* Left Spread: Outfit Collage + Inline Tap-to-Swap */}
-            <div className="border-b border-sand bg-alabaster/60 p-5 sm:p-7 lg:col-span-7 lg:border-b-0 lg:border-r">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <p className="m-0 text-xs font-medium tracking-[0.14em] text-umber uppercase">
-                  Bộ phối trong ngày · {garments.length} món
-                </p>
-                {day.look.itemIds.length < MAX_OUTFIT_ITEMS &&
-                  availableAddCategories.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleStartAdd}
-                      disabled={isBusy}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-sand bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:bg-stone cursor-pointer disabled:opacity-55"
-                    >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      Thêm món vào bộ
-                    </button>
-                  )}
-              </div>
+    <div className="relative pb-3">
+      {/* Stacked linen paper edges underneath to give tactile open-book depth */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-3 bottom-1.5 top-2 rounded-3xl border border-sand/85 bg-[#F4EFE5] shadow-xs"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-1.5 bottom-2.5 top-1 rounded-3xl border border-sand/90 bg-[#F8F4EB]"
+      />
 
-              {pruneState.missingCount > 0 && (
-                <div
-                  role="alert"
-                  className="mb-4 flex items-start gap-2.5 rounded-2xl border border-terra/30 bg-terra-wash px-4 py-3 text-sm text-terra-ink"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <p className="m-0">
-                    Có {pruneState.missingCount} món trong bộ này đã bị xóa khỏi tủ. Hãy bấm{' '}
-                    <strong>Đổi riêng ngày này</strong> hoặc <strong>Tạo lịch mới</strong>.
-                  </p>
-                </div>
-              )}
+      <article className="relative overflow-hidden rounded-3xl border border-sand bg-surface shadow-sm">
+        {/* Soft center book-spine crease shadow on desktop 50/50 double-page spread */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-1/2 z-10 hidden w-8 -translate-x-1/2 lg:block"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(38,32,27,0) 0%, rgba(38,32,27,0.07) 48%, rgba(255,252,247,0.4) 52%, rgba(38,32,27,0) 100%)',
+          }}
+        />
 
-              {/* Collage Grid */}
+        <div className="relative grid grid-cols-1 lg:grid-cols-2">
+          {/* Left Spread: Outfit Collage + Inline Tap-to-Swap */}
+          <div className="border-b border-sand bg-alabaster/60 p-5 sm:p-7 lg:border-b-0 lg:border-r">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <p className="m-0 text-xs font-medium tracking-[0.14em] text-umber uppercase">
+                Bộ phối trong ngày · {garments.length} món
+              </p>
+              {day.look.itemIds.length < MAX_OUTFIT_ITEMS &&
+                availableAddCategories.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleStartAdd}
+                    disabled={isBusy}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-sand bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:bg-stone cursor-pointer disabled:opacity-55"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Thêm món vào bộ
+                  </button>
+                )}
+            </div>
+
+            {pruneState.missingCount > 0 && (
               <div
-                className={`grid gap-3 sm:gap-4 ${
-                  garments.length <= 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'
-                }`}
+                role="alert"
+                className="mb-4 flex items-start gap-2.5 rounded-2xl border border-terra/30 bg-terra-wash px-4 py-3 text-sm text-terra-ink"
               >
-                {garments.map((item, idx) => {
-                  const isEditingThis = editingGarmentId === item.id;
-                  const featureTall = garments.length === 3 && idx === 0;
-                  return (
-                    <TiltSpotlightCard
-                      key={item.id}
-                      className={`rounded-2xl ${featureTall ? 'col-span-2 sm:col-span-1' : ''}`}
-                    >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p className="m-0">
+                  Có {pruneState.missingCount} món trong bộ này đã bị xóa khỏi tủ. Hãy bấm{' '}
+                  <strong>Đổi riêng ngày này</strong> hoặc <strong>Tạo lịch mới</strong>.
+                </p>
+              </div>
+            )}
+
+            {/* Collage Grid with gentle in-place morph */}
+            <motion.div
+              key={pageKey}
+              initial={
+                prefersReduced
+                  ? false
+                  : { opacity: 0, scale: 0.985, x: flipDirection > 0 ? 10 : -10 }
+              }
+              animate={{ opacity: 1, scale: 1, x: 0 }}
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+              className={`grid gap-3 sm:gap-4 ${
+                garments.length <= 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'
+              }`}
+            >
+              {garments.map((item, idx) => {
+                const isEditingThis = editingGarmentId === item.id;
+                const featureTall = garments.length === 3 && idx === 0;
+                return (
+                  <motion.div
+                    key={item.id}
+                    initial={prefersReduced ? false : { opacity: 0, y: 6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{
+                      duration: 0.24,
+                      delay: prefersReduced ? 0 : idx * 0.04,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className={featureTall ? 'col-span-2 sm:col-span-1' : ''}
+                  >
+                    <TiltSpotlightCard className="h-full rounded-2xl">
                       <button
                         type="button"
                         onClick={() => handleOpenGarmentSwap(item.id)}
@@ -338,9 +349,10 @@ export function PlannerMagazinePage({
                         </div>
                       </button>
                     </TiltSpotlightCard>
-                  );
-                })}
-              </div>
+                  </motion.div>
+                );
+              })}
+            </motion.div>
 
               <p className="mt-3 mb-0 text-xs text-umber">
                 Chạm vào món bất kỳ trên trang để tự tay đổi món khác từ tủ đồ.
@@ -413,7 +425,7 @@ export function PlannerMagazinePage({
                         title={
                           canRemoveTarget
                             ? 'Bỏ món này khỏi bộ'
-                            : 'Bộ cần giữ tối thiểu Áo + Quần/Chân váy hoặc Váy liền + Giày'
+                            : 'Bộ cần giữ tối thiểu Áo + Quần/Chân váy hoặc Váy liền'
                         }
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-sand px-3 text-xs font-medium text-danger hover:bg-danger-bg cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
@@ -449,8 +461,14 @@ export function PlannerMagazinePage({
             </div>
 
             {/* Right Spread: Editorial Day Info, Weather, Stylist Note & Actions */}
-            <div className="flex flex-col justify-between gap-6 p-6 sm:p-8 lg:col-span-5">
-              <div className="space-y-5">
+            <div className="flex flex-col justify-between gap-6 p-6 sm:p-8">
+              <motion.div
+                key={pageKey}
+                initial={prefersReduced ? false : { opacity: 0, y: 6, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-5"
+              >
                 {/* Issue & Day Header */}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -463,7 +481,7 @@ export function PlannerMagazinePage({
                   </div>
 
                   <span className="rounded-full border border-sand bg-stone px-3.5 py-1.5 text-xs font-medium text-ink">
-                    {occasionLabel(day.occasion)}
+                    {occasionLabelOverride ?? occasionLabel(day.occasion)}
                   </span>
                 </div>
 
@@ -548,7 +566,7 @@ export function PlannerMagazinePage({
                     Ghi chú ngày này: <span className="text-ink">{day.note}</span>
                   </p>
                 )}
-              </div>
+              </motion.div>
 
               {/* Action Hierarchy: 1 Primary CTA + Secondary Row */}
               <div className="space-y-3 border-t border-sand pt-5">
@@ -655,9 +673,71 @@ export function PlannerMagazinePage({
                 )}
               </div>
             </div>
+
+        </div>
+
+        {/* Lookbook Bottom Footer + Tactile Curled Page-Turn Corners */}
+        {(onPrevDay || onNextDay) && (
+          <div className="relative flex items-center justify-between border-t border-sand/80 bg-[#FAF7F0]/90 px-3 py-2 sm:px-5">
+            {/* Bottom-left curled corner: Previous Day */}
+            <div className="flex min-w-[116px] justify-start">
+              {hasPrevPage ? (
+                <button
+                  type="button"
+                  onClick={onPrevDay}
+                  aria-label="Lật về ngày trước"
+                  className="group relative inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-umber transition-all hover:-translate-y-0.5 hover:bg-stone/70 hover:text-ink cursor-pointer"
+                >
+                  <ChevronLeft
+                    className="h-4 w-4 transition-transform group-hover:-translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>Trang trước</span>
+                </button>
+              ) : (
+                <span className="px-3 text-xs text-umber/45">Trang đầu</span>
+              )}
+            </div>
+
+            {/* Center editorial page indicator */}
+            <div className="flex items-center gap-2 text-xs text-umber tabular-nums">
+              <span className="font-medium tracking-[0.12em] uppercase">
+                Trang {String(dayIndex + 1).padStart(2, '0')} / {totalNumber}
+              </span>
+            </div>
+
+            {/* Bottom-right curled corner: Next Day */}
+            <div className="flex min-w-[116px] justify-end">
+              {hasNextPage ? (
+                <button
+                  type="button"
+                  onClick={onNextDay}
+                  aria-label="Lật sang ngày tiếp theo"
+                  className="group relative inline-flex min-h-[44px] items-center gap-1.5 overflow-hidden rounded-xl border border-sand/90 bg-surface pl-3.5 pr-4 text-xs font-medium text-ink shadow-xs transition-all hover:-translate-y-0.5 hover:border-terra/50 hover:shadow-sm cursor-pointer"
+                >
+                  <span>Lật trang sau</span>
+                  <ChevronRight
+                    className="h-4 w-4 transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                  {/* Tactile folded page-corner triangle */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-0 right-0 h-3 w-3 transition-all duration-200 group-hover:h-4 group-hover:w-4"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, #EAE2D3 0%, #DFD4C0 48%, #FAF7F2 52%)',
+                      boxShadow: '-1px -1px 2px rgba(38,32,27,0.08)',
+                    }}
+                  />
+                </button>
+              ) : (
+                <span className="px-3 text-xs text-umber/45">Trang cuối</span>
+              )}
+            </div>
           </div>
-        </motion.article>
-      </AnimatePresence>
+        )}
+      </article>
     </div>
   );
 }

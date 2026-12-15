@@ -15,20 +15,6 @@ extension PlannerViewModelTravel on PlannerViewModel {
     _notify();
   }
 
-  void setTravelDefaultOccasion(String value) {
-    if (value == _travelDefaultOccasion) return;
-    final previous = _travelDefaultOccasion;
-    _travelDefaultOccasion = value;
-    for (var i = 0; i < _travelDayOverrides.length; i++) {
-      if (_travelDayOverrides[i].occasion == previous) {
-        _travelDayOverrides[i] = _travelDayOverrides[i].copyWith(
-          occasion: value,
-        );
-      }
-    }
-    _notify();
-  }
-
   void setTravelStartDate(DateTime date) {
     final now = DateTime.now();
     final minDate = DateTime(now.year, now.month, now.day);
@@ -60,7 +46,7 @@ extension PlannerViewModelTravel on PlannerViewModel {
         ? current.note
         : (note.length > 120 ? note.substring(0, 120) : note);
     _travelDayOverrides[index] = current.copyWith(
-      occasion: occasion ?? current.occasion,
+      occasion: occasion == null ? current.occasion : normalizeTravelOccasion(occasion),
       note: nextNote,
       anchorItemIds: anchorItemIds == null
           ? null
@@ -98,6 +84,7 @@ extension PlannerViewModelTravel on PlannerViewModel {
       unawaited(finishInlineEdit());
     }
     _selectedTravelDay = index;
+    _travelExhaustedDayIndex = null;
     _notify();
   }
 
@@ -124,14 +111,14 @@ extension PlannerViewModelTravel on PlannerViewModel {
     _notify();
 
     try {
-      final generated = await _service.generateTravelPack(
+      final res = await _service.generateTravelPack(
         context: _context(),
         destination: dest,
         days: [
           for (var i = 0; i < _travelDayCount; i++)
             WeeklyDayRequest(
               date: DateTime(start.year, start.month, start.day + i),
-              occasion: _travelDayOverrides[i].occasion,
+              occasion: normalizeTravelOccasion(_travelDayOverrides[i].occasion),
               note: _travelDayOverrides[i].note.trim().isEmpty
                   ? null
                   : _travelDayOverrides[i].note.trim(),
@@ -147,10 +134,14 @@ extension PlannerViewModelTravel on PlannerViewModel {
         packingMode: _travelPackingMode,
       );
       if (_uid != uid) return;
+      final generated = res.plan;
       if (generated.days.isEmpty) {
         _errorMessage = 'AI chưa xếp được vali cho chuyến đi này. Hãy thử lại.';
         return;
       }
+      _travelUnderstood = res.understood;
+      _travelMissingItems = res.missingItems;
+      _travelExhaustedDayIndex = null;
       final stats = recomputePackingStats(
         days: generated.days,
         checkedItemIds: generated.checkedItemIds,
@@ -182,7 +173,7 @@ extension PlannerViewModelTravel on PlannerViewModel {
     }
   }
 
-  Future<void> swapTravelDay(int index) async {
+  Future<void> swapTravelDay(int index, {bool resetSkipped = false}) async {
     final uid = _uid;
     final current = _travelPlan;
     if (uid == null ||
@@ -206,21 +197,42 @@ extension PlannerViewModelTravel on PlannerViewModel {
     _noticeMessage = null;
     _notify();
 
+    final baseSkipped = resetSkipped ? const <List<String>>[] : day.skippedOutfits;
+    final planForSwap = resetSkipped
+        ? current.copyWith(
+            days: [
+              for (var i = 0; i < current.days.length; i++)
+                if (i == index)
+                  current.days[i].copyWith(skippedOutfits: const [])
+                else
+                  current.days[i],
+            ],
+          )
+        : current;
+
     try {
       final result = await _service.swapTravelDay(
         context: _context(),
-        plan: current,
+        plan: planForSwap,
         dayIndex: index,
       );
       if (_uid != uid) return;
+      if (result.understood.isNotEmpty) {
+        _travelUnderstood = result.understood;
+      }
+      if (result.missingItems.isNotEmpty) {
+        _travelMissingItems = result.missingItems;
+      }
       final next = result.day;
-      if (next == null) {
+      if (isExhaustedStatus(result.status) || next == null) {
+        _travelExhaustedDayIndex = index;
         _noticeMessage =
             result.notice ?? 'Không còn bộ mới phù hợp cho ngày này.';
         return;
       }
+      _travelExhaustedDayIndex = null;
       final skipped = _capLast(
-        [...day.skippedOutfits, day.itemIds],
+        [...baseSkipped, day.itemIds],
         WeeklyDayPlan.maxSkipped,
       );
       final days = [...current.days];
@@ -299,6 +311,9 @@ extension PlannerViewModelTravel on PlannerViewModel {
       if (_uid != uid) return;
       _travelPlan = null;
       _selectedTravelDay = 0;
+      _travelUnderstood = const [];
+      _travelMissingItems = const [];
+      _travelExhaustedDayIndex = null;
       _noticeMessage = 'Đã xóa vali du lịch hiện tại.';
     } catch (_) {
       if (_uid == uid) {

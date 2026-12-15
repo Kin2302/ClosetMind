@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../data/repositories/planner_repository.dart';
 import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/outfit_planner_service.dart';
+import '../../../../domain/models/fashion_ai_models.dart';
 import '../../../../domain/models/fitting_room_models.dart';
 import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/planner_models.dart';
@@ -35,7 +36,7 @@ class PlannerViewModel extends ChangeNotifier {
     'dress',
   ];
   static const String missingItemsMessage =
-      'Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền + Giày.';
+      'Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền.';
 
   final PlannerRepository _repository;
   final OutfitPlannerService _service;
@@ -81,7 +82,6 @@ class PlannerViewModel extends ChangeNotifier {
 
   String _travelDestination = 'Đà Lạt';
   int _travelDayCount = 4;
-  String _travelDefaultOccasion = 'casual';
   final List<PlannerDayOverride> _travelDayOverrides = List.generate(
     7,
     (_) => const PlannerDayOverride(occasion: 'casual'),
@@ -91,17 +91,25 @@ class PlannerViewModel extends ChangeNotifier {
   DateTime? _travelStartDate;
   String _travelPackingMode = kDefaultPackingMode;
 
-  // Phối nhanh hôm nay.
+  // Phối nhanh hôm nay & phản hồi Fashion AI (tạm thời trên màn hình, không lưu Firestore).
   String _quickOccasion = 'casual';
   String _quickPreferences = '';
   List<String> _quickAnchorItemIds = const [];
-  PreferenceAnalysis? _analysis;
   List<OutfitLook> _quickOutfits = const [];
   final List<List<String>> _quickExcluded = [];
+  List<String> _quickUnderstood = const [];
+  List<MissingItemAlert> _quickMissingItems = const [];
+  bool _quickExhausted = false;
   final Set<String> _quickWorn = {};
   bool _isQuickBusy = false;
   String? _quickError;
   String? _quickNotice;
+  List<String> _weeklyUnderstood = const [];
+  List<MissingItemAlert> _weeklyMissingItems = const [];
+  int? _weeklyExhaustedDayIndex;
+  List<String> _travelUnderstood = const [];
+  List<MissingItemAlert> _travelMissingItems = const [];
+  int? _travelExhaustedDayIndex;
 
   String? get currentUid => _uid;
   List<GarmentItem> get items => _items;
@@ -144,7 +152,6 @@ class PlannerViewModel extends ChangeNotifier {
   int? get swappingTravelIndex => _swappingTravelIndex;
   String get travelDestination => _travelDestination;
   int get travelDayCount => _travelDayCount;
-  String get travelDefaultOccasion => _travelDefaultOccasion;
   List<PlannerDayOverride> get travelDayOverrides =>
       List.unmodifiable(_travelDayOverrides);
   List<String> get travelConcepts => List.unmodifiable(_travelConcepts);
@@ -162,20 +169,27 @@ class PlannerViewModel extends ChangeNotifier {
   String get quickOccasion => _quickOccasion;
   String get quickPreferences => _quickPreferences;
   List<String> get quickAnchorItemIds => List.unmodifiable(_quickAnchorItemIds);
-  PreferenceAnalysis? get analysis => _analysis;
   List<OutfitLook> get quickOutfits => _quickOutfits;
+  List<String> get quickUnderstood => _quickUnderstood;
+  List<MissingItemAlert> get quickMissingItems => _quickMissingItems;
+  bool get quickExhausted => _quickExhausted;
   bool get isQuickBusy => _isQuickBusy;
   String? get quickError => _quickError;
   String? get quickNotice => _quickNotice;
+  List<String> get weeklyUnderstood => _weeklyUnderstood;
+  List<MissingItemAlert> get weeklyMissingItems => _weeklyMissingItems;
+  int? get weeklyExhaustedDayIndex => _weeklyExhaustedDayIndex;
+  List<String> get travelUnderstood => _travelUnderstood;
+  List<MissingItemAlert> get travelMissingItems => _travelMissingItems;
+  int? get travelExhaustedDayIndex => _travelExhaustedDayIndex;
 
   CityOption? get city => PlannerCatalog.cityById(_memory.cityId);
 
-  /// Cần Áo + (Quần|Chân váy) hoặc Váy liền + Giày — khớp luật Backend.
+  /// Cần Áo + (Quần|Chân váy) hoặc Váy liền — khớp luật Backend.
   bool get canMakeOutfit {
     final cats = _items.map((e) => e.category).toSet();
     final hasBottom = cats.contains('pants') || cats.contains('skirt');
-    return (cats.contains('top') && hasBottom) ||
-        (cats.contains('dress') && cats.contains('shoes'));
+    return (cats.contains('top') && hasBottom) || cats.contains('dress');
   }
 
   bool isDayWorn(int index) {
@@ -214,12 +228,20 @@ class PlannerViewModel extends ChangeNotifier {
     _noticeMessage = null;
     _clearInlineEditState();
     _quickAnchorItemIds = const [];
-    _analysis = null;
     _quickOutfits = const [];
     _quickExcluded.clear();
+    _quickUnderstood = const [];
+    _quickMissingItems = const [];
+    _quickExhausted = false;
     _quickWorn.clear();
     _quickError = null;
     _quickNotice = null;
+    _weeklyUnderstood = const [];
+    _weeklyMissingItems = const [];
+    _weeklyExhaustedDayIndex = null;
+    _travelUnderstood = const [];
+    _travelMissingItems = const [];
+    _travelExhaustedDayIndex = null;
     _isLoading = uid != null;
     notifyListeners();
     if (uid != null) {
@@ -347,6 +369,7 @@ class PlannerViewModel extends ChangeNotifier {
       finishInlineEdit();
     }
     _selectedDay = index;
+    _weeklyExhaustedDayIndex = null;
     notifyListeners();
   }
 
@@ -421,7 +444,7 @@ class PlannerViewModel extends ChangeNotifier {
 
   Future<void> toggleLike(List<String> itemIds) {
     final ids = itemIds.where(validItemIds.contains).toList();
-    if (ids.length < 2) return Future.value();
+    if (ids.isEmpty) return Future.value();
     final rest = _memory.likedOutfits.where((e) => !sameIdSet(e, ids)).toList();
     final liked = _memory.isLiked(ids) ? rest : [ids, ...rest];
     return _commitMemory(_memory.copyWith(likedOutfits: liked));
@@ -459,10 +482,20 @@ class PlannerViewModel extends ChangeNotifier {
       ? error.message
       : 'Có lỗi xảy ra. Vui lòng thử lại.';
 
-  List<List<String>> _validSets(List<List<String>> sets, Set<String> valid) => [
-    for (final ids in sets)
-      if (ids.length >= 2 && ids.length <= 6 && ids.every(valid.contains)) ids,
-  ];
+  List<List<String>> _validSets(List<List<String>> sets, Set<String> valid) {
+    final byId = itemsById;
+    return [
+      for (final ids in sets)
+        if (ids.isNotEmpty &&
+            ids.length <= 6 &&
+            ids.every(
+              (id) =>
+                  valid.contains(id) &&
+                  isEmbeddableCategory(byId[id]?.category ?? ''),
+            ))
+          ids,
+    ];
+  }
 
   List<String> _sanitizeAnchors(Iterable<String> raw) {
     final byId = itemsById;
@@ -470,7 +503,7 @@ class PlannerViewModel extends ChangeNotifier {
     for (final id in raw) {
       if (out.contains(id)) continue;
       final item = byId[id];
-      if (item == null || item.category == 'unknown') continue;
+      if (item == null || !isEmbeddableCategory(item.category)) continue;
       out.add(id);
       if (out.length >= 2) break;
     }

@@ -36,6 +36,123 @@ const BRASS_COLOR = '#D2A657';
 const DARK_BRASS_COLOR = '#9D7430';
 const ELASTIC_STRAP_COLOR = '#C67D4B';
 
+const PACKING_ARC_GARMENTS: ReadonlyArray<{
+  color: string;
+  accent: string;
+  startX: number;
+  endX: number;
+  endZ: number;
+  phase: number;
+}> = [
+  { color: '#FAF6EE', accent: '#E2D8C8', startX: -1.1, endX: -0.76, endZ: 0.05, phase: 0.0 },
+  { color: '#466A92', accent: '#6C8FB3', startX: 0.9, endX: 0.36, endZ: -0.14, phase: 0.2 },
+  { color: '#E5A2A8', accent: '#F2C7CB', startX: -0.5, endX: -0.74, endZ: -0.18, phase: 0.4 },
+  { color: '#86AD91', accent: '#A8C8B0', startX: 1.25, endX: 0.34, endZ: 0.14, phase: 0.6 },
+  { color: '#D7C2A3', accent: '#EFE2CE', startX: 0.1, endX: 0.48, endZ: -0.05, phase: 0.8 },
+];
+
+const PACKING_SPARKLES = Array.from({ length: 8 }, (_, i) => ({
+  x: -0.95 + i * 0.27,
+  z: -0.28 + (i % 3) * 0.24,
+  speed: 1.8 + (i % 3) * 0.4,
+  phase: i * 0.75,
+}));
+
+function PackingArcGarments3D({
+  visible,
+  weaveTexture,
+}: {
+  visible: boolean;
+  weaveTexture: THREE.Texture;
+}) {
+  const itemRefs = useRef<(THREE.Group | null)[]>([]);
+  const sparkRefs = useRef<(THREE.Mesh | null)[]>([]);
+
+  useFrame((state) => {
+    if (!visible) return;
+    const t = state.clock.elapsedTime;
+
+    for (let i = 0; i < PACKING_ARC_GARMENTS.length; i++) {
+      const grp = itemRefs.current[i];
+      if (!grp) continue;
+      const spec = PACKING_ARC_GARMENTS[i];
+      const u = (t * 0.44 + spec.phase) % 1;
+
+      const x = THREE.MathUtils.lerp(spec.startX, spec.endX, u);
+      const z = THREE.MathUtils.lerp(0.65, spec.endZ, u);
+      const y = 0.02 + Math.sin(u * Math.PI) * 1.15 + (1 - u) * 0.22;
+
+      grp.position.set(x, y, z);
+      grp.rotation.set(
+        (1 - u) * 0.45,
+        (1 - u) * (i % 2 === 0 ? 0.6 : -0.6),
+        Math.sin(u * Math.PI) * 0.22,
+      );
+
+      // Smooth fade-in/shrink-into-place scale at start and end of arc
+      const s =
+        u < 0.14
+          ? u / 0.14
+          : u > 0.84
+            ? Math.max(0.01, (1 - u) / 0.16)
+            : 1;
+      grp.scale.setScalar(s);
+    }
+
+    for (let i = 0; i < PACKING_SPARKLES.length; i++) {
+      const m = sparkRefs.current[i];
+      if (!m) continue;
+      const sp = PACKING_SPARKLES[i];
+      m.position.set(sp.x, 0.42 + Math.sin(t * sp.speed + sp.phase) * 0.22, sp.z);
+      m.rotation.y = t * 2.2 + i;
+      m.scale.setScalar(0.6 + 0.45 * Math.sin(t * 3.4 + sp.phase));
+    }
+  });
+
+  if (!visible) return null;
+
+  return (
+    <group>
+      {PACKING_ARC_GARMENTS.map((spec, idx) => (
+        <group
+          key={idx}
+          ref={(el) => {
+            itemRefs.current[idx] = el;
+          }}
+        >
+          <RoundedBox args={[0.42, 0.075, 0.48]} radius={0.022} smoothness={3} castShadow>
+            <meshStandardMaterial map={weaveTexture} color={spec.color} roughness={0.82} />
+          </RoundedBox>
+          <RoundedBox
+            args={[0.26, 0.03, 0.12]}
+            radius={0.01}
+            smoothness={2}
+            position={[0, 0.036, -0.14]}
+          >
+            <meshStandardMaterial color={spec.accent} roughness={0.8} />
+          </RoundedBox>
+        </group>
+      ))}
+      {PACKING_SPARKLES.map((_, idx) => (
+        <mesh
+          key={idx}
+          ref={(el) => {
+            sparkRefs.current[idx] = el;
+          }}
+        >
+          <octahedronGeometry args={[0.026, 0]} />
+          <meshStandardMaterial
+            color="#FFE6A3"
+            emissive="#FFD16B"
+            emissiveIntensity={1.5}
+            roughness={0.2}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 const DEFAULT_LEFT_STACK: readonly FoldedGarmentVisual[] = [
   {
     id: 'default-left-1',
@@ -206,6 +323,157 @@ function KnitRollCylinder({
   );
 }
 
+function OrbitingSuitcaseGarments3D({
+  isOrbiting,
+  lidOpenRef,
+  items,
+  weaveTexture,
+  stripedTexture,
+  plaidTexture,
+}: {
+  isOrbiting: boolean;
+  lidOpenRef: RefObject<number>;
+  items: readonly FoldedGarmentVisual[];
+  weaveTexture: THREE.Texture;
+  stripedTexture: THREE.Texture;
+  plaidTexture: THREE.Texture;
+}) {
+  const containerRef = useRef<THREE.Group>(null);
+  const itemRefs = useRef<(THREE.Group | null)[]>([]);
+  const sparkRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const orbitProgressRef = useRef(0);
+
+  const displayItems = useMemo(() => items.slice(0, 7), [items]);
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const t = state.clock.elapsedTime;
+    const targetProgress = isOrbiting ? lidOpenRef.current : 0;
+    const progress = THREE.MathUtils.damp(orbitProgressRef.current, targetProgress, 3.6, dt);
+    orbitProgressRef.current = progress;
+
+    if (containerRef.current) {
+      containerRef.current.visible = progress > 0.015;
+    }
+    if (progress <= 0.015) return;
+
+    const count = Math.max(1, displayItems.length);
+    for (let i = 0; i < displayItems.length; i++) {
+      const grp = itemRefs.current[i];
+      if (!grp) continue;
+
+      // Subtle staggered emergence out of the compartments
+      const stagger = i * 0.06;
+      const f = THREE.MathUtils.clamp((progress - stagger) / Math.max(0.25, 1 - stagger), 0, 1);
+      const eased = f * f * (3 - 2 * f);
+
+      const homeX = i % 2 === 0 ? -0.76 : 0.36;
+      const homeY = -0.05;
+      const homeZ = i % 3 === 0 ? 0.3 : -0.1;
+
+      const baseAngle = (i / count) * Math.PI * 2;
+      const angle = baseAngle + t * 0.24;
+      const rx = 2.08 + (i % 3) * 0.14;
+      const rz = 1.18 + (i % 2) * 0.18;
+      const targetX = Math.cos(angle) * rx;
+      const targetZ = Math.sin(angle) * rz;
+      const targetY = 0.56 + (i % 3) * 0.22 + Math.sin(t * 1.45 + i * 1.1) * 0.12;
+
+      // Arc upward as garments emerge from inside the open suitcase
+      const popArc = Math.sin(eased * Math.PI) * 0.58;
+      grp.position.set(
+        THREE.MathUtils.lerp(homeX, targetX, eased),
+        THREE.MathUtils.lerp(homeY, targetY, eased) + popArc,
+        THREE.MathUtils.lerp(homeZ, targetZ, eased),
+      );
+      grp.rotation.set(
+        Math.sin(t * 1.2 + i) * 0.24 * eased,
+        -angle + Math.PI * 0.5,
+        Math.cos(t * 1.1 + i) * 0.18 * eased,
+      );
+      grp.scale.setScalar(0.32 + eased * 0.68);
+    }
+
+    for (let i = 0; i < 10; i++) {
+      const m = sparkRefs.current[i];
+      if (!m) continue;
+      const spAngle = (i / 10) * Math.PI * 2 + t * 0.32;
+      m.position.set(
+        Math.cos(spAngle) * (1.85 + (i % 2) * 0.35),
+        0.52 + Math.sin(t * 1.8 + i) * 0.28,
+        Math.sin(spAngle) * 1.15,
+      );
+      m.rotation.y = t * 2.0 + i;
+      m.scale.setScalar(progress * (0.55 + 0.4 * Math.sin(t * 3.2 + i)));
+    }
+  });
+
+  return (
+    <group ref={containerRef} visible={false}>
+      {displayItems.map((item, idx) => {
+        const tex =
+          item.pattern === 'striped'
+            ? stripedTexture
+            : item.pattern === 'plaid'
+              ? plaidTexture
+              : weaveTexture;
+        const isRoll = item.zone === 'knit-roll' || idx % 3 === 2;
+        return (
+          <group
+            key={`orbit-${item.id}`}
+            ref={(el) => {
+              itemRefs.current[idx] = el;
+            }}
+          >
+            {isRoll ? (
+              <group rotation={[0, 0, Math.PI / 2]}>
+                <mesh castShadow>
+                  <cylinderGeometry args={[0.088, 0.088, 0.32, 18]} />
+                  <meshStandardMaterial map={tex} color={item.colorHex} roughness={0.88} />
+                </mesh>
+                <mesh position={[0, 0.162, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                  <ringGeometry args={[0.025, 0.062, 16]} />
+                  <meshStandardMaterial color={item.accentHex} roughness={0.85} side={THREE.DoubleSide} />
+                </mesh>
+              </group>
+            ) : (
+              <group>
+                <RoundedBox args={[0.38, 0.072, 0.44]} radius={0.024} smoothness={3} castShadow>
+                  <meshStandardMaterial map={tex} color={item.colorHex} roughness={0.84} />
+                </RoundedBox>
+                <RoundedBox
+                  args={[0.24, 0.028, 0.1]}
+                  radius={0.012}
+                  smoothness={2}
+                  position={[0, 0.036, -0.13]}
+                >
+                  <meshStandardMaterial color={item.accentHex} roughness={0.8} />
+                </RoundedBox>
+              </group>
+            )}
+          </group>
+        );
+      })}
+      {Array.from({ length: 10 }, (_, idx) => (
+        <mesh
+          key={`orbit-sp-${idx}`}
+          ref={(el) => {
+            sparkRefs.current[idx] = el;
+          }}
+        >
+          <octahedronGeometry args={[0.024, 0]} />
+          <meshStandardMaterial
+            color="#FFE7A8"
+            emissive="#FFD16B"
+            emissiveIntensity={1.4}
+            roughness={0.2}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 function AtelierTrunkScene({
   mode,
   isLidOpen,
@@ -238,6 +506,7 @@ function AtelierTrunkScene({
   const roomAnchorRef = useRef<THREE.Group>(null);
 
   const lastNotifiedOpenRef = useRef<boolean>(false);
+  const lidOpenRatioRef = useRef(0);
   const projectedVec = useMemo(() => new THREE.Vector3(), []);
 
   // Procedural textures
@@ -325,12 +594,22 @@ function AtelierTrunkScene({
     [foldedItems],
   );
 
+  const orbitingItems = useMemo(
+    () => [...leftItems.slice(0, 2), ...mainStackItems.slice(0, 3), ...knitRolls.slice(0, 2)],
+    [leftItems, mainStackItems, knitRolls],
+  );
+
   const targetShiftX = useMemo(() => {
     if (!drawerOpen) return 0;
     return viewport.width > 5.4 ? -0.78 : 0;
   }, [drawerOpen, viewport.width]);
 
-  const targetLidAngle = mode === 'open' && isLidOpen ? -Math.PI * 0.57 : 0;
+  const targetLidAngle =
+    mode === 'open' && isLidOpen
+      ? -Math.PI * 0.57
+      : mode === 'generating'
+        ? -Math.PI * 0.42
+        : 0;
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
@@ -345,8 +624,13 @@ function AtelierTrunkScene({
       );
 
       if (mode === 'generating') {
-        rootRef.current.position.y = Math.sin(t * 7.5) * 0.018;
-        rootRef.current.rotation.z = Math.sin(t * 11) * 0.012;
+        rootRef.current.position.y = Math.sin(t * 2.8) * 0.014;
+        rootRef.current.rotation.z = THREE.MathUtils.damp(
+          rootRef.current.rotation.z,
+          Math.sin(t * 2.1) * 0.008,
+          6,
+          clampedDelta,
+        );
       } else {
         rootRef.current.position.y = THREE.MathUtils.damp(
           rootRef.current.position.y,
@@ -372,6 +656,7 @@ function AtelierTrunkScene({
       );
 
       const openRatio = Math.abs(lidPivotRef.current.rotation.x) / (Math.PI * 0.57);
+      lidOpenRatioRef.current = THREE.MathUtils.clamp(openRatio, 0, 1);
       const isVisible = mode === 'open' && isLidOpen && openRatio >= 0.35;
       if (isVisible !== lastNotifiedOpenRef.current) {
         lastNotifiedOpenRef.current = isVisible;
@@ -566,12 +851,20 @@ function AtelierTrunkScene({
             <meshStandardMaterial map={liningTex} roughness={0.92} />
           </mesh>
 
-          {/* Leather base straps (front & side wrapping) */}
+          {/* Leather base straps (front & side wrapping) + Brass studs */}
           {[-0.78, 0.78].map((sx) => (
-            <mesh key={sx} position={[sx, 0.01, 0.905]} castShadow>
-              <boxGeometry args={[0.14, 0.67, 0.022]} />
-              <meshStandardMaterial map={leatherTex} roughness={0.55} />
-            </mesh>
+            <group key={sx} position={[sx, 0.01, 0.905]}>
+              <mesh castShadow>
+                <boxGeometry args={[0.14, 0.67, 0.022]} />
+                <meshStandardMaterial map={leatherTex} roughness={0.55} />
+              </mesh>
+              {[-0.22, -0.04, 0.14].map((sy, sIdx) => (
+                <mesh key={sIdx} position={[0, sy, 0.015]}>
+                  <sphereGeometry args={[0.016, 10, 10]} />
+                  <meshStandardMaterial color={BRASS_COLOR} metalness={0.86} roughness={0.22} />
+                </mesh>
+              ))}
+            </group>
           ))}
 
           {/* 4 Leather Corner Guards */}
@@ -656,6 +949,19 @@ function AtelierTrunkScene({
             color="#FFC878"
             intensity={0}
             distance={3.6}
+          />
+
+          {/* 5 Folded 3D Garments arcing smoothly into the ajar suitcase during AI packing */}
+          <PackingArcGarments3D visible={mode === 'generating'} weaveTexture={weaveTex} />
+
+          {/* Folded 3D Garments & Knit Rolls floating out & orbiting around the open suitcase */}
+          <OrbitingSuitcaseGarments3D
+            isOrbiting={mode === 'open' && isLidOpen}
+            lidOpenRef={lidOpenRatioRef}
+            items={orbitingItems}
+            weaveTexture={weaveTex}
+            stripedTexture={stripedTex}
+            plaidTexture={plaidTex}
           />
 
           {/* ==================== INTERIOR: LEFT COMPARTMENT (Lịch đồ từng ngày) ==================== */}
@@ -884,7 +1190,7 @@ export default function TravelSuitcase3DCanvas(props: TravelSuitcase3DCanvasProp
     <Canvas
       shadows="percentage"
       dpr={[1, 2]}
-      camera={{ position: [0.15, 3.3, 5.3], fov: 38 }}
+      camera={{ position: [0.15, 3.45, 5.75], fov: 38 }}
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
       className="h-full w-full"
     >

@@ -1,3 +1,4 @@
+import { sanitizeEnLabel, sanitizeLifeTags } from '../data/fashionAiModels';
 import {
   COLOR_LABELS,
   EDITABLE_CATEGORIES,
@@ -23,6 +24,8 @@ export interface GarmentRecognitionResult {
   styleTags: string[];
   formality: string | null;
   weatherWeight: string | null;
+  enLabel: string;
+  lifeTags: string[];
 }
 
 export interface UploadSignatureResponse {
@@ -105,6 +108,8 @@ export function parseRecognitionResult(raw: unknown): GarmentRecognitionResult {
       styleTags: [],
       formality: null,
       weatherWeight: null,
+      enLabel: '',
+      lifeTags: [],
     };
   }
 
@@ -127,6 +132,8 @@ export function parseRecognitionResult(raw: unknown): GarmentRecognitionResult {
     styleTags: readStringList(data.styleTags, 5, 40),
     formality: readOptionalCode(data.formality, VALID_FORMALITIES),
     weatherWeight: readOptionalCode(data.weatherWeight, VALID_WEATHER_WEIGHTS),
+    enLabel: sanitizeEnLabel(data.enLabel) ?? '',
+    lifeTags: sanitizeLifeTags(data.lifeTags),
   };
 }
 

@@ -1,3 +1,4 @@
+import '../../domain/models/fashion_ai_models.dart';
 import '../../domain/models/garment_item.dart';
 import '../../domain/models/planner_models.dart';
 import '../../domain/models/travel_packing_models.dart';
@@ -20,6 +21,11 @@ class PlannerContext {
   final CityOption? location;
 
   Set<String> get itemIds => items.map((e) => e.id).toSet();
+
+  Set<String> get embeddableItemIds => items
+      .where((e) => isEmbeddableCategory(e.category))
+      .map((e) => e.id)
+      .toSet();
 
   Map<String, dynamic> toJson() => {
     'stylePreset': stylePreset,
@@ -61,13 +67,31 @@ class WeeklyDayRequest {
 }
 
 abstract class OutfitPlannerService {
-  Future<({List<WeeklyDayPlan> days, String? notice})> generateWeek({
+  Future<
+    ({
+      List<WeeklyDayPlan> days,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  generateWeek({
     required PlannerContext context,
     required List<WeeklyDayRequest> days,
   });
 
-  /// `day == null` khi Backend không còn bộ mới (`no_new_outfits`).
-  Future<({WeeklyDayPlan? day, String? notice})> swapDay({
+  /// `day == null` khi Backend không còn bộ mới (`exhausted`).
+  Future<
+    ({
+      WeeklyDayPlan? day,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  swapDay({
     required PlannerContext context,
     required WeeklyDayPlan target,
     required List<List<String>> excluded,
@@ -75,23 +99,32 @@ abstract class OutfitPlannerService {
     List<String>? nextDayItemIds,
   });
 
-  Future<PreferenceAnalysis> analyzePreferences({
+  Future<
+    ({
+      List<OutfitLook> outfits,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  suggest({
     required PlannerContext context,
     required String occasion,
     required String preferences,
-    List<String> anchorItemIds = const [],
-  });
-
-  Future<({List<OutfitLook> outfits, String? notice})> suggest({
-    required PlannerContext context,
-    required String occasion,
-    required String preferences,
-    String? confirmationToken,
     List<String> anchorItemIds = const [],
     required List<List<String>> excluded,
   });
 
-  Future<TravelPackingPlan> generateTravelPack({
+  Future<
+    ({
+      TravelPackingPlan plan,
+      String status,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  generateTravelPack({
     required PlannerContext context,
     required String destination,
     required List<WeeklyDayRequest> days,
@@ -100,7 +133,16 @@ abstract class OutfitPlannerService {
     String packingMode = kDefaultPackingMode,
   });
 
-  Future<({WeeklyDayPlan? day, List<AgentStepTrace> agentSteps, String? notice})>
+  Future<
+    ({
+      WeeklyDayPlan? day,
+      List<AgentStepTrace> agentSteps,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
   swapTravelDay({
     required PlannerContext context,
     required TravelPackingPlan plan,
@@ -123,21 +165,70 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
     return {'latitude': city.latitude, 'longitude': city.longitude};
   }
 
+  List<WeeklyDayRequest> _filterDayAnchors(
+    List<WeeklyDayRequest> days,
+    Set<String> embeddableIds,
+  ) {
+    return [
+      for (final day in days)
+        WeeklyDayRequest(
+          date: day.date,
+          occasion: day.occasion,
+          note: day.note,
+          anchorItemIds: day.anchorItemIds
+              .where(embeddableIds.contains)
+              .toSet()
+              .take(2)
+              .toList(growable: false),
+        ),
+    ];
+  }
+
+  List<List<String>> _filterExcluded(
+    List<List<String>> raw,
+    Set<String> embeddableIds, {
+    int maxEntries = 30,
+  }) {
+    final out = <List<String>>[];
+    for (final entry in raw) {
+      final clean = entry
+          .where(embeddableIds.contains)
+          .toSet()
+          .toList(growable: false);
+      if (clean.isEmpty || clean.length > 6) continue;
+      if (out.any((existing) => sameIdSet(existing, clean))) continue;
+      out.add(clean);
+    }
+    return out.length <= maxEntries
+        ? out
+        : out.sublist(out.length - maxEntries);
+  }
+
   @override
-  Future<({List<WeeklyDayPlan> days, String? notice})> generateWeek({
+  Future<
+    ({
+      List<WeeklyDayPlan> days,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  generateWeek({
     required PlannerContext context,
     required List<WeeklyDayRequest> days,
   }) async {
+    final safeDays = _filterDayAnchors(days, context.embeddableItemIds);
     final response = await _api.postJson(
       '/api/weekly-outfits',
       {
-        'days': [for (final day in days) day.toJson()],
+        'days': [for (final day in safeDays) day.toJson()],
         'location': _location(context),
         ...context.toJson(),
       },
       timeout: _aiTimeout,
     );
-    final notesByDate = {for (final day in days) dateKey(day.date): day.note};
+    final notesByDate = {for (final day in safeDays) dateKey(day.date): day.note};
     final raw = response['days'];
     final result = [
       if (raw is List)
@@ -148,17 +239,37 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
               note: notesByDate[(entry['date'] as String?) ?? ''],
             ),
     ];
-    return (days: result, notice: response['notice'] as String?);
+    return (
+      days: result,
+      status: (response['status'] as String?) ?? 'ok',
+      notice: response['notice'] as String?,
+      understood: parseUnderstood(response['understood']),
+      missingItems: parseMissingItems(response['missingItems']),
+    );
   }
 
   @override
-  Future<({WeeklyDayPlan? day, String? notice})> swapDay({
+  Future<
+    ({
+      WeeklyDayPlan? day,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  swapDay({
     required PlannerContext context,
     required WeeklyDayPlan target,
     required List<List<String>> excluded,
     List<String>? previousDayItemIds,
     List<String>? nextDayItemIds,
   }) async {
+    final safeExcluded = _filterExcluded(
+      excluded,
+      context.embeddableItemIds,
+      maxEntries: WeeklyDayPlan.maxSkipped,
+    );
     final response = await _api.postJson(
       '/api/weekly-outfits/swap-day',
       {
@@ -169,7 +280,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         ).toJson(),
         'location': _location(context),
         'currentItemIds': target.itemIds,
-        'excludedOutfits': excluded,
+        'excludedOutfits': safeExcluded,
         'previousDayItemIds': ?previousDayItemIds,
         'nextDayItemIds': ?nextDayItemIds,
         ...context.toJson(),
@@ -180,57 +291,55 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
     final day = rawDay is Map<String, dynamic>
         ? WeeklyDayPlan.fromBackend(rawDay, note: target.note)
         : null;
-    return (day: day, notice: response['notice'] as String?);
+    return (
+      day: day,
+      status: (response['status'] as String?) ?? 'ok',
+      notice: response['notice'] as String?,
+      understood: parseUnderstood(response['understood']),
+      missingItems: parseMissingItems(response['missingItems']),
+    );
   }
 
   Map<String, dynamic> _suggestionBody(
     PlannerContext context,
     String occasion,
     String preferences,
-    String? token,
     List<String> anchorItemIds,
     List<List<String>> excluded,
   ) {
     final loc = _location(context);
+    final embeddableIds = context.embeddableItemIds;
+    final safeAnchors = anchorItemIds
+        .where(embeddableIds.contains)
+        .toSet()
+        .take(2)
+        .toList(growable: false);
+    final safeExcluded = _filterExcluded(excluded, embeddableIds);
+
     return {
       'occasion': occasion,
       if (preferences.isNotEmpty) 'preferences': preferences,
-      'confirmationToken': ?token,
       'location': ?loc,
-      if (anchorItemIds.isNotEmpty) 'anchorItemIds': anchorItemIds,
-      'excludedOutfits': excluded,
+      if (safeAnchors.isNotEmpty) 'anchorItemIds': safeAnchors,
+      'excludedOutfits': safeExcluded,
       ...context.toJson(),
     };
   }
 
   @override
-  Future<PreferenceAnalysis> analyzePreferences({
+  Future<
+    ({
+      List<OutfitLook> outfits,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  suggest({
     required PlannerContext context,
     required String occasion,
     required String preferences,
-    List<String> anchorItemIds = const [],
-  }) async {
-    final response = await _api.postJson(
-      '/api/outfit-suggestions/preferences',
-      _suggestionBody(
-        context,
-        occasion,
-        preferences,
-        null,
-        anchorItemIds,
-        const [],
-      ),
-      timeout: _aiTimeout,
-    );
-    return PreferenceAnalysis.fromJson(response);
-  }
-
-  @override
-  Future<({List<OutfitLook> outfits, String? notice})> suggest({
-    required PlannerContext context,
-    required String occasion,
-    required String preferences,
-    String? confirmationToken,
     List<String> anchorItemIds = const [],
     required List<List<String>> excluded,
   }) async {
@@ -240,7 +349,6 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         context,
         occasion,
         preferences,
-        confirmationToken,
         anchorItemIds,
         excluded,
       ),
@@ -252,11 +360,25 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         for (final entry in raw)
           if (entry is Map<String, dynamic>) OutfitLook.fromJson(entry),
     ];
-    return (outfits: outfits, notice: response['notice'] as String?);
+    return (
+      outfits: outfits,
+      status: (response['status'] as String?) ?? 'ok',
+      notice: response['notice'] as String?,
+      understood: parseUnderstood(response['understood']),
+      missingItems: parseMissingItems(response['missingItems']),
+    );
   }
 
   @override
-  Future<TravelPackingPlan> generateTravelPack({
+  Future<
+    ({
+      TravelPackingPlan plan,
+      String status,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  generateTravelPack({
     required PlannerContext context,
     required String destination,
     required List<WeeklyDayRequest> days,
@@ -278,12 +400,13 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         ? cleanNeeds.substring(0, 240)
         : cleanNeeds;
     final safePackingMode = normalizePackingMode(packingMode);
+    final safeDays = _filterDayAnchors(days, context.embeddableItemIds);
 
     final response = await _api.postJson(
       '/api/stylist-agent/travel-pack',
       {
         'destination': safeDest,
-        'days': [for (final day in days) day.toJson()],
+        'days': [for (final day in safeDays) day.toJson()],
         'concepts': cleanConcepts,
         if (safeNeeds.isNotEmpty) 'userNeeds': safeNeeds,
         'packingMode': safePackingMode,
@@ -292,8 +415,8 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
       timeout: _travelTimeout,
     );
 
-    final notesByDate = {for (final day in days) dateKey(day.date): day.note};
-    return TravelPackingPlan.fromBackendJson(
+    final notesByDate = {for (final day in safeDays) dateKey(day.date): day.note};
+    final plan = TravelPackingPlan.fromBackendJson(
       response,
       fallbackDestination: safeDest,
       concepts: cleanConcepts,
@@ -301,10 +424,25 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
       notesByDate: notesByDate,
       packingMode: safePackingMode,
     );
+    return (
+      plan: plan,
+      status: (response['status'] as String?) ?? 'ok',
+      understood: parseUnderstood(response['understood']),
+      missingItems: parseMissingItems(response['missingItems']),
+    );
   }
 
   @override
-  Future<({WeeklyDayPlan? day, List<AgentStepTrace> agentSteps, String? notice})>
+  Future<
+    ({
+      WeeklyDayPlan? day,
+      List<AgentStepTrace> agentSteps,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
   swapTravelDay({
     required PlannerContext context,
     required TravelPackingPlan plan,
@@ -312,6 +450,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
   }) async {
     final target = plan.days[dayIndex];
     final validIds = context.itemIds;
+    final embeddableIds = context.embeddableItemIds;
     final currentItemIds = target.itemIds
         .where(validIds.contains)
         .toList(growable: false);
@@ -319,11 +458,11 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         .where(validIds.contains)
         .take(30)
         .toList(growable: false);
-    final excludedOutfits = target.skippedOutfits
-        .map((ids) => ids.where(validIds.contains).toList(growable: false))
-        .where((ids) => ids.length >= 2)
-        .take(WeeklyDayPlan.maxSkipped)
-        .toList(growable: false);
+    final excludedOutfits = _filterExcluded(
+      target.skippedOutfits,
+      embeddableIds,
+      maxEntries: WeeklyDayPlan.maxSkipped,
+    );
 
     List<String>? neighborIds(int idx) {
       if (idx < 0 || idx >= plan.days.length) return null;
@@ -359,7 +498,7 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         if (safeSummary.isNotEmpty) 'destinationSummary': safeSummary,
         'packingMode': normalizePackingMode(plan.packingMode),
         ...context.toJson(),
-        'currentItemIds': currentItemIds.length >= 2
+        'currentItemIds': currentItemIds.isNotEmpty
             ? currentItemIds
             : target.itemIds,
         'preferredPackedItemIds': preferredPackedItemIds,
@@ -395,6 +534,13 @@ class ApiOutfitPlannerService implements OutfitPlannerService {
         ? rawNotice.trim()
         : null;
 
-    return (day: day, agentSteps: steps, notice: notice);
+    return (
+      day: day,
+      agentSteps: steps,
+      status: (response['status'] as String?) ?? 'ok',
+      notice: notice,
+      understood: parseUnderstood(response['understood']),
+      missingItems: parseMissingItems(response['missingItems']),
+    );
   }
 }

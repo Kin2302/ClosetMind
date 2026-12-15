@@ -141,6 +141,9 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
       ),
     ).toBe(true);
     expect(
+      isValidOutfitIds(['sample_dress_olive_midi'], byId),
+    ).toBe(true);
+    expect(
       isValidOutfitIds(['sample_dress_olive_midi', 'sample_shoes_white_sneakers'], byId),
     ).toBe(true);
     expect(
@@ -205,5 +208,25 @@ describe('ClosetMind Web Weekly Planner & Style Memory Models', () => {
     const picked = pickBackendItems(many, ['g_219']);
     expect(picked).toHaveLength(MAX_BACKEND_ITEMS);
     expect(picked.some((g) => g.id === 'g_219')).toBe(false);
+
+    // Single-item dress in extractMainOutfitIds & hidden fields on toBackendOutfitItem
+    expect(extractMainOutfitIds(['sample_dress_olive_midi'], byId)).toEqual([
+      'sample_dress_olive_midi',
+    ]);
+    const richDto = toBackendOutfitItem({
+      ...base,
+      colors: ['white', 'black', 'beige', 'blue', 'gray', 'red'],
+      enLabel: 'white cotton shirt',
+      lifeTags: ['womenswear', 'invalid_tag'],
+      embeddingInt8Base64: 'AQID',
+      scale: 0.0028,
+      embeddingModelVersion: 'v1',
+    });
+    expect(richDto.colors).toHaveLength(5);
+    expect(richDto.enLabel).toBe('white cotton shirt');
+    expect(richDto.lifeTags).toEqual(['womenswear']);
+    expect(richDto.embeddingInt8Base64).toBe('AQID');
+    expect(richDto.scale).toBe(0.0028);
+    expect('embeddingModelVersion' in richDto).toBe(false);
   });
 });

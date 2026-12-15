@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -36,10 +37,12 @@ import {
   FRAME_HEADER_HEIGHT,
   FRAME_TOTAL_HEIGHT,
   FRAME_WIDTH,
+  getAiWingWidth,
   getLookTryOnResults,
   MAX_LOOKS,
   MOODBOARD_HEIGHT,
   MOODBOARD_WIDTH,
+  resolveNonOverlappingFrameOrigins,
   resolveSafeLookFrameOrigin,
   resolveSnapshotImageUrl,
   type FittingRoom,
@@ -224,9 +227,27 @@ export function RoomMoodboardCanvas({
     });
   }, [looks, room.tryOnCache]);
 
-  const frameOriginOf = useCallback((look: RoomOutfitLook, index: number) => {
-    return resolveSafeLookFrameOrigin(look, index);
-  }, []);
+  const openWingWidths = useMemo(() => {
+    const widths: Record<string, number> = {};
+    for (const look of looks) {
+      const wingResults = getLookTryOnResults(look, room.tryOnCache);
+      const isWingOpen = wingResults.length > 0 && !collapsedWings[look.id];
+      widths[look.id] = getAiWingWidth(wingResults.length, isWingOpen);
+    }
+    return widths;
+  }, [looks, room.tryOnCache, collapsedWings]);
+
+  const effectiveOrigins = useMemo(
+    () => resolveNonOverlappingFrameOrigins(looks, openWingWidths),
+    [looks, openWingWidths],
+  );
+
+  const frameOriginOf = useCallback(
+    (look: RoomOutfitLook, index: number) => {
+      return effectiveOrigins[look.id] ?? resolveSafeLookFrameOrigin(look, index);
+    },
+    [effectiveOrigins],
+  );
 
   const clientToScene = useCallback((clientX: number, clientY: number) => {
     const rect = viewportRef.current?.getBoundingClientRect();
@@ -268,13 +289,7 @@ export function RoomMoodboardCanvas({
 
     looks.forEach((look, idx) => {
       const origin = frameOriginOf(look, idx);
-      const wingResults = getLookTryOnResults(look, room.tryOnCache);
-      const isWingOpen = wingResults.length > 0 && !collapsedWings[look.id];
-      const wingWidth = !isWingOpen
-        ? 0
-        : wingResults.length === 1
-          ? 10 + AI_WING_SINGLE_WIDTH
-          : 10 + Math.min(2, wingResults.length) * AI_WING_CARD_WIDTH + 28;
+      const wingWidth = openWingWidths[look.id] ?? 0;
       minX = Math.min(minX, origin.x);
       minY = Math.min(minY, origin.y);
       maxX = Math.max(maxX, origin.x + FRAME_WIDTH + wingWidth);
@@ -295,7 +310,7 @@ export function RoomMoodboardCanvas({
     const tx = rect.width / 2 - centerX * nextScale;
     const ty = usableHeight / 2 - centerY * nextScale + 12;
     applyTransform(tx, ty, nextScale);
-  }, [looks, room.tryOnCache, collapsedWings, frameOriginOf, applyTransform]);
+  }, [looks, openWingWidths, frameOriginOf, applyTransform]);
 
   const autoFittedRoomRef = useRef<string | null>(null);
   useEffect(() => {

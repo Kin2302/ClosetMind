@@ -4,6 +4,7 @@ import 'package:closetmind_app/app.dart';
 import 'package:closetmind_app/data/repositories/auth_repository.dart';
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/data/services/outfit_planner_service.dart';
+import 'package:closetmind_app/domain/models/fashion_ai_models.dart';
 import 'package:closetmind_app/domain/models/planner_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,11 +13,37 @@ import 'package:google_fonts/google_fonts.dart';
 import '../helpers/fake_repositories.dart';
 
 class _DelayedGeneratePlannerService extends FakeOutfitPlannerService {
-  final Completer<({List<WeeklyDayPlan> days, String? notice})> completer =
-      Completer<({List<WeeklyDayPlan> days, String? notice})>();
+  final Completer<
+    ({
+      List<WeeklyDayPlan> days,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  completer =
+      Completer<
+        ({
+          List<WeeklyDayPlan> days,
+          String status,
+          String? notice,
+          List<String> understood,
+          List<MissingItemAlert> missingItems,
+        })
+      >();
 
   @override
-  Future<({List<WeeklyDayPlan> days, String? notice})> generateWeek({
+  Future<
+    ({
+      List<WeeklyDayPlan> days,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  generateWeek({
     required PlannerContext context,
     required List<WeeklyDayRequest> days,
   }) => completer.future;
@@ -213,16 +240,21 @@ void main() {
     expect(find.byKey(const Key('planner_loading_stage')), findsOneWidget);
     expect(find.text('Đang soạn đồ cho tuần mới...'), findsOneWidget);
 
-    delayed.completer.complete(
-      (days: const <WeeklyDayPlan>[], notice: null),
-    );
+    delayed.completer.complete((
+      days: const <WeeklyDayPlan>[],
+      status: 'ok',
+      notice: null,
+      understood: const <String>[],
+      missingItems: const <MissingItemAlert>[],
+    ));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Phối nhanh: phân tích → xác nhận → gợi ý; sheet đạt chuẩn a11y', (
+  testWidgets('Phối nhanh 1 bước: AI đã hiểu + gợi ý bộ đồ; sheet đạt chuẩn a11y', (
     tester,
   ) async {
     final env = await pumpPlanner(tester);
+    env.service.understood = const ['Đi chơi', 'Trời nóng'];
     // Đóng sheet cấu hình tự mở để bấm nút ✨ trên header.
     Navigator.of(tester.element(find.text('Cấu hình lịch tuần'))).pop();
     await tester.pumpAndSettle();
@@ -233,22 +265,26 @@ void main() {
       'trời nóng',
     );
     await tester.pumpAndSettle();
-    await tapKey(tester, 'quick_analyze_button');
-
-    expect(find.textContaining('AI hiểu như sau'), findsOneWidget);
-    expect(find.text('• Không mặc áo màu đen'), findsOneWidget);
-
     await tapKey(tester, 'quick_suggest_button');
-    expect(env.service.suggestCalls.single.token, 'token-1');
+
+    expect(env.service.suggestCalls, hasLength(1));
+    expect(find.byKey(const Key('ai_understood_bar')), findsOneWidget);
+    expect(find.text('Trời nóng'), findsOneWidget);
     expect(
       find.text('Váy xanh rêu nhẹ nhàng, hợp trời nóng.'),
       findsOneWidget,
     );
+    expect(find.byKey(const Key('quick_try_on_button_0')), findsOneWidget);
 
     final handle = tester.ensureSemantics();
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     handle.dispose();
+
+    // Bấm "Thử AI" đóng sheet Phối nhanh và chuyển sang /try-on với bộ quần áo đã chọn.
+    await tapKey(tester, 'quick_try_on_button_0');
+    expect(find.byKey(const Key('quick_try_on_button_0')), findsNothing);
+    expect(find.byKey(const Key('tryon_stage_card')), findsOneWidget);
   });
 
   testWidgets('Sheet Gu thời trang hiển thị và đạt chuẩn a11y', (tester) async {
@@ -286,6 +322,14 @@ void main() {
 
       await tapKey(tester, 'empty_open_travel_config_button');
       expect(find.text('Thiết lập Vali Du lịch'), findsOneWidget);
+      expect(find.text('Dịp mặc mặc định'), findsNothing);
+      expect(find.text('Đi học'), findsNothing);
+
+      await tapKey(tester, 'travel_per_day_toggle');
+      await tapKey(tester, 'travel_day_occasion_0');
+      expect(find.text('Đi học'), findsNothing);
+      await tester.tap(find.text('Dạo chơi').last);
+      await tester.pumpAndSettle();
 
       await tapKey(tester, 'generate_travel_pack_button');
       expect(env.service.travelPackCalls, hasLength(1));

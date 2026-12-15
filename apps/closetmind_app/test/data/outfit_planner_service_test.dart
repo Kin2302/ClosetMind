@@ -139,69 +139,50 @@ void main() {
     expect(result.notice, 'Hết bộ mới.');
   });
 
-  test('luồng 2 bước: /preferences không token, /outfit-suggestions kèm token', () async {
+  test('luồng 1 bước: /api/outfit-suggestions trả outfits, understood, missingItems và lọc phụ kiện', () async {
     final bodies = <String, Map<String, dynamic>>{};
     final service = _service((request) async {
       bodies[request.url.path] = jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, dynamic>;
-      if (request.url.path.endsWith('/preferences')) {
-        return _json({
-          'status': 'ok',
-          'conditions': ['Không mặc áo đen'],
-          'softPreferences': 'Thoáng mát',
-          'issues': [],
-          'confirmationToken': 'tok-123',
-        });
-      }
       return _json({
         'outfits': [
           {
-            'itemIds': ['sample_dress_olive_midi', 'sample_shoes_white_sneakers'],
-            'explanation': 'Nhẹ nhàng.',
+            'itemIds': ['sample_dress_olive_midi'],
+            'explanation': 'Váy liền gọn nhẹ.',
             'styleBadges': ['Thanh lịch'],
           },
         ],
         'status': 'ok',
+        'understood': ['Đi chơi', 'Trời nóng'],
+        'missingItems': [
+          {
+            'targetCategory': 'outerwear',
+            'reason': 'Thiếu áo khoác mỏng',
+            'suggestedQueryEn': 'light cardigan',
+          },
+        ],
       });
     });
-
-    final analysis = await service.analyzePreferences(
-      context: _context(),
-      occasion: 'casual',
-      preferences: 'trời nóng',
-    );
-    expect(analysis.needsClarification, isFalse);
-    expect(bodies['/api/outfit-suggestions/preferences']!.containsKey('confirmationToken'), isFalse);
-    expect(bodies['/api/outfit-suggestions/preferences']!['preferences'], 'trời nóng');
 
     final suggestion = await service.suggest(
       context: _context(city: PlannerCatalog.cities.first),
       occasion: 'date',
       preferences: 'trời nóng',
-      confirmationToken: analysis.confirmationToken,
-      anchorItemIds: const ['sample_top_white_tee'],
+      anchorItemIds: const ['sample_top_white_tee', 'sample_acc_black_tote'],
       excluded: [
-        ['sample_dress_black_slip', 'sample_shoes_white_sneakers'],
+        ['sample_dress_black_slip'],
       ],
     );
     final sent = bodies['/api/outfit-suggestions']!;
-    expect(sent['confirmationToken'], 'tok-123');
+    expect(sent.containsKey('confirmationToken'), isFalse);
     expect(sent['occasion'], 'date');
     expect(sent['location'], {'latitude': 10.7769, 'longitude': 106.7009});
     expect(sent['anchorItemIds'], ['sample_top_white_tee']);
     expect(sent['excludedOutfits'], hasLength(1));
     expect(sent['stylePreset'], 'minimalist');
     expect((sent['styleMemory'] as Map)['genderPreference'], 'any');
-    expect(suggestion.outfits.single.itemIds, hasLength(2));
-  });
-
-  test('needs_clarification không có token nên không được phép phối tiếp', () {
-    final analysis = PreferenceAnalysis.fromJson({
-      'status': 'needs_clarification',
-      'conditions': [],
-      'issues': ['Chưa rõ "đồ đẹp" là gì'],
-    });
-    expect(analysis.needsClarification, isTrue);
-    expect(analysis.issues, hasLength(1));
+    expect(suggestion.outfits.single.itemIds, ['sample_dress_olive_midi']);
+    expect(suggestion.understood, ['Đi chơi', 'Trời nóng']);
+    expect(suggestion.missingItems.single.targetCategory, 'outerwear');
   });
 
   test('PlannerContext chỉ gửi tối đa 200 món, ưu tiên món không bị hạn chế', () {
@@ -260,7 +241,7 @@ void main() {
       });
     });
 
-    final pack = await service.generateTravelPack(
+    final packRes = await service.generateTravelPack(
       context: _context(),
       destination: 'Đà Lạt',
       days: [
@@ -273,6 +254,7 @@ void main() {
       concepts: const ['Cà phê gỗ Vintage'],
       userNeeds: 'Tránh giày cao gót',
     );
+    final pack = packRes.plan;
     expect(calls.containsKey('/api/stylist-agent/travel-pack'), isTrue);
     expect(calls['/api/stylist-agent/travel-pack']!['destination'], 'Đà Lạt');
     expect(pack.destination, 'Đà Lạt');

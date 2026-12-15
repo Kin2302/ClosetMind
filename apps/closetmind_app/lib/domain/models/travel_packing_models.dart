@@ -32,6 +32,21 @@ const int kMaxPackingTips = 5;
 const int kMaxAgentSteps = 6;
 const String kDefaultPackingMode = 'balanced';
 
+const Map<String, String> kTravelOccasionLabels = {
+  'casual': 'Dạo chơi',
+  'work': 'Công tác',
+  'date': 'Ăn tối / Hẹn hò',
+  'formal_event': 'Tiệc / Sự kiện',
+  'active': 'Vận động / Trekking',
+  'cultural': 'Chùa chiền / Văn hóa',
+};
+
+String normalizeTravelOccasion(String? code) =>
+    code != null && kTravelOccasionLabels.containsKey(code) ? code : 'casual';
+
+String travelOccasionLabel(String? code) =>
+    kTravelOccasionLabels[code] ?? kTravelOccasionLabels['casual']!;
+
 const Map<String, String> kPackingModes = {
   'minimal': 'Xách tay gọn nhẹ',
   'balanced': 'Cân bằng',

@@ -3,6 +3,7 @@ import { buildSampleGarments, type GarmentItem } from '../sampleGarments';
 import {
   applyTryOnSlotSelection,
   buildTryOnCacheKey,
+  extractTryOnRouteStateIds,
   isTryOnClothingSupported,
   mapBasicTryOnCategory,
   mapOutfitTryOnCategory,
@@ -147,5 +148,17 @@ describe('tryOnModels', () => {
     expect(overflow.entries).toHaveLength(6);
     expect(overflow.entries[0].id).toBe('entry-7');
     expect(overflow.evicted.map((e) => e.id)).toEqual(['entry-1']);
+  });
+
+  it('extracts valid item IDs from router navigation state and ignores invalid states', () => {
+    expect(extractTryOnRouteStateIds({ tryOnItemIds: ['a1', 'q1', '', '  '] })).toEqual([
+      'a1',
+      'q1',
+    ]);
+    expect(extractTryOnRouteStateIds({ tryOnItemIds: [] })).toBeNull();
+    expect(extractTryOnRouteStateIds({ tryOnItemIds: [''] })).toBeNull();
+    expect(extractTryOnRouteStateIds({})).toBeNull();
+    expect(extractTryOnRouteStateIds(null)).toBeNull();
+    expect(extractTryOnRouteStateIds(undefined)).toBeNull();
   });
 });

@@ -269,8 +269,7 @@ extension FittingRoomViewModelLobby on FittingRoomViewModel {
       _activeLookId = created.id;
       _notify();
       return true;
-    } catch (e) {
-      debugPrint('[FittingRoom] createLook error: $e');
+    } catch (_) {
       _errorMessage = 'Không thể tạo bộ phối mới. Vui lòng thử lại.';
       _notify();
       return false;
@@ -291,8 +290,7 @@ extension FittingRoomViewModelLobby on FittingRoomViewModel {
         frameX: safeX,
         frameY: safeY,
       );
-    } catch (e) {
-      debugPrint('[FittingRoom] moveLookFrame error: $e');
+    } catch (_) {
       _errorMessage = 'Không thể cập nhật vị trí khung bộ đồ.';
       _notify();
     }

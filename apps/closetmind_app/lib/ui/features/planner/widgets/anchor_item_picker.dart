@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../domain/models/fashion_ai_models.dart';
 import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/wardrobe_catalog.dart';
 import '../../../core/theme/closet_colors.dart';
@@ -26,7 +27,7 @@ class AnchorItemPicker extends StatelessWidget {
 
   Future<void> _openPicker(BuildContext context) async {
     final eligible = items
-        .where((item) => item.category != 'unknown')
+        .where((item) => isEmbeddableCategory(item.category))
         .toList(growable: false);
     if (eligible.isEmpty) return;
 
@@ -98,7 +99,7 @@ class AnchorItemPicker extends StatelessWidget {
                     : 'Đổi món (${selectedItems.length}/$maxAnchors)',
               ),
               tooltip: 'Chọn tối đa $maxAnchors món muốn mặc',
-              onPressed: items.any((e) => e.category != 'unknown')
+              onPressed: items.any((e) => isEmbeddableCategory(e.category))
                   ? () => _openPicker(context)
                   : null,
             ),

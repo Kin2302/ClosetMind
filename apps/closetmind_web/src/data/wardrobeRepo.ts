@@ -16,6 +16,13 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { firestoreDb } from '../lib/firebase';
+import {
+  isEmbeddableCategory,
+  isValidEmbedScale,
+  sanitizeEnLabel,
+  sanitizeLifeTags,
+  type GarmentEmbeddingPatch,
+} from './fashionAiModels';
 import { ALL_CATEGORY, colorLabel } from './wardrobeCatalog';
 import {
   buildSampleGarments,
@@ -43,11 +50,30 @@ export const ALLOWED_FIRESTORE_GARMENT_KEYS = [
   'wearCount',
   'lastWornAt',
   'price',
+  'enLabel',
+  'lifeTags',
+  'embeddingInt8Base64',
+  'scale',
+  'embeddingModelVersion',
   'createdAt',
   'updatedAt',
 ] as const;
 
 export function toFirestoreGarmentPayload(item: GarmentItem): Record<string, unknown> {
+  const cleanEnLabel = sanitizeEnLabel(item.enLabel);
+  const cleanLifeTags = sanitizeLifeTags(item.lifeTags);
+  const canEmbed = isEmbeddableCategory(item.category);
+  const hasValidVec =
+    canEmbed &&
+    typeof item.embeddingInt8Base64 === 'string' &&
+    item.embeddingInt8Base64.length > 0 &&
+    item.embeddingInt8Base64.length <= 2048 &&
+    isValidEmbedScale(item.scale);
+  const cleanVersion =
+    typeof item.embeddingModelVersion === 'string' && item.embeddingModelVersion.trim().length > 0
+      ? item.embeddingModelVersion.trim().slice(0, 120)
+      : null;
+
   return {
     name: item.name,
     category: item.category,
@@ -68,6 +94,15 @@ export function toFirestoreGarmentPayload(item: GarmentItem): Record<string, unk
     wearCount: item.wearCount,
     lastWornAt: item.lastWornAt ? Timestamp.fromDate(item.lastWornAt) : null,
     price: item.price,
+    ...(cleanEnLabel ? { enLabel: cleanEnLabel } : {}),
+    ...(cleanLifeTags.length > 0 ? { lifeTags: cleanLifeTags } : {}),
+    ...(hasValidVec
+      ? {
+          embeddingInt8Base64: item.embeddingInt8Base64,
+          scale: item.scale,
+          ...(cleanVersion ? { embeddingModelVersion: cleanVersion } : {}),
+        }
+      : {}),
     createdAt: Timestamp.fromDate(item.createdAt),
     updatedAt: Timestamp.fromDate(item.updatedAt),
   };
@@ -117,6 +152,17 @@ export function garmentFromFirestore(id: string, data: Record<string, unknown>):
     wearCount: typeof data.wearCount === 'number' ? Math.trunc(data.wearCount) : 0,
     lastWornAt: readDateTime(data.lastWornAt),
     price: typeof data.price === 'number' ? Math.trunc(data.price) : null,
+    enLabel: sanitizeEnLabel(data.enLabel),
+    lifeTags: Array.isArray(data.lifeTags) ? sanitizeLifeTags(data.lifeTags) : null,
+    embeddingInt8Base64:
+      typeof data.embeddingInt8Base64 === 'string' && data.embeddingInt8Base64.length <= 2048
+        ? data.embeddingInt8Base64
+        : null,
+    scale: isValidEmbedScale(data.scale) ? data.scale : null,
+    embeddingModelVersion:
+      typeof data.embeddingModelVersion === 'string' && data.embeddingModelVersion.trim().length > 0
+        ? data.embeddingModelVersion.trim().slice(0, 120)
+        : null,
     createdAt: readDateTime(data.createdAt) ?? now,
     updatedAt: readDateTime(data.updatedAt) ?? now,
   };
@@ -267,6 +313,8 @@ export interface GarmentFormInput {
   imageUrl?: string | null;
   imagePublicId?: string | null;
   localAssetPath?: string | null;
+  enLabel?: string | null;
+  lifeTags?: string[] | null;
 }
 
 function cleanOptionalString(raw: string | null | undefined, maxLen: number): string | null {
@@ -332,12 +380,14 @@ export function normalizeGarmentInput(input: GarmentFormInput): GarmentFormInput
     imageUrl,
     imagePublicId: cleanOptionalString(input.imagePublicId, 200),
     localAssetPath: cleanOptionalString(input.localAssetPath, 200),
+    enLabel: sanitizeEnLabel(input.enLabel),
+    lifeTags: Array.isArray(input.lifeTags) ? sanitizeLifeTags(input.lifeTags) : null,
   };
 }
 
-export function buildCreateGarmentPayload(input: GarmentFormInput) {
+export function buildCreateGarmentPayload(input: GarmentFormInput): Record<string, unknown> {
   const normalized = normalizeGarmentInput(input);
-  return {
+  const payload: Record<string, unknown> = {
     name: normalized.name,
     category: normalized.category,
     subcategory: normalized.subcategory,
@@ -360,11 +410,24 @@ export function buildCreateGarmentPayload(input: GarmentFormInput) {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+
+  if (isEmbeddableCategory(normalized.category)) {
+    if (normalized.enLabel) payload.enLabel = normalized.enLabel;
+    if (normalized.lifeTags && normalized.lifeTags.length > 0) {
+      payload.lifeTags = normalized.lifeTags;
+    }
+  }
+
+  return payload;
 }
 
 export function buildUpdateGarmentPayload(
   input: GarmentFormInput,
-  opts?: { replaceImage?: boolean },
+  opts?: {
+    replaceImage?: boolean;
+    clearEmbedding?: boolean;
+    updateHiddenMetadata?: boolean;
+  },
 ): Record<string, unknown> {
   const normalized = normalizeGarmentInput(input);
   const payload: Record<string, unknown> = {
@@ -389,7 +452,57 @@ export function buildUpdateGarmentPayload(
     payload.localAssetPath = null;
   }
 
+  if (opts?.clearEmbedding) {
+    payload.enLabel = null;
+    payload.lifeTags = null;
+    payload.embeddingInt8Base64 = null;
+    payload.scale = null;
+    payload.embeddingModelVersion = null;
+  } else if (opts?.updateHiddenMetadata && isEmbeddableCategory(normalized.category)) {
+    payload.enLabel = normalized.enLabel ?? null;
+    payload.lifeTags =
+      normalized.lifeTags && normalized.lifeTags.length > 0 ? normalized.lifeTags : null;
+    payload.embeddingInt8Base64 = null;
+    payload.scale = null;
+    payload.embeddingModelVersion = null;
+  }
+
   return payload;
+}
+
+export function buildGarmentEmbeddingUpdatePayload(
+  patch: GarmentEmbeddingPatch,
+): Record<string, unknown> {
+  const cleanScale = isValidEmbedScale(patch.scale) ? patch.scale : null;
+  const cleanVec =
+    typeof patch.embeddingInt8Base64 === 'string' &&
+    patch.embeddingInt8Base64.length > 0 &&
+    patch.embeddingInt8Base64.length <= 2048
+      ? patch.embeddingInt8Base64
+      : null;
+  const cleanVersion =
+    typeof patch.embeddingModelVersion === 'string' &&
+    patch.embeddingModelVersion.trim().length > 0
+      ? patch.embeddingModelVersion.trim().slice(0, 120)
+      : null;
+
+  return {
+    enLabel: sanitizeEnLabel(patch.enLabel),
+    lifeTags: patch.lifeTags ? sanitizeLifeTags(patch.lifeTags) : null,
+    embeddingInt8Base64: cleanVec,
+    scale: cleanScale,
+    embeddingModelVersion: cleanVersion,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function updateGarmentEmbedding(
+  uid: string,
+  garmentId: string,
+  patch: GarmentEmbeddingPatch,
+): Promise<void> {
+  const ref = doc(garmentsCollection(uid), garmentId);
+  await updateDoc(ref, buildGarmentEmbeddingUpdatePayload(patch));
 }
 
 export async function createGarment(uid: string, input: GarmentFormInput): Promise<string> {
@@ -401,7 +514,11 @@ export async function updateGarment(
   uid: string,
   garmentId: string,
   input: GarmentFormInput,
-  opts?: { replaceImage?: boolean },
+  opts?: {
+    replaceImage?: boolean;
+    clearEmbedding?: boolean;
+    updateHiddenMetadata?: boolean;
+  },
 ): Promise<void> {
   const ref = doc(garmentsCollection(uid), garmentId);
   await updateDoc(ref, buildUpdateGarmentPayload(input, opts));

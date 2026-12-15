@@ -242,7 +242,7 @@ class FittingRoomViewModel extends ChangeNotifier {
   }
 
   List<RoomGarmentSnapshot> get supportedBoardItemsForTryOn => boardItems
-      .where((e) => TryOnService.mapOutfitCategory(e.category) != null)
+      .where((e) => TryOnService.mapGarmentCategory(e.category) != null)
       .toList(growable: false);
 
   TryOnPersonMode get tryOnMode => _tryOnMode;

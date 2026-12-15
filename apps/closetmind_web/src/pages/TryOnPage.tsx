@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Magnetic, ShimmerCta } from '../components/motion/AtelierMotion';
 import {
@@ -29,6 +29,7 @@ import {
   applyTryOnSlotSelection,
   buildTryOnCacheKey,
   consumeTryOnHandoffIds,
+  extractTryOnRouteStateIds,
   isTryOnClothingSupported,
   MAX_TRY_ON_ITEMS,
   resolveTryOnHandoff,
@@ -67,6 +68,7 @@ interface PersonalPhotoState {
 
 export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {}) {
   const { user } = useAuth();
+  const location = useLocation();
   const prefersReduced = useReducedMotion();
   const isPreview = Boolean(preview);
 
@@ -162,7 +164,9 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
     if (!wardrobeLoaded || handoffAppliedRef.current) return;
     handoffAppliedRef.current = true;
 
-    const pendingIds = consumeTryOnHandoffIds();
+    const storageIds = consumeTryOnHandoffIds();
+    const routeIds = extractTryOnRouteStateIds(location.state);
+    const pendingIds = routeIds ?? storageIds;
     if (pendingIds && pendingIds.length > 0) {
       const resolved = resolveTryOnHandoff(pendingIds, items);
       if (resolved.selected.length > 0) {
@@ -184,7 +188,7 @@ export function TryOnPage({ preview }: { preview?: TryOnPagePreviewProps } = {})
     if (supportedGarments.length > 0) {
       setSelectedIds([supportedGarments[0].id]);
     }
-  }, [wardrobeLoaded, items, supportedGarments]);
+  }, [wardrobeLoaded, items, supportedGarments, location.state]);
 
   // Keep selectedIds valid if wardrobe items change
   useEffect(() => {

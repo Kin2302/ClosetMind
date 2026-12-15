@@ -218,6 +218,54 @@ export function resolveSafeLookFrameOrigin(
   return { x: look.frameX, y: look.frameY };
 }
 
+export function getAiWingWidth(wingCount: number, isOpen: boolean): number {
+  if (!isOpen || wingCount <= 0) return 0;
+  return wingCount === 1
+    ? 10 + AI_WING_SINGLE_WIDTH
+    : 10 + Math.min(2, wingCount) * AI_WING_CARD_WIDTH + 28;
+}
+
+export function resolveNonOverlappingFrameOrigins(
+  looks: readonly Pick<RoomOutfitLook, 'id' | 'frameX' | 'frameY'>[],
+  openWingWidths: Readonly<Record<string, number>>,
+  gap = 24,
+): Record<string, { x: number; y: number }> {
+  const maxFrameX = MOODBOARD_WIDTH - FRAME_WIDTH - 24;
+  const entries = looks.map((look, index) => ({
+    id: look.id,
+    index,
+    base: resolveSafeLookFrameOrigin(look, index),
+  }));
+
+  entries.sort((a, b) => a.base.x - b.base.x || a.base.y - b.base.y || a.index - b.index);
+
+  const placed: Array<{ y: number; right: number }> = [];
+  const result: Record<string, { x: number; y: number }> = {};
+
+  for (const entry of entries) {
+    let x = entry.base.x;
+    const y = entry.base.y;
+
+    for (;;) {
+      const blocker = placed.find(
+        (p) => Math.abs(y - p.y) < FRAME_TOTAL_HEIGHT - 16 && x < p.right + gap,
+      );
+      if (!blocker) break;
+      const nextX = clampNumber(blocker.right + gap, 24, maxFrameX);
+      if (nextX <= x) break;
+      x = nextX;
+    }
+
+    result[entry.id] = { x, y };
+    placed.push({
+      y,
+      right: x + FRAME_WIDTH + (openWingWidths[entry.id] ?? 0),
+    });
+  }
+
+  return result;
+}
+
 export function nextFreeFramePosition(
   looks: readonly Pick<RoomOutfitLook, 'frameX' | 'frameY'>[],
 ): { x: number; y: number } {

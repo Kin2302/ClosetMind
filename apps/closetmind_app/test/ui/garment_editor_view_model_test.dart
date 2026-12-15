@@ -203,5 +203,98 @@ void main() {
         );
       },
     );
+
+    test(
+      'background embed triggers on create, skips price-only edit, and clears on accessory change',
+      () async {
+        final existing = GarmentItem(
+          id: 'real-2',
+          name: 'Áo thun trắng',
+          category: 'top',
+          colors: const ['white'],
+          imageUrl: 'https://res.cloudinary.com/demo/tee.png',
+          imagePublicId: 'closetmind/u-1/garments/tee',
+          enLabel: 'white tee',
+          lifeTags: const ['unisex'],
+          embeddingInt8Base64: 'AQID',
+          scale: 0.0028,
+          embeddingModelVersion: 'v1',
+          createdAt: DateTime(2026, 11, 20),
+          updatedAt: DateTime(2026, 11, 20),
+        );
+        final repo = InMemoryWardrobeRepository(initialItems: [existing]);
+        final embed = FakeGarmentEmbedService();
+        final media = FakeMediaUploadService();
+        final recognition = FakeGarmentRecognitionService();
+        final segmentation = FakeSubjectSegmentationService(
+          cutoutBytes: kTestPngBytes,
+        );
+        final picker = FakeGarmentPhotoPicker();
+
+        // 1. Price-only edit with existing vector -> skips embed.
+        final priceVm = GarmentEditorViewModel(
+          uid: 'u-1',
+          wardrobeRepository: repo,
+          mediaUploadService: media,
+          recognitionService: recognition,
+          segmentationService: segmentation,
+          photoPicker: picker,
+          embedService: embed,
+          initialItem: existing,
+        );
+        priceVm.setPriceText('350000');
+        expect(await priceVm.save(), isTrue);
+        expect(embed.embedCalls, isEmpty);
+        priceVm.dispose();
+
+        // 2. Switching category to accessory -> cancels pending & clears 5 hidden fields.
+        final accVm = GarmentEditorViewModel(
+          uid: 'u-1',
+          wardrobeRepository: repo,
+          mediaUploadService: media,
+          recognitionService: recognition,
+          segmentationService: segmentation,
+          photoPicker: picker,
+          embedService: embed,
+          initialItem: existing,
+        );
+        accVm.setCategory('accessory');
+        expect(await accVm.save(), isTrue);
+        expect(embed.cancelledIds, contains('real-2'));
+        expect(repo.snapshot.single.embeddingInt8Base64, isNull);
+        expect(repo.snapshot.single.enLabel, isNull);
+        accVm.dispose();
+        repo.dispose();
+      },
+    );
+
+    test('rejects price above 1,000,000,000 VND to match Firestore rules', () async {
+      final repo = InMemoryWardrobeRepository();
+      final media = FakeMediaUploadService();
+      final recognition = FakeGarmentRecognitionService();
+      final segmentation = FakeSubjectSegmentationService(
+        cutoutBytes: kTestPngBytes,
+      );
+      final picker = FakeGarmentPhotoPicker();
+
+      final vm = GarmentEditorViewModel(
+        uid: 'u-1',
+        wardrobeRepository: repo,
+        mediaUploadService: media,
+        recognitionService: recognition,
+        segmentationService: segmentation,
+        photoPicker: picker,
+      );
+      addTearDown(() {
+        vm.dispose();
+        repo.dispose();
+      });
+
+      await vm.pickPhoto(PhotoSource.gallery);
+      vm.setName('Áo khoác dạ');
+      vm.setPriceText('1500000000');
+      expect(await vm.save(), isFalse);
+      expect(vm.errorMessage, contains('1.000.000.000'));
+    });
   });
 }

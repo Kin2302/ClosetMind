@@ -1,3 +1,5 @@
+import { attachSampleAiMetadata } from './sampleGarmentEmbeddings';
+
 export type SampleWardrobePack = 'women' | 'men' | 'both';
 
 export interface SamplePackMeta {
@@ -49,6 +51,11 @@ export interface GarmentItem {
   wearCount: number;
   lastWornAt: Date | null;
   price: number | null;
+  enLabel?: string | null;
+  lifeTags?: string[] | null;
+  embeddingInt8Base64?: string | null;
+  scale?: number | null;
+  embeddingModelVersion?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -60,7 +67,7 @@ function daysAgo(now: Date, days: number): Date {
 }
 
 export function buildWomenSampleGarments(now: Date = new Date()): GarmentItem[] {
-  return [
+  return attachSampleAiMetadata([
     {
       id: 'sample_top_white_tee',
       name: 'Áo thun trắng cổ tròn',
@@ -541,11 +548,11 @@ export function buildWomenSampleGarments(now: Date = new Date()): GarmentItem[] 
       createdAt: daysAgo(now, 22),
       updatedAt: daysAgo(now, 3),
     },
-  ];
+  ]);
 }
 
 export function buildMenExclusiveSampleGarments(now: Date = new Date()): GarmentItem[] {
-  return [
+  return attachSampleAiMetadata([
     {
       id: 'sample_m_top_black_tee',
       name: 'Áo thun đen phom rộng nam',
@@ -762,7 +769,7 @@ export function buildMenExclusiveSampleGarments(now: Date = new Date()): Garment
       createdAt: daysAgo(now, 23),
       updatedAt: daysAgo(now, 5),
     },
-  ];
+  ]);
 }
 
 export function buildMenSampleGarments(now: Date = new Date()): GarmentItem[] {
@@ -984,7 +991,7 @@ export function buildMenSampleGarments(now: Date = new Date()): GarmentItem[] {
       updatedAt: daysAgo(now, 1),
     },
   ];
-  return [...sharedUnisex, ...buildMenExclusiveSampleGarments(now)];
+  return [...attachSampleAiMetadata(sharedUnisex), ...buildMenExclusiveSampleGarments(now)];
 }
 
 export function buildSampleGarments(

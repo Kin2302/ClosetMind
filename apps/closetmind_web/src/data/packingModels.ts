@@ -3,8 +3,35 @@ import type { GarmentItem } from './sampleGarments';
 import {
   weeklyDayFromFirestore,
   weeklyDayToFirestore,
+  type PlannerOccasion,
   type WeeklyDayPlan,
 } from './plannerModels';
+
+export type TravelOccasion = Exclude<PlannerOccasion, 'study'>;
+
+export const TRAVEL_OCCASIONS: readonly TravelOccasion[] = [
+  'casual',
+  'work',
+  'date',
+  'formal_event',
+  'active',
+  'cultural',
+];
+
+export const TRAVEL_OCCASION_LABELS: Record<TravelOccasion, string> = {
+  casual: 'Dạo chơi',
+  work: 'Công tác',
+  date: 'Ăn tối / Hẹn hò',
+  formal_event: 'Tiệc / Sự kiện',
+  active: 'Vận động / Trekking',
+  cultural: 'Chùa chiền / Văn hóa',
+};
+
+export function travelOccasionLabel(key: string): string {
+  return Object.prototype.hasOwnProperty.call(TRAVEL_OCCASION_LABELS, key)
+    ? TRAVEL_OCCASION_LABELS[key as TravelOccasion]
+    : TRAVEL_OCCASION_LABELS.casual;
+}
 
 export const POPULAR_TRAVEL_DESTINATIONS = [
   'Đà Lạt',

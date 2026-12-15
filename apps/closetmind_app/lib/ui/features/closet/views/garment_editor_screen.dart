@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../data/repositories/wardrobe_repository.dart';
 import '../../../../data/services/cloudinary_media_service.dart';
+import '../../../../data/services/garment_embed_service.dart';
 import '../../../../data/services/garment_photo_picker.dart';
 import '../../../../data/services/garment_recognition_service.dart';
 import '../../../../data/services/subject_segmentation_service.dart';
@@ -58,6 +59,7 @@ class _GarmentEditorScreenState extends State<GarmentEditorScreen> {
       recognitionService: context.read<GarmentRecognitionService>(),
       segmentationService: context.read<SubjectSegmentationService>(),
       photoPicker: context.read<GarmentPhotoPicker>(),
+      embedService: context.read<GarmentEmbedService?>(),
       initialItem: initialItem,
       initialCategory: widget.initialCategory,
     );
@@ -368,7 +370,7 @@ class _GarmentEditorScreenState extends State<GarmentEditorScreen> {
                             labelText: 'Giá mua (tùy chọn, VNĐ)',
                             hintText: 'VD: 450000',
                             helperText:
-                                'Chỉ dùng để tính chi phí mỗi lần mặc (cost-per-wear).',
+                                'Tùy chọn, dùng để lưu thông tin giá mua của món đồ.',
                           ),
                         ),
                       ],

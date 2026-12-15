@@ -212,5 +212,15 @@ void main() {
       expect(stats.wearDaysById['sample_pants_black_trousers'], 2);
       expect(stats.packedItemIds.first, 'sample_top_cream_shirt');
     });
+
+    test('kTravelOccasionLabels excludes study and normalizes safely', () {
+      expect(kTravelOccasionLabels, hasLength(6));
+      expect(kTravelOccasionLabels.containsKey('study'), isFalse);
+      expect(normalizeTravelOccasion('study'), 'casual');
+      expect(normalizeTravelOccasion('unknown_occ'), 'casual');
+      expect(normalizeTravelOccasion('cultural'), 'cultural');
+      expect(travelOccasionLabel('study'), 'Dạo chơi');
+      expect(travelOccasionLabel('cultural'), 'Chùa chiền / Văn hóa');
+    });
   });
 }

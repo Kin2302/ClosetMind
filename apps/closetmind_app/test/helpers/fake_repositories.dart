@@ -9,12 +9,14 @@ import 'package:closetmind_app/data/repositories/wardrobe_repository.dart';
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/data/services/closet_api_client.dart';
 import 'package:closetmind_app/data/services/cloudinary_media_service.dart';
+import 'package:closetmind_app/data/services/garment_embed_service.dart';
 import 'package:closetmind_app/data/services/garment_photo_picker.dart';
 import 'package:closetmind_app/data/services/garment_recognition_service.dart';
 import 'package:closetmind_app/data/services/open_meteo_client.dart';
 import 'package:closetmind_app/data/services/outfit_planner_service.dart';
 import 'package:closetmind_app/data/services/subject_segmentation_service.dart';
 import 'package:closetmind_app/data/services/try_on_service.dart';
+import 'package:closetmind_app/domain/models/fashion_ai_models.dart';
 import 'package:closetmind_app/domain/models/fitting_room_models.dart';
 import 'package:closetmind_app/domain/models/garment_item.dart';
 import 'package:closetmind_app/domain/models/garment_recognition_result.dart';
@@ -147,11 +149,41 @@ class InMemoryWardrobeRepository implements WardrobeRepository {
   }
 
   @override
-  Future<void> updateGarment(String uid, GarmentItem item) async {
+  Future<void> updateGarment(
+    String uid,
+    GarmentItem item, {
+    bool clearEmbedding = false,
+    bool updateHiddenMetadata = false,
+  }) async {
     if (shouldFailMutation) throw Exception('Update failed');
     final idx = _items.indexWhere((e) => e.id == item.id);
     if (idx == -1) return;
-    _items[idx] = item.copyWith(updatedAt: DateTime.now());
+    var next = item.copyWith(updatedAt: DateTime.now());
+    if (clearEmbedding) {
+      next = next.copyWith(clearEmbedding: true, clearHiddenMetadata: true);
+    } else if (updateHiddenMetadata) {
+      next = next.copyWith(clearEmbedding: true);
+    }
+    _items[idx] = next;
+    _emit();
+  }
+
+  @override
+  Future<void> updateGarmentEmbedding(
+    String uid,
+    String garmentId,
+    GarmentEmbeddingPatch patch,
+  ) async {
+    final idx = _items.indexWhere((e) => e.id == garmentId);
+    if (idx == -1) return;
+    _items[idx] = _items[idx].copyWith(
+      enLabel: patch.enLabel,
+      lifeTags: patch.lifeTags,
+      embeddingInt8Base64: patch.embeddingInt8Base64,
+      scale: patch.scale,
+      embeddingModelVersion: patch.embeddingModelVersion,
+      updatedAt: DateTime.now(),
+    );
     _emit();
   }
 
@@ -453,12 +485,13 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
     ['sample_top_cream_shirt', 'sample_pants_beige_chinos'],
   ];
   OutfitLook? swapResult;
-  PreferenceAnalysis analysis = const PreferenceAnalysis(
-    status: 'ok',
-    conditions: ['Không mặc áo màu đen'],
-    softPreferences: 'Ưu tiên thoáng mát',
-    confirmationToken: 'token-1',
-  );
+  String weekStatus = 'ok';
+  String swapStatus = 'ok';
+  String suggestStatus = 'ok';
+  String travelStatus = 'ok';
+  String travelSwapStatus = 'ok';
+  List<String> understood = const [];
+  List<MissingItemAlert> missingItems = const [];
   List<OutfitLook> suggestOutfits = const [
     OutfitLook(
       itemIds: ['sample_dress_olive_midi', 'sample_shoes_white_sneakers'],
@@ -479,12 +512,20 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
   List<WeeklyDayRequest>? lastDays;
   final List<({List<String> current, List<List<String>> excluded, List<String>? previous, List<String>? next})>
   swapCalls = [];
-  final List<({String occasion, String preferences})> analyzeCalls = [];
-  final List<({String? token, List<List<String>> excluded, String preferences})>
+  final List<({String occasion, List<String> anchorItemIds, List<List<String>> excluded, String preferences})>
   suggestCalls = [];
 
   @override
-  Future<({List<WeeklyDayPlan> days, String? notice})> generateWeek({
+  Future<
+    ({
+      List<WeeklyDayPlan> days,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  generateWeek({
     required PlannerContext context,
     required List<WeeklyDayRequest> days,
   }) async {
@@ -511,12 +552,24 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
             ),
           ),
       ],
+      status: weekStatus,
       notice: null,
+      understood: understood,
+      missingItems: missingItems,
     );
   }
 
   @override
-  Future<({WeeklyDayPlan? day, String? notice})> swapDay({
+  Future<
+    ({
+      WeeklyDayPlan? day,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  swapDay({
     required PlannerContext context,
     required WeeklyDayPlan target,
     required List<List<String>> excluded,
@@ -531,42 +584,66 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
     ));
     final result = swapResult;
     if (result == null) {
-      return (day: null, notice: 'Không còn bộ mới phù hợp cho ngày này.');
+      return (
+        day: null,
+        status: 'exhausted',
+        notice: 'Không còn bộ mới phù hợp cho ngày này.',
+        understood: understood,
+        missingItems: missingItems,
+      );
     }
-    return (day: target.copyWith(look: result), notice: null);
+    return (
+      day: target.copyWith(look: result),
+      status: swapStatus,
+      notice: null,
+      understood: understood,
+      missingItems: missingItems,
+    );
   }
 
   @override
-  Future<PreferenceAnalysis> analyzePreferences({
+  Future<
+    ({
+      List<OutfitLook> outfits,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  suggest({
     required PlannerContext context,
     required String occasion,
     required String preferences,
-    List<String> anchorItemIds = const [],
-  }) async {
-    analyzeCalls.add((occasion: occasion, preferences: preferences));
-    return analysis;
-  }
-
-  @override
-  Future<({List<OutfitLook> outfits, String? notice})> suggest({
-    required PlannerContext context,
-    required String occasion,
-    required String preferences,
-    String? confirmationToken,
     List<String> anchorItemIds = const [],
     required List<List<String>> excluded,
   }) async {
     suggestCalls.add((
-      token: confirmationToken,
+      occasion: occasion,
+      anchorItemIds: anchorItemIds,
       excluded: excluded,
       preferences: preferences,
     ));
     if (suggestFailure != null) throw suggestFailure!;
-    return (outfits: suggestOutfits, notice: null);
+    return (
+      outfits: suggestOutfits,
+      status: suggestStatus,
+      notice: null,
+      understood: understood,
+      missingItems: missingItems,
+    );
   }
 
   @override
-  Future<TravelPackingPlan> generateTravelPack({
+  Future<
+    ({
+      TravelPackingPlan plan,
+      String status,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
+  generateTravelPack({
     required PlannerContext context,
     required String destination,
     required List<WeeklyDayRequest> days,
@@ -606,7 +683,7 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
       checkedItemIds: const [],
       itemsById: itemsById,
     );
-    return TravelPackingPlan(
+    final plan = TravelPackingPlan(
       destination: destination,
       country: 'Việt Nam',
       latitude: 11.9404,
@@ -640,10 +717,25 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
       packingMode: packingMode,
       createdAt: DateTime.now(),
     );
+    return (
+      plan: plan,
+      status: travelStatus,
+      understood: understood,
+      missingItems: missingItems,
+    );
   }
 
   @override
-  Future<({WeeklyDayPlan? day, List<AgentStepTrace> agentSteps, String? notice})>
+  Future<
+    ({
+      WeeklyDayPlan? day,
+      List<AgentStepTrace> agentSteps,
+      String status,
+      String? notice,
+      List<String> understood,
+      List<MissingItemAlert> missingItems,
+    })
+  >
   swapTravelDay({
     required PlannerContext context,
     required TravelPackingPlan plan,
@@ -652,20 +744,84 @@ class FakeOutfitPlannerService implements OutfitPlannerService {
     travelSwapCalls.add((destination: plan.destination, dayIndex: dayIndex));
     if (travelSwapFailure != null) throw travelSwapFailure!;
     if (travelSwapResult != null) {
-      return (day: travelSwapResult, agentSteps: const <AgentStepTrace>[], notice: null);
+      return (
+        day: travelSwapResult,
+        agentSteps: const <AgentStepTrace>[],
+        status: travelSwapStatus,
+        notice: null,
+        understood: understood,
+        missingItems: missingItems,
+      );
     }
     if (swapResult != null) {
       return (
         day: plan.days[dayIndex].copyWith(look: swapResult),
         agentSteps: const <AgentStepTrace>[],
+        status: travelSwapStatus,
         notice: null,
+        understood: understood,
+        missingItems: missingItems,
       );
     }
     return (
       day: null,
       agentSteps: const <AgentStepTrace>[],
+      status: 'exhausted',
       notice: 'Không còn bộ mới phù hợp cho ngày này.',
+      understood: understood,
+      missingItems: missingItems,
     );
+  }
+}
+
+class FakeGarmentEmbedService implements GarmentEmbedService {
+  final List<
+    ({
+      String uid,
+      String garmentId,
+      GarmentSemanticSnapshot snapshot,
+      String? imageUrl,
+      bool isSample,
+      String? enLabel,
+      List<String>? lifeTags,
+      bool refreshMetadata,
+    })
+  >
+  embedCalls = [];
+  final List<String> cancelledIds = [];
+  int cancelAllCount = 0;
+
+  @override
+  Future<void> embedInBackground({
+    required String uid,
+    required String garmentId,
+    required GarmentSemanticSnapshot snapshot,
+    required String? imageUrl,
+    bool isSample = false,
+    String? enLabel,
+    List<String>? lifeTags,
+    required bool refreshMetadata,
+  }) async {
+    embedCalls.add((
+      uid: uid,
+      garmentId: garmentId,
+      snapshot: snapshot,
+      imageUrl: imageUrl,
+      isSample: isSample,
+      enLabel: enLabel,
+      lifeTags: lifeTags,
+      refreshMetadata: refreshMetadata,
+    ));
+  }
+
+  @override
+  void cancelPending(String garmentId) {
+    cancelledIds.add(garmentId);
+  }
+
+  @override
+  void cancelAll() {
+    cancelAllCount++;
   }
 }
 

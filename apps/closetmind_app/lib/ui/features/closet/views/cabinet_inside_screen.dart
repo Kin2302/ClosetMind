@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../data/services/try_on_service.dart';
 import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/wardrobe_catalog.dart';
 import '../../../core/theme/closet_colors.dart';
@@ -567,17 +568,19 @@ class _FullScreenHangerMode extends StatelessWidget {
                       onPressed: () => onOpenDetail(activeItem),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TactileButton(
-                      key: const Key('cabinet_tryon_button'),
-                      label: 'Thử AI',
-                      icon: const Icon(Icons.auto_awesome_outlined),
-                      variant: ClosetButtonVariant.aiAccent,
-                      expanded: true,
-                      onPressed: () => onTryOn(activeItem),
+                  if (TryOnService.isGarmentSupported(activeItem)) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TactileButton(
+                        key: const Key('cabinet_tryon_button'),
+                        label: 'Thử AI',
+                        icon: const Icon(Icons.auto_awesome_outlined),
+                        variant: ClosetButtonVariant.aiAccent,
+                        expanded: true,
+                        onPressed: () => onTryOn(activeItem),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ],

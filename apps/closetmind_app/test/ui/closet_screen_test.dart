@@ -266,6 +266,50 @@ void main() {
   );
 
   testWidgets(
+    'CabinetInsideScreen hides Thử AI button for shoes cabinet',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final authRepo = FakeAuthRepository(
+        initialUser: const AppUser(
+          uid: 'uid-shoes',
+          email: 'shoes@closetmind.vn',
+          displayName: 'Minh Thư',
+        ),
+      );
+      final wardrobeRepo = InMemoryWardrobeRepository(
+        initialItems: buildSampleGarments(),
+      );
+      addTearDown(() {
+        authRepo.dispose();
+        wardrobeRepo.dispose();
+      });
+
+      await tester.pumpWidget(
+        ClosetMindApp(
+          authRepository: authRepo,
+          wardrobeRepository: wardrobeRepo,
+          weatherClient: FakeWeatherClient(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('quick_jump_shoes')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('walkin_cabinet_shoes')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('cabinet_detail_button')), findsOneWidget);
+      expect(find.byKey(const Key('cabinet_tryon_button')), findsNothing);
+    },
+  );
+
+  testWidgets(
     'Top Bar search button toggles to Search & All-Grid mode and filters garments',
     (tester) async {
       tester.view.physicalSize = const Size(412, 915);

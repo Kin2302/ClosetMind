@@ -148,7 +148,7 @@ class StyleMemory {
     final liked = <List<String>>[];
     for (final raw in likedOutfits) {
       final ids = _distinct(raw);
-      if (ids.length < 2 || ids.length > 6 || !ids.every(validItemIds.contains)) continue;
+      if (ids.isEmpty || ids.length > 6 || !ids.every(validItemIds.contains)) continue;
       if (liked.any((e) => sameIdSet(e, ids))) continue;
       liked.add(ids);
       if (liked.length == maxLikedOutfits) break;
@@ -177,7 +177,10 @@ class StyleMemory {
   Map<String, dynamic> toRequestJson(Set<String> validItemIds) {
     final clean = sanitized(validItemIds);
     return {
-      'likedOutfits': clean.likedOutfits,
+      // shortcut: Backend StyleMemory.Validate requires 2..6 IDs; filter >=2 until Backend relaxes to 1..6
+      'likedOutfits': clean.likedOutfits
+          .where((ids) => ids.length >= 2)
+          .toList(growable: false),
       'preferredStyleTags': clean.preferredStyleTags,
       'preferredColors': clean.preferredColors,
       'avoidedItemIds': clean.avoidedItemIds,
@@ -369,7 +372,7 @@ class WeeklyDayPlan {
   /// Trả `null` nếu bộ còn thiếu bất kỳ món nào đã bị xóa khỏi tủ (bộ thiếu món là bộ hỏng).
   WeeklyDayPlan? pruned(Set<String> validItemIds) {
     final ids = look.itemIds;
-    if (ids.length < 2 || !ids.every(validItemIds.contains)) return null;
+    if (ids.isEmpty || !ids.every(validItemIds.contains)) return null;
     return this;
   }
 
@@ -454,34 +457,6 @@ class WeeklyPlan {
       createdAt: DateTime.tryParse((map['createdAt'] as String?) ?? '') ?? DateTime.now(),
     );
   }
-}
-
-/// Kết quả bước 1 `POST /api/outfit-suggestions/preferences`.
-@immutable
-class PreferenceAnalysis {
-  const PreferenceAnalysis({
-    required this.status,
-    this.conditions = const [],
-    this.softPreferences = '',
-    this.issues = const [],
-    this.confirmationToken,
-  });
-
-  final String status;
-  final List<String> conditions;
-  final String softPreferences;
-  final List<String> issues;
-  final String? confirmationToken;
-
-  bool get needsClarification => status == 'needs_clarification' || confirmationToken == null;
-
-  factory PreferenceAnalysis.fromJson(Map<String, dynamic> json) => PreferenceAnalysis(
-    status: (json['status'] as String?) ?? '',
-    conditions: _strings(json['conditions']),
-    softPreferences: (json['softPreferences'] as String?)?.trim() ?? '',
-    issues: _strings(json['issues']),
-    confirmationToken: json['confirmationToken'] as String?,
-  );
 }
 
 /// Dịp mặc và ghi chú riêng cho từng ngày khi cấu hình lịch tuần hoặc vali du lịch.

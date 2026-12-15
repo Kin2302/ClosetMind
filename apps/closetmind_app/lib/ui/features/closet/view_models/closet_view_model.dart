@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../data/repositories/wardrobe_repository.dart';
 import '../../../../data/seed/sample_garments_seed.dart';
 import '../../../../data/services/cloudinary_media_service.dart';
+import '../../../../data/services/garment_embed_service.dart';
 import '../../../../data/services/open_meteo_client.dart';
 import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/planner_models.dart';
@@ -16,6 +17,7 @@ class ClosetViewModel extends ChangeNotifier {
     required this._wardrobeRepository,
     required this._weatherClient,
     this._mediaUploadService,
+    this._embedService,
     String? sampleSeedEmail,
   }) : _sampleSeedEmail = (sampleSeedEmail ??
                const String.fromEnvironment('SAMPLE_SEED_EMAIL'))
@@ -25,6 +27,7 @@ class ClosetViewModel extends ChangeNotifier {
   final WardrobeRepository _wardrobeRepository;
   final OpenMeteoClient _weatherClient;
   final MediaUploadService? _mediaUploadService;
+  final GarmentEmbedService? _embedService;
   final String _sampleSeedEmail;
 
   StreamSubscription<List<GarmentItem>>? _garmentsSub;
@@ -218,6 +221,7 @@ class ClosetViewModel extends ChangeNotifier {
   );
 
   Future<bool> deleteGarment(GarmentItem item) async {
+    _embedService?.cancelPending(item.id);
     final deleted = await _runMutation(
       (uid) => _wardrobeRepository.deleteGarment(uid, item.id),
       failureMessage: 'Không thể xóa món đồ này lúc này.',

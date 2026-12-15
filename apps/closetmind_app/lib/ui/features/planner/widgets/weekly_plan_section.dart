@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../domain/models/planner_models.dart';
 import '../../../../domain/models/wardrobe_catalog.dart';
@@ -7,6 +8,7 @@ import '../../../core/theme/closet_colors.dart';
 import '../../../core/theme/closet_typography.dart';
 import '../../../core/widgets/tactile_button.dart';
 import '../view_models/planner_view_model.dart';
+import 'fashion_ai_feedback.dart';
 import 'outfit_editorial_card.dart';
 
 const _weekdayNames = [
@@ -80,6 +82,18 @@ class _WeeklyPlanSectionState extends State<WeeklyPlanSection> {
       children: [
         if (vm.hasUnsavedDraft && !vm.isInlineEditing) ...[
           _DraftPlanBanner(vm: vm),
+          const SizedBox(height: 12),
+        ],
+        if (vm.weeklyUnderstood.isNotEmpty && !vm.isInlineEditing) ...[
+          AiUnderstoodBar(items: vm.weeklyUnderstood),
+          const SizedBox(height: 12),
+        ],
+        if (vm.weeklyExhaustedDayIndex == index && !vm.isInlineEditing) ...[
+          ExhaustedRotationBanner(
+            message: vm.noticeMessage,
+            busy: isSwapping,
+            onReset: () => vm.swapDay(index, resetSkipped: true),
+          ),
           const SizedBox(height: 12),
         ],
         SingleChildScrollView(
@@ -271,6 +285,14 @@ class _WeeklyPlanSectionState extends State<WeeklyPlanSection> {
             ],
           ),
         ),
+        if (vm.weeklyMissingItems.isNotEmpty && !vm.isInlineEditing) ...[
+          const SizedBox(height: 14),
+          MissingItemsCard(
+            items: vm.weeklyMissingItems,
+            onAddMissingItem: (category) =>
+                GoRouter.maybeOf(context)?.push('/closet/add?category=$category'),
+          ),
+        ],
       ],
     );
   }
@@ -367,9 +389,7 @@ class _DayPill extends StatelessWidget {
 
     return Semantics(
       button: true,
-      enabled: true,
       selected: selected,
-      onTap: onTap,
       label: [
         date != null
             ? '${_weekdayNames[date.weekday - 1]} ${date.day}/${date.month}'
@@ -377,7 +397,6 @@ class _DayPill extends StatelessWidget {
         if (weather != null) '${weather.conditionVi}, ${weather.rangeText}',
         if (worn) 'đã mặc',
       ].join(', '),
-      excludeSemantics: true,
       child: Material(
         color: selected ? colors.espressoBlack : colors.warmPebble,
         shape: RoundedRectangleBorder(
@@ -389,9 +408,10 @@ class _DayPill extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 58, minHeight: 78),
-            child: Padding(
+          child: ExcludeSemantics(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 58, minHeight: 78),
+              child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -437,6 +457,7 @@ class _DayPill extends StatelessWidget {
                 ],
               ),
             ),
+          ),
           ),
         ),
       ),

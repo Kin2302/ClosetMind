@@ -11,6 +11,7 @@ import 'data/repositories/wardrobe_repository.dart';
 import 'data/services/closet_api_client.dart';
 import 'data/services/cloudinary_media_service.dart';
 import 'data/services/gallery_saver_service.dart';
+import 'data/services/garment_embed_service.dart';
 import 'data/services/garment_photo_picker.dart';
 import 'data/services/garment_recognition_service.dart';
 import 'data/services/open_meteo_client.dart';
@@ -35,6 +36,7 @@ class ClosetMindApp extends StatefulWidget {
     this._apiClient,
     this._mediaUploadService,
     this._recognitionService,
+    this._embedService,
     this._segmentationService,
     this._photoPicker,
     this._sampleSeedEmail,
@@ -55,6 +57,7 @@ class ClosetMindApp extends StatefulWidget {
   final ClosetApiClient? _apiClient;
   final MediaUploadService? _mediaUploadService;
   final GarmentRecognitionService? _recognitionService;
+  final GarmentEmbedService? _embedService;
   final SubjectSegmentationService? _segmentationService;
   final GarmentPhotoPicker? _photoPicker;
   final String? _sampleSeedEmail;
@@ -78,6 +81,7 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
   late final ClosetApiClient _apiClient;
   late final MediaUploadService _mediaUploadService;
   late final GarmentRecognitionService _recognitionService;
+  late final GarmentEmbedService _embedService;
   late final SubjectSegmentationService _segmentationService;
   late final GarmentPhotoPicker _photoPicker;
   late final TryOnService _tryOnService;
@@ -87,6 +91,7 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
   late final TryOnViewModel _tryOnViewModel;
   late final FittingRoomViewModel _fittingRoomViewModel;
   late final GoRouter _router;
+  String? _boundUid;
 
   @override
   void initState() {
@@ -110,6 +115,12 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
     _recognitionService =
         widget._recognitionService ??
         ApiGarmentRecognitionService(apiClient: _apiClient);
+    _embedService =
+        widget._embedService ??
+        ApiGarmentEmbedService(
+          apiClient: _apiClient,
+          wardrobeRepository: widget.wardrobeRepository,
+        );
     _segmentationService =
         widget._segmentationService ??
         const MlKitSubjectSegmentationService();
@@ -122,6 +133,7 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
       wardrobeRepository: widget.wardrobeRepository,
       weatherClient: widget._weatherClient ?? OpenMeteoClient(),
       mediaUploadService: _mediaUploadService,
+      embedService: _embedService,
       sampleSeedEmail: widget._sampleSeedEmail,
     );
     _plannerViewModel = PlannerViewModel(
@@ -147,9 +159,10 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
     );
     _router = buildAppRouter(_authViewModel, _fittingRoomViewModel);
 
-    _closetViewModel.bindUser(_authViewModel.user?.uid);
-    _plannerViewModel.bindUser(_authViewModel.user?.uid);
-    _tryOnViewModel.bindUser(_authViewModel.user?.uid);
+    _boundUid = _authViewModel.user?.uid;
+    _closetViewModel.bindUser(_boundUid);
+    _plannerViewModel.bindUser(_boundUid);
+    _tryOnViewModel.bindUser(_boundUid);
     _fittingRoomViewModel.bindUser(_authViewModel.user);
     _authViewModel.addListener(_syncWardrobeUser);
     _closetViewModel.addListener(_syncWardrobeItems);
@@ -159,15 +172,22 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
     }
   }
 
-  Future<void> _detachAllRealtime() => Future.wait([
-    _closetViewModel.detachRealtime(),
-    _plannerViewModel.detachRealtime(),
-    _fittingRoomViewModel.detachRealtime(),
-  ]);
+  Future<void> _detachAllRealtime() {
+    _embedService.cancelAll();
+    return Future.wait([
+      _closetViewModel.detachRealtime(),
+      _plannerViewModel.detachRealtime(),
+      _fittingRoomViewModel.detachRealtime(),
+    ]);
+  }
 
   void _syncWardrobeUser() {
     final user = _authViewModel.user;
     final uid = user?.uid;
+    if (uid != _boundUid) {
+      _embedService.cancelAll();
+      _boundUid = uid;
+    }
     _closetViewModel.bindUser(uid);
     _plannerViewModel.bindUser(uid);
     _tryOnViewModel.bindUser(uid);
@@ -189,6 +209,7 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
 
   @override
   void dispose() {
+    _embedService.cancelAll();
     _authViewModel.removeListener(_syncWardrobeUser);
     _closetViewModel.removeListener(_syncWardrobeItems);
     _plannerViewModel.removeListener(_syncWeatherCity);
@@ -210,6 +231,7 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
         Provider<ClosetApiClient>.value(value: _apiClient),
         Provider<MediaUploadService>.value(value: _mediaUploadService),
         Provider<GarmentRecognitionService>.value(value: _recognitionService),
+        Provider<GarmentEmbedService>.value(value: _embedService),
         Provider<SubjectSegmentationService>.value(value: _segmentationService),
         Provider<GarmentPhotoPicker>.value(value: _photoPicker),
         ChangeNotifierProvider<AuthViewModel>.value(value: _authViewModel),

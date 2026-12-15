@@ -158,11 +158,14 @@ describe('ClosetMind Web Admin Telemetry Models', () => {
     expect(pickDefaultSelectedHour(empty.hourlyUtc, empty.generatedAtUtc)).toBe(12);
   });
 
-  it('supports search provider group and met-no / gemini-grounding / open-meteo-geo labels', () => {
+  it('supports search and fashionAi provider group labels', () => {
     expect(PROVIDER_GROUP_ORDER).toContain('search');
+    expect(PROVIDER_GROUP_ORDER).toContain('fashionAi');
     expect(providerGroupLabelVi('search')).toBe('Tìm kiếm địa danh');
+    expect(providerGroupLabelVi('fashionAi')).toBe('Lõi AI phối đồ');
     expect(providerDisplayName('met-no')).toBe('MET Norway (Dự phòng)');
     expect(providerDisplayName('gemini-grounding')).toBe('Gemini Google Search');
     expect(providerDisplayName('open-meteo-geo')).toBe('Open-Meteo Geocoding');
+    expect(providerDisplayName('fashion-core')).toBe('Modal Fashion AI Core');
   });
 });

@@ -98,14 +98,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Thống kê tủ đồ hiển thị vòng khai thác, CPW khi có giá, Phối ngay sang Lịch tuần và đạt chuẩn a11y', (tester) async {
+  testWidgets('Thống kê tủ đồ hiển thị vòng khai thác, Phối ngay sang Lịch tuần và đạt chuẩn a11y', (tester) async {
     await pumpInsights(tester);
 
     expect(find.text('Thống kê tủ đồ'), findsOneWidget);
     expect(find.text('Điểm khai thác tủ đồ'), findsOneWidget);
     expect(find.text('Món ít dùng / bị lãng quên'), findsOneWidget);
-    expect(find.text('Chi phí mỗi lần mặc'), findsOneWidget);
-    expect(find.text('100.000 ₫ / lần'), findsOneWidget);
+    expect(find.text('Chi phí mỗi lần mặc'), findsNothing);
 
     final handle = tester.ensureSemantics();
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
@@ -123,17 +122,11 @@ void main() {
     expect(find.text('Đổi món (1/2)'), findsOneWidget);
   });
 
-  testWidgets('Ẩn Chi phí mỗi lần mặc khi không có món nào ghi giá mua', (tester) async {
-    await pumpInsights(tester, withPrices: false);
-
-    expect(find.text('Điểm khai thác tủ đồ'), findsOneWidget);
-    expect(find.text('Chi phí mỗi lần mặc'), findsNothing);
-  });
-
-  testWidgets('CPW hiển thị không bị tràn chữ ở cỡ chữ lớn 1.6x', (tester) async {
+  testWidgets('Phân bổ màu sắc & nhóm đồ hiển thị không bị tràn chữ ở cỡ chữ lớn 1.6x', (tester) async {
     await pumpInsights(tester, textScale: 1.6);
 
-    expect(find.text('Chi phí mỗi lần mặc'), findsOneWidget);
+    expect(find.text('Phân bổ màu sắc & nhóm đồ'), findsOneWidget);
+    expect(find.text('Chi phí mỗi lần mặc'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

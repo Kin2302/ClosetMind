@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../domain/models/planner_models.dart';
 import '../../../../domain/models/travel_packing_models.dart';
@@ -8,6 +9,7 @@ import '../../../core/theme/closet_typography.dart';
 import '../../../core/widgets/atelier_illustration_slot.dart';
 import '../../../core/widgets/tactile_button.dart';
 import '../view_models/planner_view_model.dart';
+import 'fashion_ai_feedback.dart';
 import 'travel_days_tab.dart';
 import 'travel_guide_tab.dart';
 import 'travel_packing_list_tab.dart';
@@ -108,6 +110,10 @@ class _TravelPackSectionState extends State<TravelPackSection> {
           onDelete: _confirmDeleteTrip,
         ),
         const SizedBox(height: 12),
+        if (vm.travelUnderstood.isNotEmpty && !vm.isInlineEditing) ...[
+          AiUnderstoodBar(items: vm.travelUnderstood),
+          const SizedBox(height: 12),
+        ],
         _TravelSegmentBar(
           activeTab: _activeTab,
           checkedCount: checkedCount,
@@ -149,6 +155,14 @@ class _TravelPackSectionState extends State<TravelPackSection> {
               ),
           },
         ),
+        if (vm.travelMissingItems.isNotEmpty && !vm.isInlineEditing) ...[
+          const SizedBox(height: 14),
+          MissingItemsCard(
+            items: vm.travelMissingItems,
+            onAddMissingItem: (category) =>
+                GoRouter.maybeOf(context)?.push('/closet/add?category=$category'),
+          ),
+        ],
       ],
     );
   }
@@ -308,11 +322,14 @@ class _TravelPostcardCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      plan.country != null && plan.country!.isNotEmpty
-                          ? '${plan.destination}, ${plan.country}'
-                          : plan.destination,
-                      style: textTheme.headlineMedium,
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        plan.country != null && plan.country!.isNotEmpty
+                            ? '${plan.destination}, ${plan.country}'
+                            : plan.destination,
+                        style: textTheme.headlineMedium,
+                      ),
                     ),
                   ],
                 ),
@@ -366,9 +383,10 @@ class _TravelPostcardCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
+              ExcludeSemantics(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: TweenAnimationBuilder<double>(
@@ -392,7 +410,7 @@ class _TravelPostcardCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(height: 6),
               Text(
                 '$checkedCount/$packedCount món đã bỏ vào vali',
                 style: ClosetTypography.tabular(textTheme.labelMedium),
@@ -496,10 +514,14 @@ class _SegmentItem extends StatelessWidget {
                 constraints: const BoxConstraints(minHeight: 48),
                 child: Center(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
                     child: Text(
                       label,
-                      maxLines: 1,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.labelMedium?.copyWith(
                         color: selected ? colors.canvas : colors.charcoalInk,
