@@ -2,44 +2,30 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClosetMind.Application.Models;
 
 internal static class M2aChecks
 {
     public static void Add(List<(string Name, Func<Task> Run)> tests)
     {
-        tests.Add(("m2a playbook sends coreRules and only the selected stylePreset to Groq", async () =>
+        tests.Add(("m2a playbook sends only the selected stylePreset to intent LLM", async () =>
         {
             using var app = new ApiFactory();
+            string? capturedIntentUser = null;
             app.Reply = async (message, ct) =>
             {
-                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                var userJson = payload.GetProperty("messages")[1].GetProperty("content").GetString()!;
-                using var input = JsonDocument.Parse(userJson);
-                var root = input.RootElement;
-                Expect(root.GetProperty("stylePreset").GetString() == "old_money", "Wrong stylePreset sent");
-                var pb = root.GetProperty("fashionPlaybook");
-                var core = pb.GetProperty("coreRules");
-                Expect(!string.IsNullOrWhiteSpace(core.GetProperty("color").GetString()) &&
-                    !string.IsNullOrWhiteSpace(core.GetProperty("proportion").GetString()) &&
-                    !string.IsNullOrWhiteSpace(core.GetProperty("pattern").GetString()) &&
-                    !string.IsNullOrWhiteSpace(core.GetProperty("formalityAndWeather").GetString()),
-                    "Missing coreRules fields");
-                var selected = pb.GetProperty("selectedPreset");
-                Expect(selected.GetProperty("labelVi").GetString() == "Cổ điển tinh tế", "Wrong selectedPreset label");
-                Expect(!userJson.Contains("Đường phố năng động", StringComparison.Ordinal), "Unselected preset leaked into prompt");
-                return Samples.GroqContent(new
+                if (message.RequestUri!.Host == "api.groq.com")
                 {
-                    outfits = new[]
+                    var raw = await message.Content!.ReadAsStringAsync(ct);
+                    if (raw.Contains("fashion_intent_parse", StringComparison.Ordinal))
                     {
-                        new
-                        {
-                            itemIds = new[] { "a1", "q1", "g1" },
-                            explanation = "Áo trắng kết hợp quần đen và giày trắng tạo bảng màu trung tính gọn gàng.",
-                            styleBadges = new[] { "Tông trung tính", "Trơn tối giản" }
-                        }
+                        var payload = JsonDocument.Parse(raw).RootElement;
+                        capturedIntentUser = payload.GetProperty("messages")[1].GetProperty("content").GetString();
                     }
-                });
+                    return await Samples.DefaultPipelineReply(
+                        new HttpRequestMessage(HttpMethod.Post, message.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") },
+                        ct);
+                }
+                return await Samples.DefaultPipelineReply(message, ct);
             };
 
             var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
@@ -47,64 +33,50 @@ internal static class M2aChecks
             using var client = app.CreateClient();
             using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
             Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200, got {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
-            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-            var badges = body.GetProperty("outfits")[0].GetProperty("styleBadges").EnumerateArray().Select(x => x.GetString()).ToArray();
-            Expect(badges.SequenceEqual(["Tông trung tính", "Trơn tối giản"]), "Missing or altered styleBadges");
+            Expect(capturedIntentUser is not null, "Missing intent LLM call");
+            using var input = JsonDocument.Parse(capturedIntentUser!);
+            Expect(input.RootElement.GetProperty("stylePreset").GetString() == "old_money", "Wrong stylePreset sent");
+            Expect(input.RootElement.GetProperty("stylePresetLabelVi").GetString() == "Cổ điển tinh tế", "Wrong stylePresetLabelVi");
+            Expect(!capturedIntentUser!.Contains("Đường phố năng động", StringComparison.Ordinal), "Unselected preset leaked into prompt");
         }));
 
         tests.Add(("m2a playbook defaults to auto when stylePreset is omitted and rejects invalid preset", async () =>
         {
             using var app = new ApiFactory();
+            string? capturedStylePreset = null;
             var calls = 0;
             app.Reply = async (message, ct) =>
             {
                 calls++;
-                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
-                Expect(input.RootElement.GetProperty("stylePreset").GetString() == "auto", "Default stylePreset was not auto");
-                return Samples.GroqResult(["a1", "q1", "g1"]);
+                if (message.RequestUri!.Host == "api.groq.com")
+                {
+                    var raw = await message.Content!.ReadAsStringAsync(ct);
+                    if (raw.Contains("fashion_intent_parse", StringComparison.Ordinal))
+                    {
+                        var payload = JsonDocument.Parse(raw).RootElement;
+                        using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
+                        capturedStylePreset = input.RootElement.GetProperty("stylePreset").GetString();
+                    }
+                    return await Samples.DefaultPipelineReply(
+                        new HttpRequestMessage(HttpMethod.Post, message.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") },
+                        ct);
+                }
+                return await Samples.DefaultPipelineReply(message, ct);
             };
 
             using var client = app.CreateClient();
             using var okResponse = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
-            Expect(okResponse.StatusCode == HttpStatusCode.OK && calls == 1, "Omitted stylePreset failed");
+            Expect(okResponse.StatusCode == HttpStatusCode.OK && capturedStylePreset == "auto", "Omitted stylePreset did not default to auto");
+            var callsAfterOk = calls;
 
             var invalid = JsonSerializer.SerializeToNode(Samples.Outfit())!;
             invalid["stylePreset"] = "gothic";
             using var badResponse = await client.PostAsJsonAsync("/api/outfit-suggestions", invalid);
-            Expect(badResponse.StatusCode == HttpStatusCode.BadRequest && calls == 1, "Invalid stylePreset reached Groq");
+            Expect(badResponse.StatusCode == HttpStatusCode.BadRequest && calls == callsAfterOk, "Invalid stylePreset reached provider");
             Expect(badResponse.Content.Headers.ContentType?.MediaType == "application/problem+json", "Expected ProblemDetails");
         }));
 
-        tests.Add(("m2a switching stylePreset keeps existing confirmationToken valid", async () =>
-        {
-            using var app = new ApiFactory();
-            using var client = app.CreateClient();
-            var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-            request["preferences"] = "không mặc đồ dày";
-            request["items"]![0]!["weatherWeight"] = "light";
-            request["items"]![1]!["weatherWeight"] = "medium";
-            request["items"]![2]!["weatherWeight"] = "light";
-
-            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-            {
-                rules = new[] { new { mode = "exclude", category = "all", field = "weatherWeight", value = "heavy" } },
-                softPreferences = "",
-                unresolved = Array.Empty<string>()
-            }));
-            using var analysis = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", request);
-            Expect(analysis.StatusCode == HttpStatusCode.OK, "Preference analysis failed");
-            var analysisBody = await analysis.Content.ReadFromJsonAsync<JsonElement>();
-            Expect(analysisBody.GetProperty("conditions")[0].GetString()!.Contains("Độ dày dày ấm"), "Missing weatherWeight Vietnamese condition");
-            request["confirmationToken"] = analysisBody.GetProperty("confirmationToken").GetString();
-            request["stylePreset"] = "minimalist";
-
-            app.Reply = (_, _) => Task.FromResult(Samples.GroqResult(["a1", "q1", "g1"]));
-            using var suggest = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(suggest.StatusCode == HttpStatusCode.OK, $"Switching stylePreset broke confirmationToken: {await suggest.Content.ReadAsStringAsync()}");
-        }));
-
-        tests.Add(("m2a recognition schema and parser support formality and weatherWeight including null and invalid values", async () =>
+        tests.Add(("m2a recognition schema and parser support formality, weatherWeight, enLabel, and lifeTags including null and invalid values", async () =>
         {
             using var app = new ApiFactory();
             app.Reply = async (req, ct) =>
@@ -112,7 +84,9 @@ internal static class M2aChecks
                 var body = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
                 var schema = body.GetProperty("generationConfig").GetProperty("responseJsonSchema");
                 var required = schema.GetProperty("required").EnumerateArray().Select(x => x.GetString()).ToArray();
-                Expect(required.Contains("formality") && required.Contains("weatherWeight"), "Recognition schema missing new fields");
+                Expect(required.Contains("formality") && required.Contains("weatherWeight") &&
+                       required.Contains("enLabel") && required.Contains("lifeTags"),
+                    "Recognition schema missing required fields");
                 return RecognitionChecks.GeminiResult(new
                 {
                     imageStatus = "single",
@@ -125,7 +99,9 @@ internal static class M2aChecks
                     details = new[] { "Cổ đức" },
                     styleTags = new[] { "thanh lịch" },
                     formality = "smart_casual",
-                    weatherWeight = "light"
+                    weatherWeight = "light",
+                    enLabel = "white regular button-up shirt smart casual",
+                    lifeTags = new[] { "unisex", "breathable_hot" }
                 });
             };
             using var client = app.CreateClient();
@@ -136,7 +112,6 @@ internal static class M2aChecks
             Expect(draft.GetProperty("formality").GetString() == "smart_casual" &&
                 draft.GetProperty("weatherWeight").GetString() == "light", "Wrong formality/weatherWeight returned");
 
-            // Non-single clears formality and weatherWeight even if model sent values.
             app.Reply = (_, _) => Task.FromResult(RecognitionChecks.GeminiResult(new
             {
                 imageStatus = "multiple",
@@ -149,17 +124,19 @@ internal static class M2aChecks
                 details = Array.Empty<string>(),
                 styleTags = Array.Empty<string>(),
                 formality = "formal",
-                weatherWeight = "heavy"
+                weatherWeight = "heavy",
+                enLabel = "multiple items",
+                lifeTags = new[] { "unisex" }
             }));
             using var form2 = RecognitionChecks.Image();
             using var multiple = await client.PostAsync("/api/garment-recognition", form2);
             var multipleBody = await multiple.Content.ReadFromJsonAsync<JsonElement>();
             Expect(multiple.StatusCode == HttpStatusCode.OK &&
                 multipleBody.GetProperty("formality").ValueKind == JsonValueKind.Null &&
-                multipleBody.GetProperty("weatherWeight").ValueKind == JsonValueKind.Null,
-                "Non-single recognition retained formality/weatherWeight");
+                multipleBody.GetProperty("weatherWeight").ValueKind == JsonValueKind.Null &&
+                multipleBody.GetProperty("lifeTags").GetArrayLength() == 0,
+                "Non-single recognition retained metadata");
 
-            // Invalid catalog value returns 502 without fallback.
             var badCalls = 0;
             app.Reply = (_, _) =>
             {
@@ -176,7 +153,9 @@ internal static class M2aChecks
                     details = Array.Empty<string>(),
                     styleTags = Array.Empty<string>(),
                     formality = "black_tie",
-                    weatherWeight = "light"
+                    weatherWeight = "light",
+                    enLabel = "white top",
+                    lifeTags = Array.Empty<string>()
                 }));
             };
             using var form3 = RecognitionChecks.Image();
@@ -186,10 +165,10 @@ internal static class M2aChecks
 
         foreach (var (field, badValue) in new[] { ("formality", "party"), ("weatherWeight", "freezing") })
         {
-            tests.Add(($"m2a outfit item rejects invalid {field} before calling Groq", async () =>
+            tests.Add(($"m2a outfit item rejects invalid {field} before calling providers", async () =>
             {
                 using var app = new ApiFactory();
-                app.Reply = (_, _) => throw new Exception("Invalid item metadata reached Groq");
+                app.Reply = (_, _) => throw new Exception("Invalid item metadata reached provider");
                 var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
                 request["items"]![0]![field] = badValue;
                 using var client = app.CreateClient();
@@ -198,153 +177,75 @@ internal static class M2aChecks
             }));
         }
 
-        tests.Add(("m2a preferences enforce formality and weatherWeight rules and report missing metadata", async () =>
+        tests.Add(("m2a styleBadges normalizes, deduplicates, and filters raw English enum leaks", async () =>
         {
             using var app = new ApiFactory();
-            using var client = app.CreateClient();
-            var request = JsonSerializer.SerializeToNode(new
+            app.Reply = async (message, ct) =>
             {
-                occasion = "work",
-                preferences = "phải mặc trang trọng và không mặc đồ dày",
-                items = new object[]
+                if (message.RequestUri!.Host == "api.groq.com")
                 {
-                    new { itemId = "a1", name = "Áo sơ mi", category = "top", colors = new[] { "white" }, formality = "formal", weatherWeight = "light" },
-                    new { itemId = "a2", name = "Áo len dày", category = "top", colors = new[] { "brown" }, formality = "formal", weatherWeight = "heavy" },
-                    new { itemId = "a3", name = "Áo cũ thiếu metadata", category = "top", colors = new[] { "black" } },
-                    new { itemId = "q1", name = "Quần tây", category = "pants", colors = new[] { "black" }, formality = "formal", weatherWeight = "medium" }
+                    var raw = await message.Content!.ReadAsStringAsync(ct);
+                    if (raw.Contains("fashion_outfit_explanations", StringComparison.Ordinal))
+                    {
+                        return Samples.GroqContent(new
+                        {
+                            items = new[]
+                            {
+                                new
+                                {
+                                    explanation = "Áo trắng phối quần đen và giày trắng gọn gàng.",
+                                    styleBadges = new[] { " Tông trung tính ", "tông trung tính", "smart_casual", "Trơn tối giản" }
+                                }
+                            }
+                        });
+                    }
+                    return await Samples.DefaultPipelineReply(
+                        new HttpRequestMessage(HttpMethod.Post, message.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") },
+                        ct);
                 }
-            })!;
-
-            app.Reply = async (message, ct) =>
-            {
-                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                var fieldEnum = payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema")
-                    .GetProperty("properties").GetProperty("rules").GetProperty("items").GetProperty("properties")
-                    .GetProperty("field").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToArray();
-                Expect(fieldEnum.Contains("formality") && fieldEnum.Contains("weatherWeight"), "Preference schema missing formality/weatherWeight");
-                return Samples.GroqContent(new
-                {
-                    rules = new[]
-                    {
-                        new { mode = "require", category = "all", field = "formality", value = "formal" },
-                        new { mode = "exclude", category = "all", field = "weatherWeight", value = "heavy" }
-                    },
-                    softPreferences = "",
-                    unresolved = Array.Empty<string>()
-                });
-            };
-            using var analysis = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", request);
-            Expect(analysis.StatusCode == HttpStatusCode.OK, "Preference analysis failed");
-            var analysisBody = await analysis.Content.ReadFromJsonAsync<JsonElement>();
-            request["confirmationToken"] = analysisBody.GetProperty("confirmationToken").GetString();
-
-            app.Reply = async (message, ct) =>
-            {
-                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
-                var sentIds = input.RootElement.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("itemId").GetString()).ToArray();
-                Expect(sentIds.SequenceEqual(["a1", "q1"]), $"Unexpected eligible items: {string.Join(',', sentIds)}");
-                return Samples.GroqContent(new
-                {
-                    outfits = new[]
-                    {
-                        new { itemIds = new[] { "a2", "q1" }, explanation = "Vi phạm đồ dày.", styleBadges = new[] { "Lịch sự" } },
-                        new { itemIds = new[] { "a1", "q1" }, explanation = "Bộ trắng đen trang trọng.", styleBadges = new[] { "Đúng độ trang trọng", "Tông trung tính" } }
-                    }
-                });
-            };
-            using var suggest = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(suggest.StatusCode == HttpStatusCode.OK, "Suggestion failed");
-            var body = await suggest.Content.ReadFromJsonAsync<JsonElement>();
-            Expect(body.GetProperty("outfits").GetArrayLength() == 1 &&
-                body.GetProperty("outfits")[0].GetProperty("itemIds")[0].GetString() == "a1", "Rule violation escaped");
-            Expect(body.GetProperty("notice").GetString()!.Contains("1 món"), "Missing-metadata notice not reported");
-        }));
-
-        tests.Add(("m2a suggestion strict schema includes styleBadges and normalizes/validates badges", async () =>
-        {
-            using var app = new ApiFactory();
-            app.Reply = async (message, ct) =>
-            {
-                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                var outfitSchema = payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema")
-                    .GetProperty("properties").GetProperty("outfits").GetProperty("items");
-                var required = outfitSchema.GetProperty("required").EnumerateArray().Select(x => x.GetString()).ToArray();
-                Expect(required.Contains("styleBadges"), "Strict outfit schema missing styleBadges");
-
-                return Samples.GroqContent(new
-                {
-                    outfits = new object[]
-                    {
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Sai null.", styleBadges = (object?)null },
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Sai kiểu.", styleBadges = 42 },
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Badge rỗng.", styleBadges = new[] { "   " } },
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Quá 40 ký tự.", styleBadges = new[] { new string('A', 41) } },
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Quá 3 thẻ.", styleBadges = new[] { "Một", "Hai", "Ba", "Bốn" } },
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Hợp lệ trùng lặp nhẹ.", styleBadges = new[] { " Tông trung tính ", "tông trung tính", "Trơn tối giản" } },
-                        new { itemIds = new[] { "a2", "q1", "g1" }, explanation = "Bộ ít metadata.", styleBadges = Array.Empty<string>() }
-                    }
-                });
+                return await Samples.DefaultPipelineReply(message, ct);
             };
 
-            var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-            ((JsonArray)request["items"]!).Add(JsonSerializer.SerializeToNode(new { itemId = "a2", name = "Áo xám", category = "top" }));
             using var client = app.CreateClient();
-            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
+            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200, got {response.StatusCode}");
             var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-            Expect(outfits.GetArrayLength() == 2, "Expected 2 valid outfits after skipping bad badge entries");
             var firstBadges = outfits[0].GetProperty("styleBadges").EnumerateArray().Select(x => x.GetString()).ToArray();
-            Expect(firstBadges.SequenceEqual(["Tông trung tính", "Trơn tối giản"]), "Badges were not trimmed and deduplicated");
-            Expect(outfits[1].GetProperty("styleBadges").GetArrayLength() == 0, "Empty styleBadges array should be allowed");
+            Expect(firstBadges.SequenceEqual(["Tông trung tính", "Trơn tối giản"]), $"Unexpected badges: {string.Join(",", firstBadges)}");
         }));
 
-        tests.Add(("m2a styleMemory filters stale IDs, keeps soft avoidance, and never overrides mandatory rules", async () =>
+        tests.Add(("m2a styleMemory scores liked/favorite/avoided items and forwards memory to Python AI", async () =>
         {
             using var app = new ApiFactory();
+            JsonElement? capturedPythonBody = null;
             app.Reply = async (message, ct) =>
             {
-                var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
-                var memory = input.RootElement.GetProperty("styleMemory");
-                var liked = memory.GetProperty("likedOutfits").EnumerateArray().ToArray();
-                Expect(liked.Length == 1 && liked[0].EnumerateArray().Select(x => x.GetString()).SequenceEqual(["a1", "q1"]),
-                    "Stale liked outfit IDs were not filtered properly");
-                var avoided = memory.GetProperty("avoidedItemIds").EnumerateArray().Select(x => x.GetString()).ToArray();
-                Expect(avoided.SequenceEqual(["a1"]), "Stale avoidedItemIds were not filtered");
-                var colors = memory.GetProperty("preferredColors").EnumerateArray().Select(x => x.GetString()).ToArray();
-                Expect(colors.SequenceEqual(["white"]), "Preferred colors were not filtered/deduplicated");
-                var tags = memory.GetProperty("preferredStyleTags").EnumerateArray().Select(x => x.GetString()).ToArray();
-                Expect(tags.SequenceEqual(["tối giản"]), "Preferred styleTags were not trimmed/deduplicated");
-                // Soft avoidance: even if a1 is in avoidedItemIds, small wardrobe can still return it.
-                return Samples.GroqContent(new
+                if (message.RequestUri!.AbsolutePath == "/ai/recommend")
                 {
-                    outfits = new[]
-                    {
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ trắng đen tối giản.", styleBadges = new[] { "Tông trung tính" } }
-                    }
-                });
+                    capturedPythonBody = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                    return Samples.FashionAiRecommendJson("single_top3");
+                }
+                return await Samples.DefaultPipelineReply(message, ct);
             };
 
             var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            request["items"]![0]!["isFavorite"] = true;
             request["styleMemory"] = JsonSerializer.SerializeToNode(new
             {
-                likedOutfits = new[]
-                {
-                    new[] { "a1", "q1", "deleted_item" },
-                    new[] { "deleted_1", "deleted_2" }
-                },
-                preferredStyleTags = new[] { " tối giản ", "Tối Giản" },
-                preferredColors = new[] { "white", "other", "white" },
-                avoidedItemIds = new[] { "a1", "deleted_item" }
+                likedOutfits = new[] { new[] { "a1", "q1" } },
+                preferredStyleTags = new[] { "tối giản" },
+                preferredColors = new[] { "white" },
+                avoidedItemIds = new[] { "q1" }
             });
 
             using var client = app.CreateClient();
             using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(response.StatusCode == HttpStatusCode.OK, $"Soft avoidance rejected valid outfit: {await response.Content.ReadAsStringAsync()}");
-            var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-            Expect(outfits.GetArrayLength() == 1 && outfits[0].GetProperty("itemIds")[0].GetString() == "a1",
-                "Soft-avoided item was hard-blocked");
+            Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200, got {response.StatusCode}");
+            Expect(capturedPythonBody is not null, "Python /ai/recommend was not called");
+            var wardrobe = capturedPythonBody!.Value.GetProperty("wardrobe").EnumerateArray().ToArray();
+            var a1Score = wardrobe.Single(x => x.GetProperty("id").GetString() == "a1").GetProperty("styleMemoryScore").GetDouble();
+            var q1Score = wardrobe.Single(x => x.GetProperty("id").GetString() == "q1").GetProperty("styleMemoryScore").GetDouble();
+            Expect(a1Score > 0.5 && q1Score < 0, $"Unexpected memory scores: a1={a1Score}, q1={q1Score}");
         }));
 
         foreach (var (name, memory) in new (string Name, object Memory)[]
@@ -361,7 +262,7 @@ internal static class M2aChecks
             tests.Add(($"m2a styleMemory rejects invalid input: {name}", async () =>
             {
                 using var app = new ApiFactory();
-                app.Reply = (_, _) => throw new Exception("Invalid styleMemory reached Groq");
+                app.Reply = (_, _) => throw new Exception("Invalid styleMemory reached provider");
                 var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
                 request["styleMemory"] = JsonSerializer.SerializeToNode(memory);
                 using var client = app.CreateClient();
@@ -370,11 +271,11 @@ internal static class M2aChecks
             }));
         }
 
-        tests.Add(("m2a quick suggest supports new occasions, today weather, genderPreference, anchorItemIds, and wear history", async () =>
+        tests.Add(("m2a quick suggest forwards 4-metric weather, pinnedItemIds, genderPreference, and lastWornDays to Python AI", async () =>
         {
             using var app = new ApiFactory();
             var todayStr = DateTime.UtcNow.ToString("yyyy-MM-dd");
-            string? capturedUser = null;
+            JsonElement? capturedPython = null;
             app.Reply = async (req, ct) =>
             {
                 if (req.RequestUri!.Host == "api.open-meteo.com")
@@ -395,16 +296,12 @@ internal static class M2aChecks
                         })
                     };
                 }
-                var payload = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                capturedUser = payload.GetProperty("messages")[1].GetProperty("content").GetString();
-                return Samples.GroqContent(new
+                if (req.RequestUri.AbsolutePath == "/ai/recommend")
                 {
-                    strategy = "Giữ áo trắng ghim sẵn, phối quần đen cho buổi hẹn hò trời nắng.",
-                    outfits = new[]
-                    {
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng chống nước thoáng mát phối quần đen.", styleBadges = new[] { "Hẹn hò" } }
-                    }
-                });
+                    capturedPython = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                    return Samples.FashionAiRecommendJson("single_top3");
+                }
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             var reqBody = JsonSerializer.SerializeToNode(new
@@ -415,10 +312,9 @@ internal static class M2aChecks
                 styleMemory = new { genderPreference = "men" },
                 items = new object[]
                 {
-                    new { itemId = "a1", name = "Áo sơ mi trắng", category = "top", colors = new[] { "white" }, occasions = new[] { "date", "cultural" }, isFavorite = true, wearCount = 0 },
-                    new { itemId = "q1", name = "Quần tây đen", category = "pants", colors = new[] { "black" }, occasions = new[] { "date", "work" }, lastWornAt = DateTimeOffset.UtcNow.AddDays(-1) },
-                    new { itemId = "g1", name = "Giày sneaker trắng", category = "shoes", colors = new[] { "white" } },
-                    new { itemId = "v1", name = "Váy liền hoa", category = "dress", colors = new[] { "pink" } }
+                    new { itemId = "a1", name = "Áo sơ mi trắng", category = "top", colors = new[] { "white" }, wearCount = 0 },
+                    new { itemId = "q1", name = "Quần tây đen", category = "pants", colors = new[] { "black" }, lastWornAt = DateTimeOffset.UtcNow.AddDays(-1) },
+                    new { itemId = "g1", name = "Giày sneaker trắng", category = "shoes", colors = new[] { "white" } }
                 },
                 excludedOutfits = Array.Empty<string[]>()
             })!;
@@ -426,12 +322,14 @@ internal static class M2aChecks
             using var client = app.CreateClient();
             using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", reqBody);
             Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200, got {resp.StatusCode}: {await resp.Content.ReadAsStringAsync()}");
-            var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
-            var explanation = body.GetProperty("outfits")[0].GetProperty("explanation").GetString()!;
-            Expect(!explanation.Contains("chống nước", StringComparison.OrdinalIgnoreCase), "Fabricated claim was not rewritten by grounding check");
-            Expect(capturedUser is not null && capturedUser.Contains("\"uvIndexMax\":10", StringComparison.Ordinal) &&
-                   capturedUser.Contains("underworn", StringComparison.Ordinal) && !capturedUser.Contains("\"v1\""),
-                "Missing expected weather/wear/gender context in Quick Suggest prompt");
+            Expect(capturedPython is not null, "Python /ai/recommend not called");
+            var day = capturedPython!.Value.GetProperty("days")[0];
+            Expect(day.GetProperty("weather").GetProperty("uvMax").GetDouble() == 10.0, "Missing uvMax=10");
+            Expect(day.GetProperty("weather").GetProperty("tempMaxC").GetDouble() == 34.0, "Missing tempMaxC=34");
+            Expect(day.GetProperty("pinnedItemIds")[0].GetString() == "a1", "Missing pinnedItemIds=a1");
+            var a1Days = capturedPython.Value.GetProperty("wardrobe").EnumerateArray()
+                .Single(x => x.GetProperty("id").GetString() == "a1").GetProperty("lastWornDays").GetInt32();
+            Expect(a1Days == 20, $"Expected lastWornDays=20 for never-worn item, got {a1Days}");
         }));
 
         tests.Add(("m2a quick suggest rejects conflicting anchorItemIds with 422 before calling LLM", async () =>

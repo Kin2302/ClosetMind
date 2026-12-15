@@ -1,8 +1,10 @@
-"""Comprehensive unit, ONNX parity, and FastAPI endpoint tests for ClosetMind Fashion AI Core."""
+"""Comprehensive unit, ONNX parity, SSRF, 200-item perf, and FastAPI tests for Fashion AI Core."""
 
 from __future__ import annotations
 
-import json
+import base64
+import io
+import time
 from pathlib import Path
 
 import numpy as np
@@ -10,48 +12,106 @@ import onnxruntime as ort
 import pytest
 import torch
 from fastapi.testclient import TestClient
+from PIL import Image
+from pydantic import ValidationError
 
+from ml.fashion_core.embedder import SigLipEmbedderAdapter
 from ml.fashion_core.model import (
-    CATEGORY_TO_ID,
     EMBED_DIM,
+    OutfitScorerAdapter,
     OutfitTransformer,
-    dequantize_embedding_int8,
     export_outfit_transformer_onnx,
     fuse_image_text_embedding,
     quantize_embedding_int8,
+    dequantize_embedding_int8,
 )
 from ml.fashion_core.normalizer_and_engine import FashionRecommendationEngine
 from ml.fashion_core.schemas import (
-    ContextInput,
-    DayContextInput,
-    HardConstraintsInput,
+    LIFE_TAGS,
+    DayPlanInput,
+    OutfitRuleInput,
     PlanningGoalInput,
     RecommendRequest,
+    SoftPreferenceInput,
     WardrobeItemInput,
+    WeatherInput,
 )
-from ml.fashion_core.server import app
+from ml.fashion_core.server import create_app
 
-CASES_PATH = Path(__file__).resolve().parents[1] / "benchmark" / "cases_closetmind.json"
+
+def _surrogate_engine() -> FashionRecommendationEngine:
+    return FashionRecommendationEngine(
+        scorer=OutfitScorerAdapter(),
+        embedder=SigLipEmbedderAdapter(mode="surrogate"),
+    )
 
 
 def _sample_wardrobe() -> list[WardrobeItemInput]:
-    if CASES_PATH.exists():
-        data = json.loads(CASES_PATH.read_text(encoding="utf-8"))
-        return [WardrobeItemInput(**it) for it in data["items"] if "women" in it.get("packs", [])]
     return [
-        WardrobeItemInput(id="t1", name="Áo thun trắng", cat="top", colors=["white"], formality="casual", weight="light", lastWornDays=2),
-        WardrobeItemInput(id="t2", name="Áo sơ mi be", cat="top", colors=["beige"], formality="smart_casual", weight="light", lastWornDays=5),
-        WardrobeItemInput(id="t3", name="Áo polo navy", cat="top", colors=["blue"], formality="smart_casual", weight="medium", lastWornDays=9),
-        WardrobeItemInput(id="t4", name="Blouse hồng", cat="top", colors=["pink"], formality="smart_casual", weight="light", lastWornDays=8),
-        WardrobeItemInput(id="t5", name="Áo cổ lọ đen", cat="top", colors=["black"], formality="formal", weight="heavy", lastWornDays=20),
-        WardrobeItemInput(id="t6", name="Hoodie xám", cat="top", colors=["gray"], formality="casual", weight="heavy", isHoodie=True, lastWornDays=6),
-        WardrobeItemInput(id="t7", name="Sơ mi Oxford trắng", cat="top", colors=["white"], formality="smart_casual", weight="light", lastWornDays=12),
-        WardrobeItemInput(id="b1", name="Quần kaki be", cat="pants", colors=["beige"], formality="smart_casual", weight="light", lastWornDays=3),
-        WardrobeItemInput(id="b2", name="Quần tây đen", cat="pants", colors=["black"], formality="formal", weight="medium", lastWornDays=7),
-        WardrobeItemInput(id="b3", name="Chân váy midi nâu", cat="skirt", colors=["brown"], formality="smart_casual", weight="light", lastWornDays=14),
-        WardrobeItemInput(id="b4", name="Chân váy ngắn đen", cat="skirt", colors=["black"], formality="casual", weight="light", isShort=True, lastWornDays=11),
-        WardrobeItemInput(id="o1", name="Trench coat be", cat="outerwear", colors=["beige"], formality="smart_casual", weight="heavy", lastWornDays=25),
-        WardrobeItemInput(id="s1", name="Sneaker trắng", cat="shoes", colors=["white"], formality="casual", weight="light", lastWornDays=1),
+        WardrobeItemInput(
+            id="t1", name="Áo thun trắng", cat="top", colors=["white"], pattern="solid", fit="regular",
+            formality="casual", weatherWeight="light", lifeTags=["modest_covered", "breathable_hot", "unisex"], lastWornDays=2,
+        ),
+        WardrobeItemInput(
+            id="t2", name="Áo sơ mi be", cat="top", colors=["beige"], pattern="solid", fit="regular",
+            formality="smart_casual", weatherWeight="light", lifeTags=["structured_tailored", "modest_covered", "womenswear"], lastWornDays=5,
+        ),
+        WardrobeItemInput(
+            id="t3", name="Áo polo navy", cat="top", colors=["blue"], pattern="solid", fit="regular",
+            formality="smart_casual", weatherWeight="medium", lifeTags=["structured_tailored", "modest_covered", "menswear"], lastWornDays=9,
+        ),
+        WardrobeItemInput(
+            id="t4", name="Blouse hồng", cat="top", colors=["pink"], pattern="solid", fit="relaxed",
+            formality="smart_casual", weatherWeight="light", lifeTags=["dressy_statement", "womenswear"], lastWornDays=8,
+        ),
+        WardrobeItemInput(
+            id="t5", name="Áo cổ lọ đen", cat="top", colors=["black"], pattern="solid", fit="slim",
+            formality="formal", weatherWeight="heavy", lifeTags=["wind_cold_shield", "modest_covered", "unisex"], lastWornDays=20,
+        ),
+        WardrobeItemInput(
+            id="t6", name="Hoodie xám", cat="top", colors=["gray"], pattern="solid", fit="oversized",
+            formality="casual", weatherWeight="heavy", lifeTags=["lounge_street_hoodie", "wind_cold_shield", "unisex"], lastWornDays=6,
+        ),
+        WardrobeItemInput(
+            id="b1", name="Quần kaki be", cat="pants", colors=["beige"], pattern="solid", fit="regular",
+            formality="smart_casual", weatherWeight="light", lifeTags=["modest_covered", "walkable_comfort", "unisex"], lastWornDays=3,
+        ),
+        WardrobeItemInput(
+            id="b2", name="Quần tây đen", cat="pants", colors=["black"], pattern="solid", fit="regular",
+            formality="formal", weatherWeight="medium", lifeTags=["structured_tailored", "modest_covered", "unisex"], lastWornDays=7,
+        ),
+        WardrobeItemInput(
+            id="b3", name="Chân váy midi nâu", cat="skirt", colors=["brown"], pattern="solid", fit="relaxed",
+            formality="smart_casual", weatherWeight="light", lifeTags=["midi_maxi", "modest_covered", "womenswear"], lastWornDays=14,
+        ),
+        WardrobeItemInput(
+            id="b4", name="Chân váy ngắn đen", cat="skirt", colors=["black"], pattern="solid", fit="slim",
+            formality="casual", weatherWeight="light", lifeTags=["mini_short", "womenswear"], lastWornDays=11,
+        ),
+        WardrobeItemInput(
+            id="d1", name="Đầm lụa đen", cat="dress", colors=["black"], pattern="solid", fit="slim",
+            formality="formal", weatherWeight="light", lifeTags=["dressy_statement", "midi_maxi", "rain_sensitive", "womenswear"], lastWornDays=15,
+        ),
+        WardrobeItemInput(
+            id="o1", name="Trench coat be", cat="outerwear", colors=["beige"], pattern="solid", fit="regular",
+            formality="smart_casual", weatherWeight="heavy", lifeTags=["wind_cold_shield", "easy_layering", "rain_friendly", "unisex"], lastWornDays=25,
+        ),
+        WardrobeItemInput(
+            id="s1", name="Sneaker trắng", cat="shoes", colors=["white"], pattern="solid",
+            formality="casual", weatherWeight="light", lifeTags=["walkable_comfort", "rain_sensitive", "unisex"], lastWornDays=1,
+        ),
+        WardrobeItemInput(
+            id="s2", name="Giày loafer nâu", cat="shoes", colors=["brown"], pattern="solid",
+            formality="smart_casual", weatherWeight="medium", lifeTags=["closed_toe_formal", "rain_friendly", "unisex"], lastWornDays=10,
+        ),
+        WardrobeItemInput(
+            id="s3", name="Cao gót đen", cat="shoes", colors=["black"], pattern="solid",
+            formality="formal", weatherWeight="light", lifeTags=["high_heels", "dressy_statement", "womenswear"], lastWornDays=12,
+        ),
+        WardrobeItemInput(
+            id="a1", name="Túi đeo chéo đen", cat="accessory", colors=["black"], pattern="solid",
+            formality="casual", weatherWeight="light", lifeTags=["unisex"], lastWornDays=4,
+        ),
     ]
 
 
@@ -61,11 +121,10 @@ def test_int8_quantization_roundtrip_and_size() -> None:
     vec = vec / np.linalg.norm(vec)
 
     b64, scale = quantize_embedding_int8(vec)
-    assert len(b64) == 1024  # 768 bytes base64-encoded = 1024 chars (~1.00 KB)
+    assert len(b64) == 1024
 
     restored = dequantize_embedding_int8(b64, scale)
-    cos = float(np.dot(vec, restored))
-    assert cos > 0.998
+    assert float(np.dot(vec, restored)) > 0.998
 
 
 def test_75_25_fusion_is_unit_norm() -> None:
@@ -92,197 +151,365 @@ def test_outfit_transformer_forward_and_onnx_parity(tmp_path: Path) -> None:
         pt_cir = model.forward_cir(embs, cats, target, mask).numpy()
 
     cp_sess = ort.InferenceSession(str(cp_path), providers=["CPUExecutionProvider"])
-    ort_cp = cp_sess.run(
-        ["cp_logits"],
-        {"item_embs": embs.numpy(), "item_cats": cats.numpy(), "padding_mask": mask.numpy()},
-    )[0]
+    ort_cp = cp_sess.run(["cp_logits"], {"item_embs": embs.numpy(), "item_cats": cats.numpy(), "padding_mask": mask.numpy()})[0]
     assert np.allclose(pt_cp, ort_cp, atol=1e-4)
 
     cir_sess = ort.InferenceSession(str(cir_path), providers=["CPUExecutionProvider"])
     ort_cir = cir_sess.run(
         ["cir_query"],
-        {
-            "item_embs": embs.numpy(),
-            "item_cats": cats.numpy(),
-            "target_cat": target.numpy(),
-            "padding_mask": mask.numpy(),
-        },
+        {"item_embs": embs.numpy(), "item_cats": cats.numpy(), "target_cat": target.numpy(), "padding_mask": mask.numpy()},
     )[0]
     assert np.allclose(pt_cir, ort_cir, atol=1e-4)
 
 
+def test_life_tags_count_and_rule_validation() -> None:
+    assert len(LIFE_TAGS) == 22
+    assert len(set(LIFE_TAGS)) == 22
+
+    rule = OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="mini_short")
+    assert rule.value == "mini_short"
+
+    with pytest.raises(ValidationError):
+        OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="unknown_made_up_tag")
+
+
+def test_embed_ssrf_blocked_and_text_only_mode() -> None:
+    client = TestClient(create_app(embedder=SigLipEmbedderAdapter(mode="surrogate")))
+
+    bad_urls = [
+        "http://res.cloudinary.com/demo/image/upload/sample.jpg",
+        "https://127.0.0.1/secret.jpg",
+        "https://169.254.169.254/latest/meta-data",
+        "https://evil.example.com/a.jpg",
+        "https://user:pass@res.cloudinary.com/demo/a.jpg",
+    ]
+    for bad in bad_urls:
+        resp = client.post("/ai/embed-garment", json={"itemId": "x1", "imageUrl": bad, "enLabel": "white cotton shirt"})
+        assert resp.status_code == 400
+
+    text_only = client.post("/ai/embed-garment", json={"itemId": "x2", "enLabel": "beige linen trousers"})
+    assert text_only.status_code == 200
+    t_json = text_only.json()
+    assert t_json["embedMode"] == "text_only_100"
+    assert len(t_json["embeddingInt8Base64"]) == 1024
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), color=(240, 235, 220)).save(buf, format="PNG")
+    b64_img = base64.b64encode(buf.getvalue()).decode("ascii")
+    img_resp = client.post(
+        "/ai/embed-garment",
+        json={"itemId": "x3", "imageBase64": b64_img, "enLabel": "cream oxford shirt"},
+    )
+    assert img_resp.status_code == 200
+    assert img_resp.json()["embedMode"] == "image_text_75_25"
+
+
+def test_general_rules_life_tags_old_items_and_ignore_accessories() -> None:
+    engine = _surrogate_engine()
+    items = _sample_wardrobe()
+    # Legacy item with empty lifeTags must NOT be dropped by lifeTags exclusion
+    legacy_top = WardrobeItemInput(
+        id="t_legacy", name="Áo sơ mi cũ", cat="top", colors=["white"], formality="smart_casual", weatherWeight="light", lifeTags=[]
+    )
+    items.append(legacy_top)
+
+    req = RecommendRequest(
+        days=[
+            DayPlanInput(
+                occasion="cultural",
+                hardRules=[
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="mini_short"),
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="high_heels"),
+                ],
+                styleQueryEn="modest covered comfortable temple visit",
+            )
+        ],
+        planningGoal=PlanningGoalInput(mode="single_top3"),
+        wardrobe=items,
+    )
+    res = engine.recommend(req)
+    assert res.status == "ok"
+    assert len(res.outfits) >= 1
+    dropped_ids = {d.id for d in res.debugAudit.droppedItems}
+    assert "a1" in dropped_ids  # accessory skipped
+    assert "b4" in dropped_ids  # mini_short dropped
+    assert "s3" in dropped_ids  # high_heels dropped
+    assert "t_legacy" not in dropped_ids  # legacy empty lifeTags preserved
+    for o in res.outfits:
+        assert "a1" not in o.itemIds
+        assert "b4" not in o.itemIds
+        assert "s3" not in o.itemIds
+
+
 def test_conflict_resolution_and_soft_relax() -> None:
-    engine = FashionRecommendationEngine()
+    engine = _surrogate_engine()
     items = _sample_wardrobe()
 
-    # Conflict: banned black vs Dress code B (black + white) -> black removed, white kept
     req_conflict = RecommendRequest(
-        hardConstraints=HardConstraintsInput(
-            bannedColors=["black"],
-            dressCodeColors=["black", "white"],
-            dressCodeName="B: Đen–Trắng",
-            presentationMode=True,
-        ),
-        styleQueryEn="crisp white presentation smart casual",
-        context=ContextInput(tempC=27.0),
+        days=[
+            DayPlanInput(
+                occasion="work",
+                hardRules=[
+                    OutfitRuleInput(mode="exclude", category="all", field="colors", value="black"),
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="lounge_street_hoodie"),
+                ],
+                dressCodeColors=["black", "white"],
+                dressCodeName="B: Đen–Trắng",
+                styleQueryEn="crisp white presentation outfit",
+            )
+        ],
         planningGoal=PlanningGoalInput(mode="single_top3"),
         wardrobe=items,
     )
     res = engine.recommend(req_conflict)
     assert len(res.conflictNotes) == 1
     assert len(res.outfits) >= 1
-    item_lookup = {i.id: i for i in items}
     for o in res.outfits:
-        for iid in o.itemIds:
-            assert not item_lookup[iid].isHoodie
-            assert not item_lookup[iid].isShort
+        assert "t6" not in o.itemIds  # hoodie excluded
 
-    # Strict status="ok" when banning black + Dress code A (white + beige)
-    req_strict_ok = RecommendRequest(
-        hardConstraints=HardConstraintsInput(
-            bannedColors=["black"],
-            dressCodeColors=["white", "beige"],
-            dressCodeName="A: Trắng–Be",
-            presentationMode=True,
-        ),
-        styleQueryEn="white and beige presentation",
-        context=ContextInput(tempC=27.0),
-        planningGoal=PlanningGoalInput(mode="single_top3"),
-        wardrobe=items,
-    )
-    res_ok = engine.recommend(req_strict_ok)
-    assert res_ok.status == "ok"
-    for o in res_ok.outfits:
-        for iid in o.itemIds:
-            assert "black" not in item_lookup[iid].colors
-
-    # Soft relax when banning all colors
+    all_colors = ["white", "beige", "black", "blue", "brown", "pink", "gray"]
     req_empty = RecommendRequest(
-        hardConstraints=HardConstraintsInput(
-            bannedColors=["white", "beige", "black", "blue", "brown", "green", "pink", "gray"],
-            modestRequired=True,
-        ),
-        context=ContextInput(tempC=34.0),
+        days=[
+            DayPlanInput(
+                weather=WeatherInput(tempMinC=30.0, tempMaxC=35.0, rainProb=0, uvMax=9.0),
+                hardRules=[
+                    *[OutfitRuleInput(mode="exclude", category="all", field="colors", value=c) for c in all_colors],
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="mini_short"),
+                ],
+            )
+        ],
         planningGoal=PlanningGoalInput(mode="single_top3"),
         wardrobe=items,
     )
     res_rel = engine.recommend(req_empty)
     assert res_rel.status == "soft_relaxed"
     assert res_rel.softRelaxNote is not None
-    assert len(res_rel.outfits) >= 1
+    item_lookup = {i.id: i for i in items}
     for o in res_rel.outfits:
         for iid in o.itemIds:
-            assert not item_lookup[iid].isShort
-            assert item_lookup[iid].weight != "heavy"
+            assert "mini_short" not in item_lookup[iid].lifeTags
+            assert item_lookup[iid].weatherWeight != "heavy"
+            assert item_lookup[iid].cat != "outerwear"
 
 
-def test_weekly_no_repeat_and_swap_day() -> None:
-    engine = FashionRecommendationEngine()
+def test_weather_4_metrics_rain_and_diurnal_swing() -> None:
+    engine = _surrogate_engine()
+    items = [
+        WardrobeItemInput(
+            id="t1", name="Áo sơ mi trắng", cat="top", colors=["white"], formality="smart_casual", weatherWeight="light",
+            lifeTags=["structured_tailored"],
+        ),
+        WardrobeItemInput(
+            id="b1", name="Quần tây đen", cat="pants", colors=["black"], formality="smart_casual", weatherWeight="medium",
+            lifeTags=["structured_tailored"],
+        ),
+        WardrobeItemInput(
+            id="s_wet", name="Sneaker trắng vải", cat="shoes", colors=["white"], formality="casual", weatherWeight="light",
+            lifeTags=["rain_sensitive"],
+        ),
+        WardrobeItemInput(
+            id="s_dry", name="Loafer chống thấm", cat="shoes", colors=["black"], formality="smart_casual", weatherWeight="medium",
+            lifeTags=["rain_friendly"],
+        ),
+        WardrobeItemInput(
+            id="o_layer", name="Blazer dễ tháo", cat="outerwear", colors=["black"], formality="smart_casual", weatherWeight="medium",
+            lifeTags=["easy_layering"],
+        ),
+    ]
+    res_rain = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(weather=WeatherInput(tempMinC=15.0, tempMaxC=26.0, rainProb=85, uvMax=3.0))],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=items,
+        )
+    )
+    assert len(res_rain.outfits) >= 1
+    top_pick = res_rain.outfits[0]
+    assert "s_dry" in top_pick.itemIds
+    assert "o_layer" in top_pick.itemIds
+
+
+def test_thin_wardrobe_without_shoes() -> None:
+    engine = _surrogate_engine()
+    dress_only = [
+        WardrobeItemInput(id="d1", name="Váy liền be", cat="dress", colors=["beige"], formality="smart_casual", weatherWeight="light")
+    ]
+    res = engine.recommend(RecommendRequest(days=[DayPlanInput()], wardrobe=dress_only))
+    assert res.status == "ok"
+    assert len(res.outfits) == 1
+    assert res.outfits[0].itemIds == ["d1"]
+    assert res.notice is not None and "giày" in res.notice.lower()
+
+
+def test_single_top3_pin_swap_and_exhausted() -> None:
+    engine = _surrogate_engine()
+    mini_wardrobe = [
+        WardrobeItemInput(id="t1", name="Áo trắng", cat="top", colors=["white"]),
+        WardrobeItemInput(id="b1", name="Quần đen", cat="pants", colors=["black"]),
+        WardrobeItemInput(id="b2", name="Quần be", cat="pants", colors=["beige"]),
+        WardrobeItemInput(id="s1", name="Giày trắng", cat="shoes", colors=["white"]),
+    ]
+    first = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(pinnedItemIds=["t1"])],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=mini_wardrobe,
+        )
+    )
+    assert len(first.outfits) == 2
+    assert all("t1" in o.itemIds for o in first.outfits)
+
+    exhausted = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(pinnedItemIds=["t1"])],
+            planningGoal=PlanningGoalInput(
+                mode="single_top3",
+                excludedOutfits=[o.itemIds for o in first.outfits],
+            ),
+            wardrobe=mini_wardrobe,
+        )
+    )
+    assert exhausted.status == "exhausted"
+    assert exhausted.outfits == []
+    assert exhausted.notice is not None
+
+
+def test_weekly_per_day_rules_and_swap_with_excluded() -> None:
+    engine = _surrogate_engine()
     items = _sample_wardrobe()
     days = [
-        DayContextInput(dayLabel=f"Thứ {i + 2}", occasion="study", tempC=27.0, formalBias=0.2)
-        for i in range(7)
+        DayPlanInput(
+            dayLabel="Thứ 2", occasion="work",
+            hardRules=[OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="lounge_street_hoodie")],
+        ),
+        DayPlanInput(
+            dayLabel="Thứ 3", occasion="cultural",
+            hardRules=[OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="mini_short")],
+        ),
+        DayPlanInput(dayLabel="Thứ 4", occasion="casual"),
+    ]
+    res = engine.recommend(RecommendRequest(days=days, planningGoal=PlanningGoalInput(mode="weekly_no_repeat"), wardrobe=items))
+    assert len(res.weekly) == 3
+    assert "t6" not in res.weekly[0].outfit.itemIds  # Day 1 excluded hoodie
+    assert "b4" not in res.weekly[1].outfit.itemIds  # Day 2 excluded mini_short
+
+    locked = {d.dayIndex: d.outfit.itemIds for d in res.weekly if d.outfit}
+    old_day1 = locked[1]
+    res_swap = engine.recommend(
+        RecommendRequest(
+            days=days,
+            planningGoal=PlanningGoalInput(
+                mode="weekly_no_repeat",
+                swapDayIndex=1,
+                lockedDays=locked,
+                excludedOutfits=[old_day1],
+            ),
+            wardrobe=items,
+        )
+    )
+    assert res_swap.weekly[0].outfit.itemIds == locked[0]
+    assert res_swap.weekly[2].outfit.itemIds == locked[2]
+    assert res_swap.weekly[1].outfit is not None
+    assert sorted(res_swap.weekly[1].outfit.itemIds) != sorted(old_day1)
+
+
+def test_travel_smart_capsule_axis_preferred_swap_and_cir() -> None:
+    engine = _surrogate_engine()
+    # Put weak pants first in list and versatile/preferred pants later to prove smart axis selection (not bots[:1])
+    wardrobe = [
+        WardrobeItemInput(id="b_first_weak", name="Quần ngắn hồng", cat="pants", colors=["pink"], lifeTags=["mini_short"]),
+        WardrobeItemInput(id="t1", name="Áo sơ mi trắng", cat="top", colors=["white"], formality="smart_casual"),
+        WardrobeItemInput(id="t2", name="Áo thun be", cat="top", colors=["beige"], formality="casual"),
+        WardrobeItemInput(id="t3", name="Áo polo xanh", cat="top", colors=["blue"], formality="smart_casual"),
+        WardrobeItemInput(id="b_versatile", name="Quần tây đen đa năng", cat="pants", colors=["black"], formality="smart_casual"),
+        WardrobeItemInput(id="s1", name="Sneaker trắng", cat="shoes", colors=["white"], formality="casual"),
+    ]
+    dalat_days = [
+        DayPlanInput(dayLabel="Ngày 1", occasion="travel", weather=WeatherInput(tempMinC=14.0, tempMaxC=22.0)),
+        DayPlanInput(dayLabel="Ngày 2", occasion="travel", weather=WeatherInput(tempMinC=16.0, tempMaxC=24.0)),
+        DayPlanInput(dayLabel="Ngày 3", occasion="travel", weather=WeatherInput(tempMinC=15.0, tempMaxC=23.0)),
+    ]
+    res = engine.recommend(
+        RecommendRequest(
+            days=dalat_days,
+            planningGoal=PlanningGoalInput(
+                mode="travel_capsule",
+                packMode="minimal",
+                preferredPackedItemIds=["b_versatile"],
+            ),
+            wardrobe=wardrobe,
+        )
+    )
+    assert res.travel is not None
+    assert "b_versatile" in res.travel.capsuleItemIds
+    assert len(res.missingItemsCIR) == 1
+    assert res.missingItemsCIR[0].targetCategory == "outerwear"
+
+    locked = {d.dayIndex: d.outfit.itemIds for d in res.travel.days if d.outfit}
+    old_day0 = locked[0]
+    res_swap = engine.recommend(
+        RecommendRequest(
+            days=dalat_days,
+            planningGoal=PlanningGoalInput(
+                mode="travel_capsule",
+                packMode="minimal",
+                swapDayIndex=0,
+                lockedDays=locked,
+                excludedOutfits=[old_day0],
+                preferredPackedItemIds=["b_versatile"],
+            ),
+            wardrobe=wardrobe,
+        )
+    )
+    assert res_swap.travel is not None
+    assert res_swap.travel.days[0].outfit is not None
+    assert sorted(res_swap.travel.days[0].outfit.itemIds) != sorted(old_day0)
+
+
+def test_200_item_wardrobe_performance_under_1s() -> None:
+    engine = _surrogate_engine()
+    colors = ["black", "white", "beige", "blue", "brown", "gray"]
+    cats = ["top"] * 70 + ["pants"] * 45 + ["skirt"] * 20 + ["dress"] * 20 + ["shoes"] * 20 + ["outerwear"] * 15 + ["accessory"] * 10
+    assert len(cats) == 200
+    wardrobe = [
+        WardrobeItemInput(
+            id=f"item_{idx}",
+            name=f"Món đồ {idx}",
+            cat=cat,  # type: ignore[arg-type]
+            colors=[colors[idx % len(colors)]],
+            formality="smart_casual" if idx % 2 == 0 else "casual",
+            weatherWeight="light" if idx % 3 == 0 else "medium",
+            lastWornDays=(idx * 3) % 40,
+        )
+        for idx, cat in enumerate(cats)
     ]
     req = RecommendRequest(
-        context=ContextInput(tempC=27.0, days=days),
-        planningGoal=PlanningGoalInput(mode="weekly_no_repeat"),
-        wardrobe=items,
+        days=[DayPlanInput(weather=WeatherInput(tempMinC=20.0, tempMaxC=29.0, rainProb=20, uvMax=6.0))],
+        planningGoal=PlanningGoalInput(mode="single_top3"),
+        wardrobe=wardrobe,
     )
+    # Warmup once so ONNX session buffers are initialized
+    _ = engine.recommend(req)
+
+    t0 = time.perf_counter()
     res = engine.recommend(req)
-    assert len(res.weekly) == 7
-
-    item_lookup = {i.id: i for i in items}
-    top_ids = []
-    bot_ids = []
-    for d in res.weekly:
-        assert d.outfit is not None
-        t = next((i for i in d.outfit.itemIds if item_lookup[i].cat in ("top", "dress")), None)
-        b = next((i for i in d.outfit.itemIds if item_lookup[i].cat in ("pants", "skirt")), None)
-        if t:
-            top_ids.append(t)
-        bot_ids.append(b)
-    assert len(top_ids) == len(set(top_ids))  # 0 duplicate tops across 7 days
-    for i in range(1, len(bot_ids)):
-        if bot_ids[i] is not None and bot_ids[i - 1] is not None:
-            assert bot_ids[i] != bot_ids[i - 1]  # 0 adjacent bottom repeats
-
-    # Swap only day 2 while locking all other days
-    locked = {d.dayIndex: d.outfit.itemIds for d in res.weekly if d.outfit}
-    req_swap = RecommendRequest(
-        context=ContextInput(tempC=27.0, days=days),
-        planningGoal=PlanningGoalInput(mode="weekly_no_repeat", swapDayIndex=2, lockedDays=locked),
-        wardrobe=items,
-    )
-    res_swap = engine.recommend(req_swap)
-    for idx in range(7):
-        if idx != 2:
-            assert res_swap.weekly[idx].outfit.itemIds == res.weekly[idx].outfit.itemIds
+    elapsed = time.perf_counter() - t0
+    assert len(res.outfits) == 3
+    assert elapsed < 1.0, f"200-item solve took {elapsed:.3f}s (>= 1.0s)"
 
 
-def test_travel_dalat_cir_missing_coat_and_angiang_34c() -> None:
-    engine = FashionRecommendationEngine()
-    items_no_coat = [i for i in _sample_wardrobe() if i.cat != "outerwear"]
-    dalat_days = [
-        DayContextInput(dayLabel="Ngày 1", occasion="travel", tempC=14.0),
-        DayContextInput(dayLabel="Ngày 2", occasion="travel", tempC=18.0),
-        DayContextInput(dayLabel="Ngày 3", occasion="travel", tempC=20.0),
-    ]
-    res_dalat = engine.recommend(
-        RecommendRequest(
-            context=ContextInput(tempC=14.0, days=dalat_days),
-            planningGoal=PlanningGoalInput(mode="travel_capsule", packMode="minimal"),
-            wardrobe=items_no_coat,
-        )
-    )
-    assert res_dalat.travel is not None
-    assert len(res_dalat.missingItemsCIR) == 1
-    assert res_dalat.missingItemsCIR[0].targetCategory == "outerwear"
-
-    # An Giang 34C modest
-    items_full = _sample_wardrobe()
-    item_lookup = {i.id: i for i in items_full}
-    res_ag = engine.recommend(
-        RecommendRequest(
-            hardConstraints=HardConstraintsInput(modestRequired=True),
-            context=ContextInput(tempC=34.0, days=[DayContextInput(dayLabel="Ngày 1", tempC=34.0)]),
-            planningGoal=PlanningGoalInput(mode="travel_capsule", packMode="minimal"),
-            wardrobe=items_full,
-        )
-    )
-    assert res_ag.travel is not None
-    for iid in res_ag.travel.capsuleItemIds:
-        assert not item_lookup[iid].isShort
-        assert item_lookup[iid].weight != "heavy"
-        assert item_lookup[iid].cat != "outerwear"
-
-
-def test_fastapi_endpoints() -> None:
-    client = TestClient(app)
+def test_fastapi_health_recommend_and_service_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(create_app(embedder=SigLipEmbedderAdapter(mode="surrogate")))
     h = client.get("/health")
     assert h.status_code == 200
-    assert h.json()["status"] == "ok"
+    assert h.json()["lifeTagCount"] == 22
 
-    emb = client.post(
+    monkeypatch.setenv("CLOSETMIND_AI_API_KEY", "unit-test-secret-key")
+    unauth = client.post("/ai/embed-garment", json={"itemId": "k1", "enLabel": "white shirt"})
+    assert unauth.status_code == 401
+    auth_ok = client.post(
         "/ai/embed-garment",
-        json={"itemId": "sample_top_cream_shirt", "imageUrl": "https://example.com/a.jpg", "enLabel": "beige shirt"},
+        headers={"X-AI-Service-Key": "unit-test-secret-key"},
+        json={"itemId": "k1", "enLabel": "white shirt"},
     )
-    assert emb.status_code == 200
-    emb_json = emb.json()
-    assert len(emb_json["embeddingInt8Base64"]) == 1024
-
-    items = [i.model_dump() for i in _sample_wardrobe()]
-    items[0]["embeddingInt8Base64"] = emb_json["embeddingInt8Base64"]
-    items[0]["scale"] = emb_json["scale"]
-
-    rec = client.post(
-        "/ai/recommend",
-        json={
-            "hardConstraints": {"bannedColors": ["black"]},
-            "styleQueryEn": "clean campus casual",
-            "context": {"tempC": 29.0},
-            "planningGoal": {"mode": "single_top3"},
-            "wardrobe": items,
-        },
-    )
-    assert rec.status_code == 200
-    assert len(rec.json()["outfits"]) == 3
+    assert auth_ok.status_code == 200

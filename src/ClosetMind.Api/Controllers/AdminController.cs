@@ -25,6 +25,7 @@ public sealed class AdminController(
     IEnumerable<IGarmentVisionProvider> visionProviders,
     IEnumerable<ITryOnProvider> tryOnProviders,
     IOmniTryProvider omniTryProvider,
+    IFashionAiClient fashionAiClient,
     UsageQuotaGuard quota,
     SystemTelemetryTracker telemetry,
     TimeProvider time,
@@ -109,6 +110,7 @@ public sealed class AdminController(
                                    !string.IsNullOrWhiteSpace(cloudinary.ApiKey) &&
                                    !string.IsNullOrWhiteSpace(cloudinary.ApiSecret);
         list.Add(CreateStatus("media", "cloudinary", cloudinaryConfigured, priority: 1, snapshot.Providers));
+        list.Add(CreateStatus("fashionAi", "fashion-core", fashionAiClient.IsConfigured, priority: 1, snapshot.Providers));
 
         return list;
     }

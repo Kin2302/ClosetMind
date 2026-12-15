@@ -49,28 +49,19 @@ var tests = new List<(string Name, Func<Task> Run)>
     })
 };
 
-tests.Add(("suggestion excludes previously returned main items while allowing shared items", async () =>
+tests.Add(("suggestion forwards excludedOutfits to Python AI and returns new outfit", async () =>
 {
     using var app = new ApiFactory();
-    var calls = 0;
+    JsonElement? capturedPython = null;
     app.Reply = async (message, ct) =>
     {
-        calls++;
-        var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-        var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
-        using (input)
+        if (message.RequestUri!.AbsolutePath == "/ai/recommend")
         {
-            Check(input.RootElement.GetProperty("excludedOutfits")[0][0].GetString() == "g1", "History did not reach the provider");
-            Check(input.RootElement.GetProperty("maxOutfits").GetInt32() == 3, "Wrong requested outfit limit");
+            var raw = await message.Content!.ReadAsStringAsync(ct);
+            capturedPython = JsonDocument.Parse(raw).RootElement;
+            return Samples.FashionAiRecommendJson("single_top3", singleOutfits: [["a2", "q1", "g1"]]);
         }
-        return Samples.GroqContent(new
-        {
-            outfits = new[]
-            {
-                new { itemIds = new[] { "a1", "q1", "g1", "c1" }, explanation = "Bộ cũ thêm áo khoác." },
-                new { itemIds = new[] { "a2", "q1", "g1" }, explanation = "Bộ mới dùng lại quần và giày." }
-            }
-        });
+        return await Samples.DefaultPipelineReply(message, ct);
     };
     var request = Samples.OutfitWithOptions();
     request["excludedOutfits"] = JsonSerializer.SerializeToNode(new[] { new[] { "g1", "a1", "q1" } });
@@ -79,63 +70,26 @@ tests.Add(("suggestion excludes previously returned main items while allowing sh
     Check(response.StatusCode == HttpStatusCode.OK, $"Expected new outfit: {await response.Content.ReadAsStringAsync()}");
     var result = await response.Content.ReadFromJsonAsync<JsonElement>();
     var outfits = result.GetProperty("outfits");
-    Check(result.GetProperty("status").GetString() == "ok" && outfits.GetArrayLength() == 1, "Old outfit was not excluded");
-    Check(outfits[0].GetProperty("itemIds")[0].GetString() == "a2", "Shared items prevented the new outfit");
-    Check(calls == 1, "Filtering caused another provider call");
+    Check(result.GetProperty("status").GetString() == "ok" && outfits.GetArrayLength() == 1, "Expected 1 new outfit");
+    Check(outfits[0].GetProperty("itemIds")[0].GetString() == "a2", "Wrong itemIds returned");
+    Check(capturedPython!.Value.GetProperty("planningGoal").GetProperty("excludedOutfits")[0][0].GetString() == "g1", "History did not reach Python AI");
 }
 ));
 
-tests.Add(("suggestion reports no new outfits when all valid choices were previously seen", async () =>
+tests.Add(("suggestion stops at session limit of 30 excluded outfits without calling providers", async () =>
 {
-    using var app = new ApiFactory();
-    var calls = 0;
-    app.Reply = (_, _) => { calls++; return Task.FromResult(Samples.GroqResult(["a1", "q1", "g1"])); };
-    var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-    request["excludedOutfits"] = JsonSerializer.SerializeToNode(new[] { new[] { "a1", "q1", "g1" } });
+    using var app = new ApiFactory { GroqKey = "", GeminiKey = "" };
+    app.Reply = (_, _) => throw new Exception("Session limit 30 reached provider");
     using var client = app.CreateClient();
-    using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(response.StatusCode == HttpStatusCode.OK, "Seen outfits were treated as a provider error");
-    var result = await response.Content.ReadFromJsonAsync<JsonElement>();
-    Check(result.GetProperty("status").GetString() == "no_new_outfits" && result.GetProperty("outfits").GetArrayLength() == 0,
-        "Expected an explicit empty result without claiming exhaustion");
-    Check(calls == 1, "No new outfits caused an automatic retry");
+    using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.OutfitWithHistory(30));
+    Check(response.StatusCode == HttpStatusCode.OK, $"Unexpected limit response: {await response.Content.ReadAsStringAsync()}");
+    var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+    Check(body.GetProperty("status").GetString() == "session_limit_reached", "Wrong session status");
+    Check(body.GetProperty("outfits").GetArrayLength() == 0, "Expected 0 outfits at session limit");
 }
 ));
 
-foreach (var (seen, expected) in new[] { (28, 2), (29, 1), (30, 0) })
-{
-    tests.Add(($"suggestion respects session limit with {seen} previously returned outfits", async () =>
-    {
-        using var app = new ApiFactory { GroqKey = seen == 30 ? "" : "fake-groq-key" };
-        var calls = 0;
-        app.Reply = async (message, ct) =>
-        {
-            calls++;
-            var payload = await message.Content!.ReadFromJsonAsync<JsonElement>(ct);
-            using var input = JsonDocument.Parse(payload.GetProperty("messages")[1].GetProperty("content").GetString()!);
-            Check(input.RootElement.GetProperty("maxOutfits").GetInt32() == expected, "Prompt exceeded remaining session capacity");
-            return Samples.GroqContent(new
-            {
-                outfits = new[]
-                {
-                    new { itemIds = new[] { "a31", "q1", "g1" }, explanation = "Bộ mới 1." },
-                    new { itemIds = new[] { "a32", "q1", "g1" }, explanation = "Bộ mới 2." },
-                    new { itemIds = new[] { "a33", "q1", "g1" }, explanation = "Bộ mới 3." }
-                }
-            });
-        };
-        using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.OutfitWithHistory(seen));
-        Check(response.StatusCode == HttpStatusCode.OK, $"Unexpected limit response: {await response.Content.ReadAsStringAsync()}");
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Check(body.GetProperty("status").GetString() == (seen == 30 ? "session_limit_reached" : "ok"), "Wrong session status");
-        Check(body.GetProperty("outfits").GetArrayLength() == expected, "Session exceeded 30 distinct outfits");
-        Check(calls == (seen == 30 ? 0 : 1), "Wrong provider call count near the session limit");
-    }
-    ));
-}
-
-tests.Add(("suggestion rejects an excluded outfit with an invented item before calling Groq", async () =>
+tests.Add(("suggestion rejects an excluded outfit with an invented item before calling providers", async () =>
 {
     using var app = new ApiFactory();
     var calls = 0;
@@ -145,7 +99,7 @@ tests.Add(("suggestion rejects an excluded outfit with an invented item before c
     using var client = app.CreateClient();
     using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
     Check(response.StatusCode == HttpStatusCode.BadRequest, "Invented history ID was accepted");
-    Check(calls == 0, "Invalid history reached Groq");
+    Check(calls == 0, "Invalid history reached provider");
 }
 ));
 
@@ -157,12 +111,8 @@ foreach (var (name, json) in new[]
     ("null selection", "[null]"),
     ("string selection", "[\"a1\"]"),
     ("empty selection", "[[]]"),
-    ("single ID", "[[\"g1\"]]"),
-    ("optional ID", "[[\"a1\",\"q1\",\"g1\",\"c1\"]]"),
-    ("accessory instead of shoes", "[[\"d1\",\"p1\"]]"),
+    ("accessory in exclusion", "[[\"d1\",\"p1\"]]"),
     ("unknown ID category", "[[\"u1\",\"g1\"]]"),
-    ("missing bottom", "[[\"a1\",\"g1\"]]"),
-    ("two tops", "[[\"a1\",\"a2\",\"g1\"]]"),
     ("duplicate ID", "[[\"a1\",\"a1\",\"g1\"]]"),
     ("duplicate set", "[[\"a1\",\"q1\",\"g1\"],[\"g1\",\"a1\",\"q1\"]]"),
     ("wrong case ID", "[[\"A1\",\"q1\",\"g1\"]]"),
@@ -184,47 +134,12 @@ foreach (var (name, json) in new[]
         using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
         Check(response.StatusCode == HttpStatusCode.BadRequest, $"Expected 400: {await response.Content.ReadAsStringAsync()}");
         Check(response.Content.Headers.ContentType?.MediaType == "application/problem+json", "Expected validation ProblemDetails");
-        Check(calls == 0, "Invalid exclusion input reached Groq");
+        Check(calls == 0, "Invalid exclusion input reached provider");
     }
     ));
 }
 
-foreach (var (name, json, expected) in new[]
-{
-    ("empty provider list", """{"outfits":[]}""", HttpStatusCode.OK),
-    ("old outfit with a malformed entry", """{"outfits":[42,{"itemIds":["a1","q1","g1"],"explanation":"Bộ cũ."}]}""", HttpStatusCode.OK),
-    ("old outfit with accessory", """{"outfits":[{"itemIds":["g1","q1","a1","p1"],"explanation":"Bộ cũ thêm túi."}]}""", HttpStatusCode.OK),
-    ("all invalid outfits", """{"outfits":[{"itemIds":["invented","q1","g1"],"explanation":"Sai mã."},42]}""", HttpStatusCode.BadGateway),
-    ("empty object outfit", """{"outfits":[{}]}""", HttpStatusCode.BadGateway),
-    ("missing provider list", "{}", HttpStatusCode.BadGateway),
-    ("null provider list", """{"outfits":null}""", HttpStatusCode.BadGateway),
-    ("wrong provider list type", """{"outfits":{}}""", HttpStatusCode.BadGateway),
-    ("null provider root", "null", HttpStatusCode.BadGateway)
-})
-{
-    tests.Add(($"suggestion distinguishes empty results from bad output with history: {name}", async () =>
-    {
-        using var app = new ApiFactory();
-        var calls = 0;
-        app.Reply = (_, _) => { calls++; return Task.FromResult(Samples.GroqContent(JsonNode.Parse(json))); };
-        var request = Samples.OutfitWithOptions();
-        request["excludedOutfits"] = JsonSerializer.SerializeToNode(new[] { new[] { "a1", "q1", "g1" } });
-        using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-        Check(response.StatusCode == expected, $"Wrong result classification: {await response.Content.ReadAsStringAsync()}");
-        if (expected == HttpStatusCode.OK)
-        {
-            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-            Check(body.GetProperty("status").GetString() == "no_new_outfits" && body.GetProperty("outfits").GetArrayLength() == 0,
-                "Empty alternative result was not explicit");
-        }
-        else Check(response.Content.Headers.ContentType?.MediaType == "application/problem+json", "Bad output did not remain an error");
-        Check(calls == 1, "Empty or bad results caused a retry");
-    }
-    ));
-}
-
-foreach (var ids in new[] { new[] { "d1", "g1" }, new[] { "a1", "s1", "g1" } })
+foreach (var ids in new[] { new[] { "d1" }, new[] { "d1", "g1" }, new[] { "a1", "s1", "g1" } })
 {
     tests.Add(($"suggestion accepts valid exclusion groups: {string.Join(',', ids)}", async () =>
     {
@@ -235,28 +150,10 @@ foreach (var ids in new[] { new[] { "d1", "g1" }, new[] { "a1", "s1", "g1" } })
         using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
         Check(response.StatusCode == HttpStatusCode.OK, "Valid dress or skirt history was rejected");
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Check(body.GetProperty("status").GetString() == "ok" && body.GetProperty("outfits").GetArrayLength() == 1,
-            "A different main selection was excluded");
+        Check(body.GetProperty("status").GetString() == "ok" && body.GetProperty("outfits").GetArrayLength() == 1, "Expected 1 outfit");
     }
     ));
 }
-
-tests.Add(("suggestion permits another manual request after no new outfits", async () =>
-{
-    using var app = new ApiFactory();
-    var calls = 0;
-    app.Reply = (_, _) => Task.FromResult(++calls == 1 ? Samples.GroqContent(new { outfits = Array.Empty<object>() }) : Samples.GroqResult(["a2", "q1", "g1"]));
-    var request = Samples.OutfitWithOptions();
-    request["excludedOutfits"] = JsonSerializer.SerializeToNode(new[] { new[] { "a1", "q1", "g1" } });
-    using var client = app.CreateClient();
-    using var first = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(first.IsSuccessStatusCode && calls == 1, "First empty result retried or failed");
-    Check((await first.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString() == "no_new_outfits", "Expected no new outfits first");
-    using var second = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(second.IsSuccessStatusCode && calls == 2, "Manual retry was blocked or automatically repeated");
-    Check((await second.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString() == "ok", "Manual retry could not return a new outfit");
-}
-));
 
 tests.Add(("suggestion accepts an explicit empty history for a new request", async () =>
 {
@@ -273,43 +170,12 @@ tests.Add(("suggestion accepts an explicit empty history for a new request", asy
 tests.Add(("suggestion validates history before returning session limit", async () =>
 {
     using var app = new ApiFactory { GroqKey = "", GeminiKey = "" };
-    app.Reply = (_, _) => throw new Exception("Invalid capped request reached Groq");
+    app.Reply = (_, _) => throw new Exception("Invalid capped request reached provider");
     var request = Samples.OutfitWithHistory(30);
     request["excludedOutfits"]![29]![0] = "invented";
     using var client = app.CreateClient();
     using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
     Check(response.StatusCode == HttpStatusCode.BadRequest, "Invalid history was accepted as a completed session");
-}
-));
-
-tests.Add(("suggestion excludes all returned outfits across rounds and allows a fresh session", async () =>
-{
-    using var app = new ApiFactory();
-    var calls = 0;
-    app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-    {
-        outfits = (++calls == 2 ? new[] { "a1", "a2", "a3", "a4", "a5", "a6" } : new[] { "a1", "a2", "a3" })
-            .Select(id => new { itemIds = new[] { id, "q1", "g1" }, explanation = $"Bộ {id}." }).ToArray()
-    }));
-    var request = Samples.OutfitWithHistory(0);
-    using var client = app.CreateClient();
-    using var first = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(first.IsSuccessStatusCode, "First request failed");
-    var firstBody = await first.Content.ReadFromJsonAsync<JsonElement>();
-    var history = firstBody.GetProperty("outfits").EnumerateArray().Select(outfit =>
-        outfit.GetProperty("itemIds").EnumerateArray().Select(id => id.GetString()!).ToArray()).ToArray();
-    Check(history.Length == 3 && history[0][0] == "a1", "Expected initial three outfits");
-    request["excludedOutfits"] = JsonSerializer.SerializeToNode(history);
-    using var second = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(second.IsSuccessStatusCode, "Second request failed");
-    var secondBody = await second.Content.ReadFromJsonAsync<JsonElement>();
-    Check(secondBody.GetProperty("outfits").EnumerateArray().Select(outfit => outfit.GetProperty("itemIds")[0].GetString())
-        .SequenceEqual(new[] { "a4", "a5", "a6" }), "Prior results consumed the new-result limit or were repeated");
-    request["excludedOutfits"] = new JsonArray();
-    using var fresh = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(fresh.IsSuccessStatusCode && calls == 3, "Fresh session failed or requests retried");
-    var freshBody = await fresh.Content.ReadFromJsonAsync<JsonElement>();
-    Check(freshBody.GetProperty("outfits")[0].GetProperty("itemIds")[0].GetString() == "a1", "Server retained history after the client reset");
 }
 ));
 
@@ -351,259 +217,58 @@ foreach (var (failure, expected, expectedCalls) in new[]
     ));
 }
 
-tests.Add(("suggestion keeps valid outfits when another outfit is invalid", async () =>
+tests.Add(("suggestion returns up to 3 outfits with batched 1-shot explanations", async () =>
 {
     using var app = new ApiFactory();
-    var calls = 0;
-    app.Reply = (_, _) =>
+    var explainCalls = 0;
+    app.Reply = async (req, ct) =>
     {
-        calls++;
-        return Task.FromResult(Samples.GroqContent(new
+        if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+            return Samples.FashionAiRecommendJson("single_top3", singleOutfits: [["a1", "q1", "g1"], ["a2", "q1", "g1"], ["a3", "q1", "g1"]]);
+        if (req.RequestUri.Host == "api.groq.com")
         {
-            outfits = new[]
-            {
-                new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ thứ nhất." },
-                new { itemIds = new[] { "invented", "q1", "g1" }, explanation = "Bộ không hợp lệ." },
-                new { itemIds = new[] { "a2", "q1", "g1" }, explanation = "Bộ thứ hai." }
-            }
-        }));
-    };
-    var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-    ((JsonArray)request["items"]!).Add(JsonSerializer.SerializeToNode(new { itemId = "a2", name = "Áo xanh", category = "top" }));
-    using var client = app.CreateClient();
-    using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(response.StatusCode == HttpStatusCode.OK, "A bad outfit discarded the valid outfits");
-    var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-    Check(outfits.GetArrayLength() == 2, "Expected the two valid outfits");
-    Check(outfits[0].GetProperty("explanation").GetString() == "Bộ thứ nhất." &&
-        outfits[1].GetProperty("explanation").GetString() == "Bộ thứ hai.", "Provider order or explanations changed");
-    Check(calls == 1, "Incomplete results caused another provider call");
-}
-));
-
-tests.Add(("suggestion keeps a valid outfit beside malformed entries", async () =>
-{
-    using var app = new ApiFactory();
-    app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-    {
-        outfits = new object?[]
-        {
-            null,
-            "not an outfit",
-            new { itemIds = "not an array", explanation = "Sai kiểu." },
-            new { itemIds = new[] { "a1", "q1", "g1" }, explanation = 42 },
-            new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ hợp lệ." }
+            var raw = await req.Content!.ReadAsStringAsync(ct);
+            if (raw.Contains("fashion_outfit_explanations", StringComparison.Ordinal))
+                explainCalls++;
+            return await Samples.DefaultPipelineReply(
+                new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") },
+                ct);
         }
-    }));
-    using var client = app.CreateClient();
-    using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
-    Check(response.StatusCode == HttpStatusCode.OK, "A malformed entry discarded the valid outfit");
-    var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-    Check(outfits.GetArrayLength() == 1 && outfits[0].GetProperty("explanation").GetString() == "Bộ hợp lệ.", "Malformed entries were retained");
-}
-));
-
-tests.Add(("suggestion deduplicates main items regardless of order or optional items", async () =>
-{
-    using var app = new ApiFactory();
-    var calls = 0;
-    app.Reply = (_, _) =>
-    {
-        calls++;
-        return Task.FromResult(Samples.GroqContent(new
-        {
-            outfits = new[]
-            {
-                new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Giữ bộ đầu tiên." },
-                new { itemIds = new[] { "g1", "a1", "q1" }, explanation = "Chỉ đảo thứ tự." },
-                new { itemIds = new[] { "a1", "q1", "g1", "c1" }, explanation = "Chỉ thêm áo khoác." },
-                new { itemIds = new[] { "a1", "q1", "g1", "p1" }, explanation = "Chỉ thêm phụ kiện." },
-                new { itemIds = new[] { "a2", "q1", "g1", "p1" }, explanation = "Đổi áo chính." }
-            }
-        }));
+        return await Samples.DefaultPipelineReply(req, ct);
     };
     var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
     var items = (JsonArray)request["items"]!;
-    items.Add(JsonSerializer.SerializeToNode(new { itemId = "a2", name = "Áo xanh", category = "top" }));
-    items.Add(JsonSerializer.SerializeToNode(new { itemId = "c1", name = "Áo khoác", category = "outerwear" }));
-    items.Add(JsonSerializer.SerializeToNode(new { itemId = "p1", name = "Túi", category = "accessory" }));
+    foreach (var id in new[] { "a2", "a3" })
+        items.Add(JsonSerializer.SerializeToNode(new { itemId = id, name = "Áo khác", category = "top" }));
     using var client = app.CreateClient();
     using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-    Check(response.StatusCode == HttpStatusCode.OK, "Valid alternatives were rejected");
+    Check(response.StatusCode == HttpStatusCode.OK, "3 outfits failed");
     var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-    Check(outfits.GetArrayLength() == 2, "Outfits differing only by order or optional items were counted separately");
-    Check(outfits[0].GetProperty("explanation").GetString() == "Giữ bộ đầu tiên." &&
-        outfits[1].GetProperty("explanation").GetString() == "Đổi áo chính.", "Did not preserve the first valid choice of each main outfit");
-    Check(calls == 1, "Duplicate results caused a retry");
+    Check(outfits.GetArrayLength() == 3, "Expected 3 outfits");
+    Check(explainCalls == 1, $"Expected 1 batched explanation call, got {explainCalls}");
 }
 ));
 
-foreach (var (returnedCount, expectedCount) in new[] { (2, 2), (3, 3), (4, 3) })
-{
-    tests.Add(($"suggestion returns {expectedCount} outfits from {returnedCount} valid alternatives", async () =>
-    {
-        using var app = new ApiFactory();
-        var calls = 0;
-        app.Reply = (_, _) =>
-        {
-            calls++;
-            return Task.FromResult(Samples.GroqContent(new
-            {
-                outfits = Enumerable.Range(1, returnedCount).Select(index => new
-                {
-                    itemIds = new[] { $"a{index}", "q1", "g1" },
-                    explanation = $"Bộ {index}."
-                }).ToArray()
-            }));
-        };
-        var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-        var items = (JsonArray)request["items"]!;
-        foreach (var id in new[] { "a2", "a3", "a4" })
-            items.Add(JsonSerializer.SerializeToNode(new { itemId = id, name = "Áo khác", category = "top" }));
-        using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-        Check(response.StatusCode == HttpStatusCode.OK, "Valid alternatives were rejected");
-        var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-        Check(outfits.GetArrayLength() == expectedCount, "Wrong number of returned outfits");
-        var expectedIds = new[] { "a1", "a2", "a3" }.Take(expectedCount);
-        Check(outfits.EnumerateArray().Select(outfit => outfit.GetProperty("itemIds")[0].GetString()).SequenceEqual(expectedIds), "Did not preserve the first available alternatives");
-        Check(calls == 1, "Alternatives were requested in separate provider calls");
-    }
-    ));
-}
-
-foreach (var (name, json) in new[]
-{
-    ("missing IDs", """{"explanation":"Sai."}"""),
-    ("null IDs", """{"itemIds":null,"explanation":"Sai."}"""),
-    ("null ID", """{"itemIds":["a1",null,"g1"],"explanation":"Sai."}"""),
-    ("empty ID", """{"itemIds":["","q1","g1"],"explanation":"Sai."}"""),
-    ("numeric ID", """{"itemIds":[42,"q1","g1"],"explanation":"Sai."}"""),
-    ("missing explanation", """{"itemIds":["a1","q1","g1"]}"""),
-    ("blank explanation", """{"itemIds":["a1","q1","g1"],"explanation":"   "}"""),
-    ("duplicate ID", """{"itemIds":["a1","a1","g1"],"explanation":"Sai."}"""),
-    ("missing bottom", """{"itemIds":["a1","g1"],"explanation":"Sai."}"""),
-    ("unknown item", """{"itemIds":["a1","q1","g1","u1"],"explanation":"Sai."}"""),
-    ("two tops", """{"itemIds":["a1","a2","q1","g1"],"explanation":"Sai."}"""),
-    ("dress with separates", """{"itemIds":["a1","q1","d1","g1"],"explanation":"Sai."}"""),
-    ("two outerwear", """{"itemIds":["a1","q1","g1","c1","c2"],"explanation":"Sai."}"""),
-    ("three accessories", """{"itemIds":["a1","q1","g1","p1","p2","p3"],"explanation":"Sai."}"""),
-    ("too many items", """{"itemIds":["a1","q1","g1","c1","p1","p2","p3"],"explanation":"Sai."}"""),
-    ("too few items", """{"itemIds":["g1"],"explanation":"Sai."}"""),
-    ("long explanation", JsonSerializer.Serialize(new { itemIds = new[] { "a1", "q1", "g1" }, explanation = new string('x', 1001) }))
-})
-{
-    tests.Add(($"suggestion skips invalid entry and keeps the next valid outfit: {name}", async () =>
-    {
-        using var app = new ApiFactory();
-        app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-        {
-            outfits = new[]
-            {
-                JsonNode.Parse(json),
-                JsonSerializer.SerializeToNode(new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ đúng." })
-            }
-        }));
-        using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.OutfitWithOptions());
-        Check(response.StatusCode == HttpStatusCode.OK, "A bad entry discarded the valid outfit");
-        var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-        Check(outfits.GetArrayLength() == 1 && outfits[0].GetProperty("explanation").GetString() == "Bộ đúng.", "Invalid entry survived validation or suppressed the next outfit");
-    }
-    ));
-}
-
-foreach (var (name, json) in new[]
-{
-    ("missing list", "{}"),
-    ("empty list", """{"outfits":[]}"""),
-    ("null list", """{"outfits":null}"""),
-    ("object list", """{"outfits":{}}"""),
-    ("null root", "null"),
-    ("array root", "[]"),
-    ("all malformed", """{"outfits":[null,42,{},"bad"]}""")
-})
-{
-    tests.Add(($"suggestion reports invalid result without retry: {name}", async () =>
-    {
-        using var app = new ApiFactory();
-        var calls = 0;
-        app.Reply = (_, _) => { calls++; return Task.FromResult(Samples.GroqContent(JsonNode.Parse(json))); };
-        using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
-        Check(response.StatusCode == HttpStatusCode.BadGateway, "Invalid result did not return 502");
-        Check(response.Content.Headers.ContentType?.MediaType == "application/problem+json", "Expected safe ProblemDetails");
-        Check(calls == 1, "Invalid result was automatically retried");
-    }
-    ));
-}
-
-foreach (var ids in new[] { new[] { "a1", "q2", "g1" }, new[] { "a1", "s1", "g1" }, new[] { "a1", "q1", "g2" }, new[] { "d1", "g1" } })
-{
-    tests.Add(($"suggestion retains a different main selection: {string.Join(',', ids)}", async () =>
-    {
-        using var app = new ApiFactory();
-        app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-        {
-            outfits = new[]
-            {
-                new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ đầu." },
-                new { itemIds = ids, explanation = "Bộ khác món chính." }
-            }
-        }));
-        using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.OutfitWithOptions());
-        Check(response.StatusCode == HttpStatusCode.OK, "Valid main selection was rejected");
-        var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-        Check(outfits.GetArrayLength() == 2 && outfits[1].GetProperty("itemIds").EnumerateArray().Select(id => id.GetString()).SequenceEqual(ids), "Different main outfit was treated as duplicate");
-    }
-    ));
-}
-
-tests.Add(("suggestion supports optional item limits in both outfit structures", async () =>
+tests.Add(("suggestion filters unknown and accessory items out before sending wardrobe to Python AI", async () =>
 {
     using var app = new ApiFactory();
-    app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+    JsonElement? capturedPython = null;
+    app.Reply = async (req, ct) =>
     {
-        outfits = new[]
+        if (req.RequestUri!.AbsolutePath == "/ai/recommend")
         {
-            new { itemIds = new[] { "a1", "q1", "g1", "c1", "p1", "p2" }, explanation = "Bộ áo quần." },
-            new { itemIds = new[] { "d1", "g1", "c1", "p1", "p2" }, explanation = "Bộ váy liền." }
+            var raw = await req.Content!.ReadAsStringAsync(ct);
+            capturedPython = JsonDocument.Parse(raw).RootElement;
+            return Samples.FashionAiRecommendJson("single_top3");
         }
-    }));
-    using var client = app.CreateClient();
-    using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.OutfitWithOptions());
-    Check(response.IsSuccessStatusCode, "Valid optional items were rejected");
-    var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
-    Check(outfits.GetArrayLength() == 2 && outfits[0].GetProperty("itemIds").GetArrayLength() == 6 &&
-        outfits[1].GetProperty("itemIds").GetArrayLength() == 5, "Optional items were lost");
-}
-));
-
-tests.Add(("suggestion requests a structured list using only known item IDs", async () =>
-{
-    using var app = new ApiFactory();
-    app.Reply = async (request, ct) =>
-    {
-        var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
-        var format = body.GetProperty("response_format");
-        Check(format.GetProperty("type").GetString() == "json_schema", "Expected JSON schema request");
-        var definition = format.GetProperty("json_schema");
-        Check(definition.GetProperty("strict").GetBoolean(), "Strict output was disabled");
-        var schema = definition.GetProperty("schema");
-        Check(!schema.GetProperty("additionalProperties").GetBoolean(), "Root schema permits extra properties");
-        var list = schema.GetProperty("properties").GetProperty("outfits");
-        Check(list.GetProperty("type").GetString() == "array", "Provider schema still requests one outfit");
-        var outfit = list.GetProperty("items");
-        Check(!outfit.GetProperty("additionalProperties").GetBoolean(), "Outfit schema permits extra properties");
-        var ids = outfit.GetProperty("properties").GetProperty("itemIds").GetProperty("items").GetProperty("enum")
-            .EnumerateArray().Select(id => id.GetString()).ToArray();
-        Check(ids.Contains("a1") && ids.Contains("d1") && !ids.Contains("u1"), "Unknown or missing IDs in provider allowlist");
-        return Samples.GroqResult(["a1", "q1", "g1"]);
+        return await Samples.DefaultPipelineReply(req, ct);
     };
     using var client = app.CreateClient();
     using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.OutfitWithOptions());
-    Check(response.IsSuccessStatusCode, "Provider request schema check failed");
+    Check(response.IsSuccessStatusCode, "Suggest with options failed");
+    var sentIds = capturedPython!.Value.GetProperty("wardrobe").EnumerateArray().Select(x => x.GetProperty("id").GetString()).ToArray();
+    Check(sentIds.Contains("a1") && sentIds.Contains("d1") && !sentIds.Contains("u1") && !sentIds.Contains("p1"),
+        "Unknown or accessory items were sent to Python AI");
 }
 ));
 
@@ -633,21 +298,14 @@ foreach (var invalid in new[] { "occasion", "duplicate", "null-item", "unknown-c
 
 foreach (var bottomCategory in new[] { "pants", "skirt" })
 {
-    tests.Add(($"suggestion accepts two tops and one {bottomCategory} without shoes and excludes seen pairs", async () =>
+    tests.Add(($"suggestion accepts two tops and one {bottomCategory} without shoes", async () =>
     {
         using var app = new ApiFactory();
-        var calls = 0;
-        app.Reply = (_, _) =>
+        app.Reply = async (req, ct) =>
         {
-            calls++;
-            return Task.FromResult(Samples.GroqContent(new
-            {
-                outfits = new[]
-                {
-                    new { itemIds = new[] { "a1", "q1" }, explanation = "Bộ này kết hợp các màu trắng, đen." },
-                    new { itemIds = new[] { "a2", "q1" }, explanation = "Bộ này kết hợp các màu xanh dương, đen." }
-                }
-            }));
+            if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+                return Samples.FashionAiRecommendJson("single_top3", singleOutfits: [["a1", "q1"], ["a2", "q1"]]);
+            return await Samples.DefaultPipelineReply(req, ct);
         };
         var request = JsonSerializer.SerializeToNode(new
         {
@@ -664,24 +322,13 @@ foreach (var bottomCategory in new[] { "pants", "skirt" })
         Check(response.StatusCode == HttpStatusCode.OK, $"Shirt and bottom were rejected: {await response.Content.ReadAsStringAsync()}");
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Check(body.GetProperty("outfits").GetArrayLength() == 2, "Expected both available shirt-bottom pairs");
-        request["excludedOutfits"] = JsonSerializer.SerializeToNode(new[] { new[] { "a1", "q1" } });
-        using var more = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-        Check(more.StatusCode == HttpStatusCode.OK, "History without shoes was rejected");
-        var next = await more.Content.ReadFromJsonAsync<JsonElement>();
-        Check(next.GetProperty("outfits").GetArrayLength() == 1 &&
-            next.GetProperty("outfits")[0].GetProperty("itemIds")[0].GetString() == "a2", "Seen shirt-bottom pair was not excluded");
-        request["excludedOutfits"] = JsonSerializer.SerializeToNode(new[] { new[] { "a1", "q1" }, new[] { "a2", "q1" } });
-        using var exhausted = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-        var last = await exhausted.Content.ReadFromJsonAsync<JsonElement>();
-        Check(exhausted.StatusCode == HttpStatusCode.OK && last.GetProperty("status").GetString() == "no_new_outfits", "Expected no new pairs");
-        Check(calls == 3, "Shoe-free requests retried automatically");
     }));
 }
 
-tests.Add(("suggestion reports missing groups without contacting Groq", async () =>
+tests.Add(("suggestion reports missing groups without contacting providers", async () =>
 {
     using var app = new ApiFactory();
-    app.Reply = (_, _) => throw new Exception("Incomplete wardrobe reached Groq");
+    app.Reply = (_, _) => throw new Exception("Incomplete wardrobe reached provider");
     using var client = app.CreateClient();
     var body = JsonSerializer.SerializeToNode(Samples.Outfit())!;
     ((JsonArray)body["items"]!).RemoveAt(1);
@@ -690,25 +337,15 @@ tests.Add(("suggestion reports missing groups without contacting Groq", async ()
 }
 ));
 
-foreach (var ids in new[] { new[] { "a1", "a1", "g1" }, new[] { "a1", "g1" }, new[] { "a1", "q1", "g1", "u1" } })
-{
-    tests.Add(($"suggestion rejects invalid selection: {string.Join(',', ids)}", async () =>
-    {
-        using var app = new ApiFactory();
-        app.Reply = (_, _) => Task.FromResult(Samples.GroqResult(ids));
-        using var client = app.CreateClient();
-        var body = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-        ((JsonArray)body["items"]!).Add(JsonSerializer.SerializeToNode(new { itemId = "u1", name = "Chưa rõ", category = "unknown" }));
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", body);
-        Check(response.StatusCode == HttpStatusCode.BadGateway, "Invalid group combination was accepted");
-    }
-    ));
-}
-
 tests.Add(("suggestion supports dress plus shoes using Flutter catalog values", async () =>
 {
     using var app = new ApiFactory();
-    app.Reply = (_, _) => Task.FromResult(Samples.GroqResult(["d1", "g1"]));
+    app.Reply = async (req, ct) =>
+    {
+        if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+            return Samples.FashionAiRecommendJson("single_top3", singleOutfits: [["d1", "g1"]]);
+        return await Samples.DefaultPipelineReply(req, ct);
+    };
     using var client = app.CreateClient();
     using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", new
     {
@@ -902,7 +539,6 @@ foreach (var phase in new[] { "queue", "download" })
 }
 
 RecognitionChecks.Add(tests);
-PreferenceChecks.Add(tests);
 PlatformChecks.Add(tests);
 M1bChecks.Add(tests);
 M2aChecks.Add(tests);
@@ -911,6 +547,7 @@ OutfitTryOnChecks.Add(tests);
 LlmFallbackChecks.Add(tests);
 AdminChecks.Add(tests);
 StylistAgentChecks.Add(tests);
+FashionAiIntegrationChecks.Add(tests);
 var selected = tests.Where(t => args.Length == 0 || t.Name.Contains(args[0], StringComparison.OrdinalIgnoreCase)).ToList();
 if (selected.Count == 0) throw new Exception("No tests matched");
 var failures = 0;
@@ -940,6 +577,235 @@ internal static class Samples
     {
         Content = JsonContent.Create(new { choices = new[] { new { finish_reason = "stop", message = new { content = JsonSerializer.Serialize(content) } } } })
     };
+
+    public static HttpResponseMessage FashionAiEmbedJson(string itemId = "item-1") => new(HttpStatusCode.OK)
+    {
+        Content = JsonContent.Create(new
+        {
+            itemId,
+            embeddingInt8Base64 = Convert.ToBase64String(new byte[768]),
+            scale = 0.0125,
+            dim = 768,
+            modelVersion = "marqo-fashionsiglip-75-25-int8-v1",
+            embedMode = "image_text_75_25"
+        })
+    };
+
+    public static HttpResponseMessage FashionAiRecommendJson(
+        string mode = "single_top3",
+        string status = "ok",
+        string[][]? singleOutfits = null,
+        (int Index, string DayLabel, string Occasion, string[] ItemIds)[]? days = null,
+        string? notice = null,
+        object[]? missingItemsCIR = null)
+    {
+        var outfits = mode == "single_top3"
+            ? (singleOutfits ?? [["a1", "q1", "g1"]]).Select(ids => new
+            {
+                itemIds = ids,
+                itemNames = ids,
+                scores = new { cp = 0.9, siglip = 0.86, weather = 0.88, memory = 0.8, penalty = 0.0, total = 0.87 }
+            }).ToArray()
+            : [];
+
+        var weekly = mode == "weekly_no_repeat"
+            ? (days ?? [(0, "2026-12-14", "work", ["a1", "q1", "g1"])]).Select(d => new
+            {
+                dayIndex = d.Index,
+                dayLabel = d.DayLabel,
+                occasion = d.Occasion,
+                weather = new { tempMinC = 24.0, tempMaxC = 31.0, rainProb = 10, uvMax = 6.0 },
+                outfit = new
+                {
+                    itemIds = d.ItemIds,
+                    itemNames = d.ItemIds,
+                    scores = new { cp = 0.9, siglip = 0.86, weather = 0.88, memory = 0.8, penalty = 0.0, total = 0.87 }
+                }
+            }).ToArray()
+            : [];
+
+        object? travel = mode == "travel_capsule"
+            ? new
+            {
+                capsuleItemIds = (days ?? [(0, "2026-12-14", "casual", ["a1", "q1", "g1"])]).SelectMany(d => d.ItemIds).Distinct().ToArray(),
+                capsuleItemNames = (days ?? [(0, "2026-12-14", "casual", ["a1", "q1", "g1"])]).SelectMany(d => d.ItemIds).Distinct().ToArray(),
+                totalWearSlots = (days ?? [(0, "2026-12-14", "casual", ["a1", "q1", "g1"])]).Sum(d => d.ItemIds.Length),
+                savedItemsCount = 2,
+                days = (days ?? [(0, "2026-12-14", "casual", ["a1", "q1", "g1"])]).Select(d => new
+                {
+                    dayIndex = d.Index,
+                    dayLabel = d.DayLabel,
+                    occasion = d.Occasion,
+                    weather = new { tempMinC = 22.0, tempMaxC = 28.0, rainProb = 20, uvMax = 5.0 },
+                    outfit = new
+                    {
+                        itemIds = d.ItemIds,
+                        itemNames = d.ItemIds,
+                        scores = new { cp = 0.9, siglip = 0.86, weather = 0.88, memory = 0.8, penalty = 0.0, total = 0.87 }
+                    }
+                }).ToArray()
+            }
+            : null;
+
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new
+            {
+                status,
+                notice,
+                softRelaxNote = (string?)null,
+                conflictNotes = Array.Empty<string>(),
+                mode,
+                outfits,
+                weekly,
+                travel,
+                missingItemsCIR = missingItemsCIR ?? []
+            })
+        };
+    }
+
+    public static async Task<HttpResponseMessage> DefaultPipelineReply(HttpRequestMessage request, CancellationToken ct)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (path == "/ai/embed-garment")
+            return FashionAiEmbedJson();
+
+        if (path == "/ai/recommend")
+        {
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            var mode = body.GetProperty("planningGoal").GetProperty("mode").GetString() ?? "single_top3";
+            var daysProp = body.GetProperty("days");
+            if (mode == "single_top3")
+                return FashionAiRecommendJson("single_top3");
+
+            var daySpecs = Enumerable.Range(0, daysProp.GetArrayLength()).Select(i =>
+                (i, daysProp[i].GetProperty("dayLabel").GetString() ?? $"Day {i + 1}",
+                    daysProp[i].GetProperty("occasion").GetString() ?? "casual",
+                    new[] { "a1", "q1", "g1" })).ToArray();
+            return FashionAiRecommendJson(mode, days: daySpecs);
+        }
+
+        if (request.RequestUri.Host == "api.groq.com")
+        {
+            var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            var schemaName = payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("name").GetString();
+            var userMsg = payload.GetProperty("messages")[1].GetProperty("content").GetString()!;
+            using var userDoc = JsonDocument.Parse(userMsg);
+
+            if (schemaName == "fashion_intent_parse")
+            {
+                var dayCount = userDoc.RootElement.GetProperty("days").GetArrayLength();
+                return GroqContent(new
+                {
+                    understood = new[] { "Đi học", "Gọn gàng" },
+                    days = Enumerable.Range(0, dayCount).Select(_ => new
+                    {
+                        hardRules = Array.Empty<object>(),
+                        dressCodeColors = Array.Empty<string>(),
+                        dressCodeName = (string?)null,
+                        softPreferences = Array.Empty<object>(),
+                        styleQueryEn = "clean balanced everyday outfit",
+                        genderPreference = "any"
+                    }).ToArray()
+                });
+            }
+
+            if (schemaName == "fashion_outfit_explanations")
+            {
+                var outfitCount = userDoc.RootElement.GetProperty("outfits").GetArrayLength();
+                return GroqContent(new
+                {
+                    items = Enumerable.Range(0, outfitCount).Select(_ => new
+                    {
+                        explanation = "Áo trắng phối cùng quần đen và giày trắng tạo tổng thể gọn gàng.",
+                        styleBadges = new[] { "Tông trung tính", "Gọn gàng" }
+                    }).ToArray()
+                });
+            }
+
+            if (schemaName == "garment_embed_metadata")
+            {
+                return GroqContent(new
+                {
+                    enLabel = "unisex white regular cotton shirt casual",
+                    lifeTags = new[] { "unisex", "breathable_hot" }
+                });
+            }
+        }
+
+        if (request.RequestUri.Host == "generativelanguage.googleapis.com")
+        {
+            var rawBody = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            var parts = rawBody.GetProperty("contents")[0].GetProperty("parts");
+            var userText = parts[parts.GetArrayLength() - 1].GetProperty("text").GetString() ?? "";
+            var reqFields = rawBody.GetProperty("generationConfig").GetProperty("responseJsonSchema").GetProperty("required")
+                .EnumerateArray().Select(x => x.GetString()).ToHashSet(StringComparer.Ordinal);
+            var isExplain = reqFields.Contains("items");
+            var isEmbedMeta = reqFields.Contains("enLabel");
+
+            object contentObj;
+            if (isEmbedMeta)
+            {
+                contentObj = new { enLabel = "unisex white regular cotton shirt casual", lifeTags = new[] { "unisex", "breathable_hot" } };
+            }
+            else if (isExplain)
+            {
+                var count = 1;
+                try
+                {
+                    using var doc = JsonDocument.Parse(userText);
+                    if (doc.RootElement.TryGetProperty("outfits", out var arr))
+                        count = arr.GetArrayLength();
+                }
+                catch { }
+                contentObj = new
+                {
+                    items = Enumerable.Range(0, count).Select(_ => new
+                    {
+                        explanation = "Áo trắng phối cùng quần đen và giày trắng gọn gàng.",
+                        styleBadges = new[] { "Tông trung tính" }
+                    }).ToArray()
+                };
+            }
+            else
+            {
+                var count = 1;
+                try
+                {
+                    using var doc = JsonDocument.Parse(userText);
+                    if (doc.RootElement.TryGetProperty("days", out var arr))
+                        count = arr.GetArrayLength();
+                }
+                catch { }
+                contentObj = new
+                {
+                    understood = new[] { "Đi học", "Gọn gàng" },
+                    days = Enumerable.Range(0, count).Select(_ => new
+                    {
+                        hardRules = Array.Empty<object>(),
+                        dressCodeColors = Array.Empty<string>(),
+                        dressCodeName = (string?)null,
+                        softPreferences = Array.Empty<object>(),
+                        styleQueryEn = "clean balanced everyday outfit",
+                        genderPreference = "any"
+                    }).ToArray()
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    candidates = new[]
+                    {
+                        new { finishReason = "STOP", content = new { parts = new[] { new { text = JsonSerializer.Serialize(contentObj) } } } }
+                    }
+                })
+            };
+        }
+
+        return GroqResult(["a1", "q1", "g1"]);
+    }
 
     public static MultipartFormDataContent TryOn(string category = "tops")
     {
@@ -1034,10 +900,10 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public string CloudinaryApiSecret { get; init; } = "";
     public string CloudinaryUploadPreset { get; init; } = "";
     public bool RequireAuth { get; init; } = false;
+    public string FashionAiBaseUrl { get; init; } = "http://127.0.0.1:8100";
+    public string FashionAiApiKey { get; init; } = "fake-fashion-ai-key";
     public string FirebaseProjectId { get; init; } = "closetmind-test";
     public SecurityKey? SigningKey { get; init; }
-    public string ConfirmationTokenSecret { get; init; } = "test-confirmation-token-secret-at-least-32-bytes!";
-    public int ConfirmationTokenTtlMinutes { get; init; } = 60;
     public int StandardRateLimit { get; init; } = 1000;
     public int TryOnRateLimit { get; init; } = 1000;
     public int AdminRateLimit { get; init; } = 1000;
@@ -1050,8 +916,7 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
     public string[] AdminAllowedUids { get; init; } = [];
     public string[] AllowedOrigins { get; init; } = [];
     public TimeProvider? Time { get; init; }
-    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Reply { get; set; } =
-        (_, _) => Task.FromResult(Samples.GroqResult(["a1", "q1", "g1"]));
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Reply { get; set; } = Samples.DefaultPipelineReply;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -1063,8 +928,9 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
             {
                 ["Auth:Enabled"] = RequireAuth.ToString(),
                 ["Auth:FirebaseProjectId"] = FirebaseProjectId,
-                ["ConfirmationToken:Secret"] = ConfirmationTokenSecret,
-                ["ConfirmationToken:TtlMinutes"] = ConfirmationTokenTtlMinutes.ToString(),
+                ["FashionAi:BaseUrl"] = FashionAiBaseUrl,
+                ["FashionAi:ApiKey"] = FashionAiApiKey,
+                ["FashionAi:TimeoutSeconds"] = TimeoutSeconds.ToString(),
                 ["RateLimit:StandardPerMinute"] = StandardRateLimit.ToString(),
                 ["RateLimit:TryOnPerMinute"] = TryOnRateLimit.ToString(),
                 ["RateLimit:AdminPerMinute"] = AdminRateLimit.ToString(),
@@ -1111,7 +977,10 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
             for (var i = 0; i < AdminAllowedUids.Length; i++)
                 settings[$"Admin:AllowedUids:{i}"] = AdminAllowedUids[i];
             if (!string.IsNullOrWhiteSpace(GroqModel))
+            {
                 settings["Groq:Model"] = GroqModel;
+                settings["Groq:FastModel"] = GroqModel;
+            }
             if (LlmProviderOrder is { Length: > 0 })
             {
                 for (var i = 0; i < LlmProviderOrder.Length; i++)
@@ -1164,6 +1033,7 @@ internal sealed class ApiFactory : WebApplicationFactory<ClosetMind.Api.Program>
             services.AddHttpClient("Recognition").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("OpenMeteo").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
             services.AddHttpClient("MetNo").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
+            services.AddHttpClient("FashionAi").ConfigurePrimaryHttpMessageHandler(() => new ProviderHandler(this));
         });
     }
 

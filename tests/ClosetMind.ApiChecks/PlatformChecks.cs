@@ -31,100 +31,7 @@ internal static class PlatformChecks
             }
         }));
 
-        tests.Add(("confirmation token survives across independent stateless instances with the same secret", async () =>
-        {
-            const string sharedSecret = "shared-cloud-run-hmac-secret-at-least-32-bytes!";
-            using var instanceA = new ApiFactory { ConfirmationTokenSecret = sharedSecret };
-            using var instanceB = new ApiFactory { ConfirmationTokenSecret = sharedSecret };
-            using var instanceC = new ApiFactory { ConfirmationTokenSecret = "different-cloud-run-hmac-secret-at-least-32-bytes!" };
-
-            var request = PreferenceRequest();
-            instanceA.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-            {
-                rules = new[] { new { mode = "exclude", category = "top", field = "colors", value = "brown" } },
-                softPreferences = "",
-                unresolved = Array.Empty<string>()
-            }));
-            using var clientA = instanceA.CreateClient();
-            using var analyze = await clientA.PostAsJsonAsync("/api/outfit-suggestions/preferences", request);
-            Expect(analyze.StatusCode == HttpStatusCode.OK, $"Analyze failed: {analyze.StatusCode}");
-            var token = (await analyze.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("confirmationToken").GetString();
-            Expect(!string.IsNullOrWhiteSpace(token) && token.StartsWith("v1."), "Expected versioned HMAC token");
-            request["confirmationToken"] = token;
-
-            instanceB.Reply = (_, _) => Task.FromResult(Samples.GroqResult(["a2", "q1"]));
-            using var clientB = instanceB.CreateClient();
-            using var accepted = await clientB.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(accepted.StatusCode == HttpStatusCode.OK, $"Same-secret instance rejected token: {accepted.StatusCode}");
-
-            instanceC.Reply = (_, _) => throw new Exception("Wrong-secret token reached provider");
-            using var clientC = instanceC.CreateClient();
-            using var rejected = await clientC.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(rejected.StatusCode == HttpStatusCode.Conflict, $"Different-secret instance accepted token: {rejected.StatusCode}");
-        }));
-
-        tests.Add(("confirmation token expires after configured TTL without calling provider", async () =>
-        {
-            var clock = new TestTimeProvider(new DateTimeOffset(2026, 11, 23, 10, 0, 0, TimeSpan.Zero));
-            using var app = new ApiFactory { Time = clock, ConfirmationTokenTtlMinutes = 30 };
-            var request = PreferenceRequest();
-            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-            {
-                rules = new[] { new { mode = "exclude", category = "top", field = "colors", value = "brown" } },
-                softPreferences = "",
-                unresolved = Array.Empty<string>()
-            }));
-            using var client = app.CreateClient();
-            using var analyze = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", request);
-            request["confirmationToken"] = (await analyze.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("confirmationToken").GetString();
-
-            clock.Advance(TimeSpan.FromMinutes(31));
-            app.Reply = (_, _) => throw new Exception("Expired token reached provider");
-            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(response.StatusCode == HttpStatusCode.Conflict, $"Expired token was accepted: {response.StatusCode}");
-        }));
-
-        tests.Add(("confirmation token is bound to authenticated uid and cannot be replayed by another user", async () =>
-        {
-            using var rsa = RSA.Create(2048);
-            var key = new RsaSecurityKey(rsa) { KeyId = "k1" };
-            using var app = new ApiFactory { RequireAuth = true, SigningKey = key };
-            var request = PreferenceRequest();
-            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-            {
-                rules = new[] { new { mode = "exclude", category = "top", field = "colors", value = "brown" } },
-                softPreferences = "",
-                unresolved = Array.Empty<string>()
-            }));
-
-            using var clientA = app.CreateClient();
-            clientA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "user-a"));
-            using var analyze = await clientA.PostAsJsonAsync("/api/outfit-suggestions/preferences", request);
-            Expect(analyze.StatusCode == HttpStatusCode.OK, $"Analyze for user-a failed: {analyze.StatusCode}");
-            request["confirmationToken"] = (await analyze.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("confirmationToken").GetString();
-
-            using var clientB = app.CreateClient();
-            clientB.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "user-b"));
-            app.Reply = (_, _) => throw new Exception("Cross-user token reached provider");
-            using var replayed = await clientB.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(replayed.StatusCode == HttpStatusCode.Conflict, $"Cross-user token was accepted: {replayed.StatusCode}");
-
-            app.Reply = (_, _) => Task.FromResult(Samples.GroqResult(["a2", "q1"]));
-            using var owner = await clientA.PostAsJsonAsync("/api/outfit-suggestions", request);
-            Expect(owner.StatusCode == HttpStatusCode.OK, $"Owner token failed: {owner.StatusCode}");
-        }));
-
-        tests.Add(("confirmation token reports 503 when signing secret is missing", async () =>
-        {
-            using var app = new ApiFactory { ConfirmationTokenSecret = "" };
-            using var client = app.CreateClient();
-            var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-            request["preferences"] = "";
-            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", request);
-            Expect(response.StatusCode == HttpStatusCode.ServiceUnavailable, $"Expected 503 for missing secret, got {response.StatusCode}");
-        }));
-
-        foreach (var endpoint in new[] { "/api/outfit-suggestions", "/api/outfit-suggestions/preferences", "/api/garment-recognition", "/api/try-on" })
+        foreach (var endpoint in new[] { "/api/outfit-suggestions", "/api/garments/embed", "/api/garment-recognition", "/api/try-on" })
         {
             tests.Add(($"auth rejects missing bearer token on {endpoint} without calling provider", async () =>
             {
@@ -179,7 +86,11 @@ internal static class PlatformChecks
                 StandardRateLimit = 2
             };
             var calls = 0;
-            app.Reply = (_, _) => { calls++; return Task.FromResult(Samples.GroqResult(["a1", "q1", "g1"])); };
+            app.Reply = (req, ct) =>
+            {
+                if (req.RequestUri!.Host == "api.groq.com") calls++;
+                return Samples.DefaultPipelineReply(req, ct);
+            };
 
             using var userA = app.CreateClient();
             userA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "user-a"));
@@ -196,7 +107,7 @@ internal static class PlatformChecks
 
             using var b1 = await userB.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(b1.StatusCode == HttpStatusCode.OK, $"user-b was blocked by user-a quota: {b1.StatusCode}");
-            Expect(calls == 3, $"Rate-limited request still called provider (calls={calls})");
+            Expect(calls == 6, $"Rate-limited request still called provider (calls={calls})");
         }));
 
         tests.Add(("try-on uses its own stricter per-user rate limit without calling provider", async () =>
@@ -257,19 +168,14 @@ internal static class PlatformChecks
                 CloudinaryApiKey = "cloud-key",
                 CloudinaryApiSecret = "cloud-secret-xyz",
                 StandardDailyPerUser = 2,
-                Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
-                {
-                    rules = new[] { new { mode = "exclude", category = "top", field = "colors", value = "brown" } },
-                    softPreferences = "",
-                    unresolved = Array.Empty<string>()
-                }))
+                Reply = Samples.DefaultPipelineReply
             };
             using var client = app.CreateClient();
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(key, uid: "quota-media-user"));
 
-            using var prefResp = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", PreferenceRequest());
-            Expect(prefResp.StatusCode == HttpStatusCode.OK, $"Preference failed: {prefResp.StatusCode}");
-            Expect(prefResp.Headers.CacheControl?.NoStore == true, "Preference endpoint missing Cache-Control: no-store");
+            using var suggestResp = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            Expect(suggestResp.StatusCode == HttpStatusCode.OK, $"Suggest failed: {suggestResp.StatusCode}");
+            Expect(suggestResp.Headers.CacheControl?.NoStore == true, "Suggest endpoint missing Cache-Control: no-store");
 
             using var first = await client.PostAsJsonAsync("/api/media/upload-signature", new { purpose = "garments" });
             Expect(first.StatusCode == HttpStatusCode.OK, $"First signature failed: {first.StatusCode}");
@@ -440,20 +346,9 @@ internal static class PlatformChecks
     {
         "/api/try-on" => Samples.TryOn(),
         "/api/garment-recognition" => RecognitionChecks.Image(),
+        "/api/garments/embed" => JsonContent.Create(new { itemId = "a1", name = "Áo trắng", category = "top", colors = new[] { "white" }, enLabel = "white shirt" }),
         _ => JsonContent.Create(Samples.Outfit())
     };
-
-    private static JsonNode PreferenceRequest() => JsonSerializer.SerializeToNode(new
-    {
-        occasion = "study",
-        preferences = "ko dùng áo màu nâu",
-        items = new[]
-        {
-            new { itemId = "a1", name = "Áo nâu", category = "top", colors = new[] { "brown" }, pattern = "solid" },
-            new { itemId = "a2", name = "Áo trắng", category = "top", colors = new[] { "white" }, pattern = "solid" },
-            new { itemId = "q1", name = "Quần đen", category = "pants", colors = new[] { "black" }, pattern = "solid" }
-        }
-    })!;
 
     private static string MintJwt(
         SecurityKey key,

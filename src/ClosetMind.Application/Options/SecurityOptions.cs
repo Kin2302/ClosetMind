@@ -6,12 +6,6 @@ public sealed class AuthOptions
     public string FirebaseProjectId { get; init; } = "";
 }
 
-public sealed class ConfirmationTokenOptions
-{
-    public string Secret { get; init; } = "";
-    public int TtlMinutes { get; init; } = 60;
-}
-
 public sealed class RateLimitOptions
 {
     public int StandardPerMinute { get; init; } = 12;

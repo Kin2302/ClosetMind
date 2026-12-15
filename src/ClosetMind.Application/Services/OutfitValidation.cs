@@ -7,9 +7,12 @@ public static class OutfitValidation
 {
     public static bool CanMakeOutfit(IEnumerable<OutfitItem> items)
     {
-        var categories = items.Select(item => item.Category).ToHashSet();
+        var categories = items
+            .Where(item => item.Category is not ("unknown" or "accessory"))
+            .Select(item => item.Category)
+            .ToHashSet(StringComparer.Ordinal);
         return categories.Contains("top") && (categories.Contains("pants") || categories.Contains("skirt")) ||
-            categories.Contains("dress") && categories.Contains("shoes");
+            categories.Contains("dress");
     }
 
     public static bool IsValidSelection(OutfitItem?[] items)
@@ -48,13 +51,15 @@ public static class OutfitValidation
         if (anchorIds is null || anchorIds.Length == 0)
             return true;
 
-        var byId = eligibleItems.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
+        var byId = eligibleItems
+            .Where(i => i.Category is not ("unknown" or "accessory"))
+            .ToDictionary(i => i.ItemId, StringComparer.Ordinal);
         var anchors = new List<OutfitItem>(anchorIds.Length);
         foreach (var id in anchorIds)
         {
             if (!byId.TryGetValue(id, out var found))
             {
-                errorMessage = "Món ghim không phù hợp với điều kiện lọc hoặc giới tính đã chọn.";
+                errorMessage = "Món ghim không hợp lệ hoặc thuộc nhóm phụ kiện tạm bỏ qua ở Lõi AI.";
                 return false;
             }
             anchors.Add(found);
@@ -63,22 +68,15 @@ public static class OutfitValidation
         int CountAnchor(string cat) => anchors.Count(i => i.Category == cat);
         if (CountAnchor("top") > 1 || CountAnchor("pants") + CountAnchor("skirt") > 1 ||
             CountAnchor("dress") > 1 || CountAnchor("shoes") > 1 ||
-            CountAnchor("outerwear") > 1 || CountAnchor("accessory") > 2 ||
+            CountAnchor("outerwear") > 1 ||
             (CountAnchor("dress") > 0 && CountAnchor("top") + CountAnchor("pants") + CountAnchor("skirt") > 0))
         {
             errorMessage = "Các món đang ghim bị trùng nhóm đồ hoặc xung đột (ví dụ váy liền không đi cùng áo/quần rời).";
             return false;
         }
 
-        var hasDressAnchor = CountAnchor("dress") == 1;
         var hasTopOrBottomAnchor = CountAnchor("top") > 0 || CountAnchor("pants") > 0 || CountAnchor("skirt") > 0;
         var cats = eligibleItems.Select(i => i.Category).ToHashSet(StringComparer.Ordinal);
-
-        if (hasDressAnchor && !cats.Contains("shoes"))
-        {
-            errorMessage = "Khi ghim váy liền, tủ cần có ít nhất 1 đôi giày phù hợp để hoàn thiện bộ.";
-            return false;
-        }
 
         if (hasTopOrBottomAnchor)
         {

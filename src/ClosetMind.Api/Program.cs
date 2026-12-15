@@ -31,6 +31,9 @@ public partial class Program
         var app = builder.Build();
         _ = app.Services.GetRequiredService<FashionPlaybookStore>();
         var auth = app.Services.GetRequiredService<IOptions<AuthOptions>>().Value;
+        var webRootPath = app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+        var webIndexPath = Path.Combine(webRootPath, "index.html");
+        var enableSpaStatic = builder.Configuration.GetValue<bool>("ServeWebStatic") && File.Exists(webIndexPath);
 
         app.UseExceptionHandler();
         app.Use(async (context, next) =>
@@ -43,11 +46,18 @@ public partial class Program
                 headers["Referrer-Policy"] = "no-referrer";
                 if (context.Request.Path.StartsWithSegments("/api") && !headers.ContainsKey("Cache-Control"))
                     headers.CacheControl = "no-store";
+                if (enableSpaStatic && !context.Request.Path.StartsWithSegments("/api"))
+                    headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups";
                 return Task.CompletedTask;
             });
             await next();
         });
         app.UseRouting();
+        if (enableSpaStatic)
+        {
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+        }
         app.UseCors();
         if (auth.Enabled)
         {
@@ -58,6 +68,15 @@ public partial class Program
         app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous().DisableRateLimiting();
         var controllers = app.MapControllers();
         if (auth.Enabled) controllers.RequireAuthorization();
+        if (enableSpaStatic)
+        {
+            app.MapFallback("{*path:nonfile}", (HttpContext context) =>
+                context.Request.Path.StartsWithSegments("/api")
+                    ? Results.NotFound()
+                    : Results.File(webIndexPath, "text/html; charset=utf-8"))
+                .AllowAnonymous()
+                .DisableRateLimiting();
+        }
         app.Run();
     }
 }

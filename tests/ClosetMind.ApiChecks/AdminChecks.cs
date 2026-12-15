@@ -128,17 +128,14 @@ internal static class AdminChecks
                 SigningKey = key,
                 AdminAllowedEmails = ["admin@closetmind.test"]
             };
-            app.Reply = (req, _) =>
+            app.Reply = async (req, ct) =>
             {
                 if (req.RequestUri!.Host.Contains("groq", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
                     {
                         Content = new StringContent("GROQ_RAW_SECRET_BODY")
-                    });
-                return Task.FromResult(GeminiContent(new
-                {
-                    outfits = new[] { new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ fallback từ Gemini." } }
-                }));
+                    };
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var userClient = app.CreateClient();
@@ -159,9 +156,9 @@ internal static class AdminChecks
             var body = JsonDocument.Parse(rawJson).RootElement;
             Expect(body.GetProperty("scope").GetString() == "instance", "Expected instance scope");
             var llmCap = body.GetProperty("capabilities").GetProperty("llm");
-            Expect(llmCap.GetProperty("totalRequests").GetInt64() == 1, "Expected 1 llm request");
-            Expect(llmCap.GetProperty("successCount").GetInt64() == 1, "Expected 1 llm success");
-            Expect(llmCap.GetProperty("fallbackCount").GetInt64() == 1, "Expected 1 llm fallback");
+            Expect(llmCap.GetProperty("totalRequests").GetInt64() == 2, "Expected 2 llm requests");
+            Expect(llmCap.GetProperty("successCount").GetInt64() == 2, "Expected 2 llm successes");
+            Expect(llmCap.GetProperty("fallbackCount").GetInt64() == 2, "Expected 2 llm fallbacks");
 
             var providers = body.GetProperty("providers").EnumerateArray().ToList();
             var groq = providers.Single(p => p.GetProperty("group").GetString() == "llm" && p.GetProperty("name").GetString() == "groq");
@@ -172,8 +169,8 @@ internal static class AdminChecks
             Expect(gemini.GetProperty("status").GetString() == "healthy", $"Expected gemini healthy, got {gemini.GetProperty("status")}");
 
             var hourBucket = body.GetProperty("hourlyUtc")[14];
-            Expect(hourBucket.GetProperty("llmRequests").GetInt32() == 1, "Expected 1 llm request in hour 14");
-            Expect(hourBucket.GetProperty("fallbacks").GetInt32() == 1, "Expected 1 fallback in hour 14");
+            Expect(hourBucket.GetProperty("llmRequests").GetInt32() == 2, "Expected 2 llm requests in hour 14");
+            Expect(hourBucket.GetProperty("fallbacks").GetInt32() == 2, "Expected 2 fallbacks in hour 14");
         }));
 
         tests.Add(("admin overview tracks try-on cache hit rate, zero-PII quota, and does not consume standard quota", async () =>
@@ -200,7 +197,7 @@ internal static class AdminChecks
             using var tryOn2 = await userClient.PostAsync("/api/try-on", form2);
             Expect(tryOn2.StatusCode == HttpStatusCode.OK, $"Second try-on failed: {tryOn2.StatusCode}");
 
-            app.Reply = (_, _) => Task.FromResult(Samples.GroqResult(["a1", "q1", "g1"]));
+            app.Reply = Samples.DefaultPipelineReply;
             using var suggest = await userClient.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(suggest.StatusCode == HttpStatusCode.OK, $"Suggest failed: {suggest.StatusCode}");
 
@@ -237,32 +234,44 @@ internal static class AdminChecks
                 SigningKey = key,
                 AdminAllowedEmails = ["admin@closetmind.test"]
             };
-            app.Reply = (req, _) =>
+            app.Reply = async (req, ct) =>
             {
                 var host = req.RequestUri!.Host;
                 if (host.Contains("generativelanguage", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("GEMINI_QUOTA") });
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("GEMINI_QUOTA") };
                 if (host.Contains("open-meteo", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(OpenMeteoResponse());
+                    return OpenMeteoResponse();
                 if (host.Contains("groq", StringComparison.OrdinalIgnoreCase))
                 {
-                    var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                    var body = await req.Content!.ReadAsStringAsync(ct);
                     if (body.Contains("image_url", StringComparison.Ordinal))
+                        return Samples.GroqContent(RecognitionChecks.Draft());
+                    if (body.Contains("fashion_intent_parse", StringComparison.Ordinal))
                     {
-                        return Task.FromResult(Samples.GroqContent(RecognitionChecks.Draft()));
-                    }
-                    var today = DateTimeOffset.UtcNow.UtcDateTime.Date;
-                    return Task.FromResult(Samples.GroqContent(new
-                    {
-                        days = new[]
+                        return Samples.GroqContent(new
                         {
-                            new { date = today.ToString("yyyy-MM-dd"), itemIds = new[] { "a1", "q1", "g1" }, explanation = "Ngày 1 gọn gàng.", styleBadges = new[] { "Tông trung tính" } },
-                            new { date = today.AddDays(1).ToString("yyyy-MM-dd"), itemIds = new[] { "a2", "q1", "g1" }, explanation = "Ngày 2 đổi áo.", styleBadges = new[] { "Hợp thời tiết" } },
-                            new { date = today.AddDays(2).ToString("yyyy-MM-dd"), itemIds = new[] { "d1", "g1" }, explanation = "Ngày 3 thanh lịch.", styleBadges = new[] { "Cân bằng phom" } }
-                        }
-                    }));
+                            understood = new[] { "Lịch tuần" },
+                            days = Enumerable.Range(0, 3).Select(_ => new
+                            {
+                                hardRules = Array.Empty<object>(),
+                                dressCodeColors = Array.Empty<string>(),
+                                dressCodeName = (string?)null,
+                                softPreferences = Array.Empty<object>(),
+                                styleQueryEn = "clean everyday outfit",
+                                genderPreference = "any"
+                            }).ToArray()
+                        });
+                    }
+                    return Samples.GroqContent(new
+                    {
+                        items = Enumerable.Range(0, 3).Select(_ => new
+                        {
+                            explanation = "Áo trắng phối quần đen và giày trắng gọn gàng.",
+                            styleBadges = new[] { "Tông trung tính" }
+                        }).ToArray()
+                    });
                 }
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var userClient = app.CreateClient();

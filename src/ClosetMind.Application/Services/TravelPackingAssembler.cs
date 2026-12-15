@@ -1,18 +1,13 @@
 using System.Globalization;
-using System.Text.Json;
 using ClosetMind.Application.Models;
 
 namespace ClosetMind.Application.Services;
 
-internal sealed record TravelValidCandidate(string[] ItemIds, OutfitItem[] Items, string Explanation, string[] StyleBadges);
-
 /// <summary>
-/// Pure helper methods for validating, parsing, summarizing, and building tips for travel capsule plans.
+/// Pure helper methods for summarizing and building tips for travel capsule plans.
 /// </summary>
 internal static class TravelPackingAssembler
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
     private static readonly Dictionary<string, int> CategoryOrder = new(StringComparer.Ordinal)
     {
         ["outerwear"] = 0,
@@ -23,8 +18,6 @@ internal static class TravelPackingAssembler
         ["shoes"] = 5,
         ["accessory"] = 6
     };
-
-    private sealed record TravelDayCandidate(string? Date, string[]? ItemIds, string? Explanation);
 
     public static PackingSummary BuildPackingSummary(
         WeeklyDayOutfit[] days,
@@ -104,122 +97,6 @@ internal static class TravelPackingAssembler
         }
 
         return [.. tips.Take(5)];
-    }
-
-    public static string[] ExtractMissingItemHints(string jsonContent)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(jsonContent);
-            if (!doc.RootElement.TryGetProperty("missingItemHints", out var prop) || prop.ValueKind != JsonValueKind.Array)
-                return [];
-
-            var list = new List<string>(2);
-            foreach (var entry in prop.EnumerateArray())
-            {
-                if (entry.ValueKind != JsonValueKind.String) continue;
-                var text = entry.GetString()?.Trim();
-                if (string.IsNullOrWhiteSpace(text)) continue;
-                if (text.Length > 120) text = text[..120].TrimEnd() + "…";
-                if (!list.Contains(text, StringComparer.OrdinalIgnoreCase))
-                    list.Add(text);
-                if (list.Count == 2) break;
-            }
-            return [.. list];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
-
-    public static void TryMergeValidDays(
-        string jsonContent,
-        Dictionary<DateOnly, Dictionary<string, OutfitItem>> eligibleMapByDate,
-        Dictionary<DateOnly, string[]?> anchorsByDate,
-        Dictionary<DateOnly, TravelValidCandidate> parsedByDate)
-    {
-        using var result = JsonDocument.Parse(jsonContent);
-        var rawDays = result.RootElement.GetProperty("days");
-        if (rawDays.ValueKind != JsonValueKind.Array)
-            throw new JsonException();
-
-        foreach (var entry in rawDays.EnumerateArray())
-        {
-            TravelDayCandidate? candidate;
-            try { candidate = entry.Deserialize<TravelDayCandidate>(Json); }
-            catch (JsonException) { continue; }
-
-            if (candidate is null ||
-                string.IsNullOrWhiteSpace(candidate.Date) ||
-                !DateOnly.TryParseExact(candidate.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-                continue;
-
-            if (!eligibleMapByDate.TryGetValue(date, out var itemMap) || parsedByDate.ContainsKey(date))
-                continue;
-
-            anchorsByDate.TryGetValue(date, out var anchors);
-            if (!TryValidateCandidate(candidate.ItemIds, candidate.Explanation, entry, itemMap, anchors, out var valid))
-                continue;
-
-            parsedByDate[date] = valid;
-        }
-    }
-
-    public static bool TryValidateCandidate(
-        string[]? itemIds,
-        string? explanation,
-        JsonElement entry,
-        Dictionary<string, OutfitItem> itemMap,
-        string[]? anchorIds,
-        out TravelValidCandidate valid)
-    {
-        valid = null!;
-        if (itemIds is null || itemIds.Length is < 2 or > 6 ||
-            string.IsNullOrWhiteSpace(explanation) || explanation.Length > 1000 ||
-            itemIds.Distinct(StringComparer.Ordinal).Count() != itemIds.Length ||
-            !ReadClampedStyleBadges(entry, out var badges) ||
-            !OutfitValidation.ContainsAllAnchors(itemIds, anchorIds))
-            return false;
-
-        var selected = new OutfitItem[itemIds.Length];
-        for (var i = 0; i < itemIds.Length; i++)
-        {
-            if (itemIds[i] is null || !itemMap.TryGetValue(itemIds[i], out var found))
-                return false;
-            selected[i] = found;
-        }
-        if (!OutfitValidation.IsValidSelection(selected))
-            return false;
-
-        valid = new(itemIds, selected, explanation.Trim(), badges);
-        return true;
-    }
-
-    public static bool ReadClampedStyleBadges(JsonElement suggestion, out string[] badges)
-    {
-        badges = [];
-        if (suggestion.ValueKind != JsonValueKind.Object) return false;
-        if (!suggestion.TryGetProperty("styleBadges", out var prop)) return true;
-        if (prop.ValueKind != JsonValueKind.Array) return false;
-
-        var list = new List<string>(3);
-        foreach (var entry in prop.EnumerateArray())
-        {
-            if (entry.ValueKind != JsonValueKind.String) return false;
-            var text = entry.GetString()!.Trim().Normalize();
-            if (text.Length == 0) continue;
-            if (text.EnumerateRunes().Count() > 40)
-            {
-                text = string.Concat(text.EnumerateRunes().Take(40).Select(r => r.ToString())).TrimEnd();
-                if (text.Length == 0) continue;
-            }
-            if (list.Contains(text, StringComparer.OrdinalIgnoreCase)) continue;
-            list.Add(text);
-            if (list.Count == 3) break;
-        }
-        badges = list.ToArray();
-        return true;
     }
 
     public static HashSet<string> ExtractMainItemIds(string[] ids, Dictionary<string, OutfitItem> itemMap) =>
