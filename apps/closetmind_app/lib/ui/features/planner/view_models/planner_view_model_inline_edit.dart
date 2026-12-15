@@ -10,7 +10,7 @@ extension PlannerViewModelInlineEdit on PlannerViewModel {
       _mode == PlannerMode.travel ? _selectedTravelDay : _selectedDay;
 
   bool isValidOutfitIds(List<String> ids) {
-    if (ids.length < 2 || ids.length > PlannerViewModel.maxOutfitItems) {
+    if (ids.isEmpty || ids.length > PlannerViewModel.maxOutfitItems) {
       return false;
     }
     final byId = itemsById;
@@ -21,8 +21,7 @@ extension PlannerViewModelInlineEdit on PlannerViewModel {
       cats.add(item.category);
     }
     final hasBottom = cats.contains('pants') || cats.contains('skirt');
-    return (cats.contains('top') && hasBottom) ||
-        (cats.contains('dress') && cats.contains('shoes'));
+    return (cats.contains('top') && hasBottom) || cats.contains('dress');
   }
 
   bool canRemoveGarmentFromSelectedDay(String garmentId) {

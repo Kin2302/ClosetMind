@@ -108,7 +108,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (vm.consumePendingQuickOpen()) {
-          _openSheet(const QuickSuggestionSheet());
+          _openSheet(QuickSuggestionSheet(onTryOn: _openTryOn));
         }
       });
     } else if (uid != null &&
@@ -170,7 +170,8 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       key: const Key('quick_suggest_open_button'),
                       tooltip: 'Phối nhanh hôm nay',
                       icon: Icons.auto_awesome_outlined,
-                      onPressed: () => _openSheet(const QuickSuggestionSheet()),
+                      onPressed: () =>
+                          _openSheet(QuickSuggestionSheet(onTryOn: _openTryOn)),
                     ),
                   ],
                 ),
@@ -251,8 +252,9 @@ class _PlannerScreenState extends State<PlannerScreen> {
                         ? PlannerEmptyStage(
                             onOpenConfig: () =>
                                 _openSheet(const PlannerConfigSheet()),
-                            onOpenQuick: () =>
-                                _openSheet(const QuickSuggestionSheet()),
+                            onOpenQuick: () => _openSheet(
+                                QuickSuggestionSheet(onTryOn: _openTryOn),
+                              ),
                           )
                         : WeeklyPlanSection(
                             vm: vm,

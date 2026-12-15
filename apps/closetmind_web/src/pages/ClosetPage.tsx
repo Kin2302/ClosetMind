@@ -43,6 +43,12 @@ import {
   updateGarment,
   watchGarments,
 } from '../data/wardrobeRepo';
+import { isEmbeddableCategory } from '../data/fashionAiModels';
+import {
+  cancelPendingGarmentEmbed,
+  shouldReembedGarment,
+  triggerBackgroundGarmentEmbed,
+} from '../lib/garmentEmbedService';
 import { ClosetRackStage } from '../components/app/ClosetRackStage';
 import { GarmentDetailDrawer } from '../components/app/GarmentDetailDrawer';
 import {
@@ -435,12 +441,18 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
         weatherWeight: 'medium',
         details: ['Cài nút trước'],
         styleTags: ['tối giản', 'hàn quốc'],
+        enLabel: 'cream knit cardigan',
+        lifeTags: ['easy_layering', 'womenswear'],
       };
     }
     return recognizeGarmentImage(prepared, signal);
   };
 
-  const handleEditorSubmit = async ({ form, newImage }: GarmentEditorSubmitPayload) => {
+  const handleEditorSubmit = async ({
+    form,
+    newImage,
+    hiddenAiMeta,
+  }: GarmentEditorSubmitPayload) => {
     if (isPreview) {
       const now = new Date();
       let previewImageUrl: string | null = null;
@@ -522,6 +534,12 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
           ...form,
           imageUrl: uploaded?.secureUrl ?? null,
           imagePublicId: uploaded?.publicId ?? null,
+          ...(hiddenAiMeta.refreshMetadata
+            ? {}
+            : {
+                enLabel: hiddenAiMeta.enLabel,
+                lifeTags: hiddenAiMeta.lifeTags,
+              }),
         });
         setSelectedCategory(ALL_CATEGORY);
         setFavoritesOnly(false);
@@ -529,6 +547,17 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
         setActiveRackItemId(newId);
         setEditorState({ open: false, mode: 'create', item: null });
         showToast('Đã thêm món vào tủ đồ');
+        void triggerBackgroundGarmentEmbed({
+          uid: user.uid,
+          garmentId: newId,
+          isSample: false,
+          isPreview: false,
+          snapshot: form,
+          imageUrl: uploaded?.secureUrl ?? null,
+          enLabel: hiddenAiMeta.enLabel,
+          lifeTags: hiddenAiMeta.lifeTags,
+          refreshMetadata: hiddenAiMeta.refreshMetadata,
+        });
       } catch (err) {
         if (uploaded?.publicId) {
           void deleteGarmentMedia(uploaded.publicId).catch(() => undefined);
@@ -545,6 +574,13 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
       uploaded = await uploadGarmentImageToCloudinary(newImage);
     }
 
+    const replaceImage = Boolean(uploaded);
+    const changingToNonEmbeddable = !isEmbeddableCategory(form.category);
+    const needsReembed =
+      !target.isSample &&
+      !changingToNonEmbeddable &&
+      shouldReembedGarment(target, form, { replaceImage });
+
     try {
       await updateGarment(
         user.uid,
@@ -554,9 +590,27 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
               ...form,
               imageUrl: uploaded.secureUrl,
               imagePublicId: uploaded.publicId,
+              ...(hiddenAiMeta.refreshMetadata
+                ? {}
+                : {
+                    enLabel: hiddenAiMeta.enLabel,
+                    lifeTags: hiddenAiMeta.lifeTags,
+                  }),
             }
-          : form,
-        { replaceImage: Boolean(uploaded) },
+          : {
+              ...form,
+              ...(hiddenAiMeta.refreshMetadata
+                ? {}
+                : {
+                    enLabel: hiddenAiMeta.enLabel,
+                    lifeTags: hiddenAiMeta.lifeTags,
+                  }),
+            },
+        {
+          replaceImage,
+          clearEmbedding: changingToNonEmbeddable,
+          updateHiddenMetadata: !changingToNonEmbeddable && needsReembed,
+        },
       );
 
       if (
@@ -570,6 +624,25 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
 
       setEditorState({ open: false, mode: 'create', item: null });
       showToast('Đã lưu thay đổi');
+      if (needsReembed) {
+        void triggerBackgroundGarmentEmbed({
+          uid: user.uid,
+          garmentId: target.id,
+          isSample: target.isSample,
+          isPreview: false,
+          snapshot: form,
+          imageUrl: uploaded?.secureUrl ?? target.imageUrl,
+          enLabel: hiddenAiMeta.refreshMetadata
+            ? null
+            : (hiddenAiMeta.enLabel ?? target.enLabel ?? null),
+          lifeTags: hiddenAiMeta.refreshMetadata
+            ? null
+            : hiddenAiMeta.lifeTags.length > 0
+              ? hiddenAiMeta.lifeTags
+              : (target.lifeTags ?? null),
+          refreshMetadata: hiddenAiMeta.refreshMetadata,
+        });
+      }
     } catch (err) {
       if (uploaded?.publicId) {
         void deleteGarmentMedia(uploaded.publicId).catch(() => undefined);
@@ -591,6 +664,7 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
     setDrawerError(null);
     setDeleteBusy(true);
     try {
+      cancelPendingGarmentEmbed(item.id);
       await deleteGarment(user.uid, item.id);
       setSelectedItemId(null);
       if (item.imagePublicId && !item.isSample) {
@@ -965,7 +1039,9 @@ export function ClosetPage({ preview }: { preview?: ClosetPagePreviewProps } = {
         onTryOn={(garment) => {
           writeTryOnHandoffIds([garment.id]);
           setSelectedItemId(null);
-          navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on');
+          navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on', {
+            state: { tryOnItemIds: [garment.id] },
+          });
         }}
         onEdit={openEditDrawer}
         onDelete={handleDeleteGarment}

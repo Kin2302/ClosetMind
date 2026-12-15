@@ -62,8 +62,7 @@ extension FittingRoomViewModelBoard on FittingRoomViewModel {
         nextItems: nextItems,
         saveToRack: !wasRemoved && !alreadyOnRack,
       );
-    } catch (e) {
-      debugPrint('[FittingRoom] toggleOwnGarmentOnBoard error: $e');
+    } catch (_) {
       _errorMessage = 'Không thể đưa món đồ lên bộ phối. Vui lòng thử lại.';
       _notify();
     }
@@ -96,8 +95,7 @@ extension FittingRoomViewModelBoard on FittingRoomViewModel {
         lookId: look.id,
         items: nextItems,
       );
-    } catch (e) {
-      debugPrint('[FittingRoom] toggleRackItemOnBoard error: $e');
+    } catch (_) {
       _errorMessage = 'Không thể cập nhật bộ phối. Vui lòng thử lại.';
       _notify();
     }

@@ -56,7 +56,7 @@ internal static class RecognitionChecks
                     Check(request.Headers.Authorization?.Scheme == "Bearer", "Groq auth missing");
                     var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     Check(payload.GetProperty("model").GetString() == "qwen/qwen3.8-27b", "Used outfit model for vision");
-                    Check(payload.GetProperty("max_completion_tokens").GetInt32() == 768, "Groq max_completion_tokens exceeded free-tier safe default");
+                    Check(payload.GetProperty("max_completion_tokens").GetInt32() == 1024, "Groq max_completion_tokens mismatch");
                     Check(payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean(), "Missing strict schema");
                     return GroqResult();
                 };
@@ -267,7 +267,7 @@ internal static class RecognitionChecks
                 if (calls.Count == 1)
                 {
                     var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
-                    Check(payload.GetProperty("max_completion_tokens").GetInt32() <= 1000, "Groq max_completion_tokens too high");
+                    Check(payload.GetProperty("max_completion_tokens").GetInt32() <= 1024, "Groq max_completion_tokens too high");
                     return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
                 }
                 return GeminiResult();
@@ -293,7 +293,9 @@ internal static class RecognitionChecks
         details = new[] { "Cổ tròn" },
         styleTags = Array.Empty<string>(),
         formality = "casual",
-        weatherWeight = "light"
+        weatherWeight = "light",
+        enLabel = "white round-neck casual t-shirt",
+        lifeTags = new[] { "unisex", "breathable_hot" }
     };
 
     internal static HttpResponseMessage GeminiResult(object? draft = null) => new(HttpStatusCode.OK)

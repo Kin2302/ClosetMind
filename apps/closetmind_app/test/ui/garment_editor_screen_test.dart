@@ -35,6 +35,7 @@ void main() {
         cutoutBytes: kTestPngBytes,
       );
       final photoPicker = FakeGarmentPhotoPicker();
+      final embedService = FakeGarmentEmbedService();
 
       addTearDown(() {
         authRepo.dispose();
@@ -48,6 +49,7 @@ void main() {
           weatherClient: FakeWeatherClient(),
           mediaUploadService: mediaService,
           recognitionService: recognitionService,
+          embedService: embedService,
           segmentationService: segmentationService,
           photoPicker: photoPicker,
         ),

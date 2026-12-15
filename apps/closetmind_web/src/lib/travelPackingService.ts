@@ -1,4 +1,10 @@
 import { apiRequestJson } from './apiClient';
+import {
+  isEmbeddableCategory,
+  parseMissingItems,
+  parseUnderstood,
+  type MissingItemAlert,
+} from '../data/fashionAiModels';
 import type { GarmentItem } from '../data/sampleGarments';
 import {
   MAX_SKIPPED_OUTFITS,
@@ -74,6 +80,8 @@ interface BackendTravelPackResponse {
   agentSteps?: BackendAgentStep[];
   status?: string;
   notice?: string | null;
+  understood?: unknown;
+  missingItems?: unknown;
 }
 
 interface BackendTravelSwapDayResponse {
@@ -81,6 +89,8 @@ interface BackendTravelSwapDayResponse {
   agentSteps?: BackendAgentStep[];
   status?: string;
   notice?: string | null;
+  understood?: unknown;
+  missingItems?: unknown;
 }
 
 function readStringArray(raw: unknown): string[] {
@@ -158,13 +168,18 @@ export async function generateTravelPack(params: {
   packingMode?: PackingModeKey;
   now?: Date;
   signal?: AbortSignal;
-}): Promise<TravelPackingPlan> {
+}): Promise<{
+  plan: TravelPackingPlan;
+  status: string;
+  understood: string[];
+  missingItems: MissingItemAlert[];
+}> {
   const start = params.startDate ?? params.now ?? new Date();
   const count = Math.min(7, Math.max(3, params.dayCount));
   const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
   const validIds = new Set(pickedItems.map((i) => i.id));
-  const nonUnknownIds = new Set(
-    pickedItems.filter((i) => i.category !== 'unknown').map((i) => i.id),
+  const embeddableIds = new Set(
+    pickedItems.filter((i) => isEmbeddableCategory(i.category)).map((i) => i.id),
   );
   const cleanConcepts = params.concepts
     .map((c) => c.trim())
@@ -179,7 +194,7 @@ export async function generateTravelPack(params: {
     const occ = override?.occasion ?? params.defaultOccasion;
     const dayNote = (override?.note ?? '').trim().slice(0, 120);
     const anchors = Array.from(
-      new Set((override?.anchorItemIds ?? []).filter((id) => nonUnknownIds.has(id))),
+      new Set((override?.anchorItemIds ?? []).filter((id) => embeddableIds.has(id))),
     ).slice(0, 2);
     return {
       date: toDateKey(d),
@@ -221,7 +236,7 @@ export async function generateTravelPack(params: {
   const summary = response.packingSummary ?? {};
   const packedItemIds = readStringArray(summary.packedItemIds);
 
-  return {
+  const plan: TravelPackingPlan = {
     destination: (dest.resolvedName ?? params.destination).trim().slice(0, 120),
     country: typeof dest.country === 'string' && dest.country.trim() ? dest.country.trim() : null,
     latitude: typeof coords?.latitude === 'number' ? coords.latitude : null,
@@ -252,6 +267,13 @@ export async function generateTravelPack(params: {
         : null,
     createdAt: new Date().toISOString(),
   };
+
+  return {
+    plan,
+    status: typeof response.status === 'string' ? response.status : 'ok',
+    understood: parseUnderstood(response.understood),
+    missingItems: parseMissingItems(response.missingItems),
+  };
 }
 
 export async function swapTravelDay(params: {
@@ -265,10 +287,15 @@ export async function swapTravelDay(params: {
   agentSteps: AgentStepTrace[];
   status: string;
   notice: string | null;
+  understood: string[];
+  missingItems: MissingItemAlert[];
 }> {
   const target = params.plan.days[params.dayIndex];
   const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
   const validIds = new Set(pickedItems.map((i) => i.id));
+  const embeddableIds = new Set(
+    pickedItems.filter((i) => isEmbeddableCategory(i.category)).map((i) => i.id),
+  );
 
   const currentItemIds = target.look.itemIds.filter((id) => validIds.has(id));
   const previousDayItemIds =
@@ -281,8 +308,8 @@ export async function swapTravelDay(params: {
       : null;
 
   const excludedOutfits = target.skippedOutfits
-    .map((ids) => ids.filter((id) => validIds.has(id)))
-    .filter((ids) => ids.length >= 2)
+    .map((ids) => ids.filter((id) => embeddableIds.has(id)))
+    .filter((ids) => ids.length >= 1 && ids.length <= 6)
     .slice(-MAX_SKIPPED_OUTFITS);
 
   const preferredPackedItemIds = params.plan.packedItemIds
@@ -317,7 +344,7 @@ export async function swapTravelDay(params: {
         stylePreset: params.styleMemory.stylePreset,
         styleMemory: styleMemoryToRequestJson(params.styleMemory, validIds),
         items: pickedItems.map(toBackendOutfitItem),
-        currentItemIds: currentItemIds.length >= 2 ? currentItemIds : target.look.itemIds,
+        currentItemIds: currentItemIds.length >= 1 ? currentItemIds : target.look.itemIds,
         preferredPackedItemIds,
         excludedOutfits,
         ...(previousDayItemIds && previousDayItemIds.length > 0 ? { previousDayItemIds } : {}),
@@ -334,5 +361,7 @@ export async function swapTravelDay(params: {
       typeof response.notice === 'string' && response.notice.trim().length > 0
         ? response.notice.trim()
         : null,
+    understood: parseUnderstood(response.understood),
+    missingItems: parseMissingItems(response.missingItems),
   };
 }

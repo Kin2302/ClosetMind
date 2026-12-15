@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
+import 'package:closetmind_app/domain/models/fashion_ai_models.dart';
 import 'package:closetmind_app/domain/models/garment_item.dart';
 import 'package:closetmind_app/domain/models/wardrobe_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,6 +88,34 @@ void main() {
             reason: 'Missing asset ${item.localAssetPath}');
       }
 
+      for (final item in [...women, ...men, ...both]) {
+        expect(item.enLabel, isNotNull);
+        expect(item.enLabel!.isNotEmpty, isTrue);
+        expect(item.lifeTags, isNotNull);
+        expect(item.lifeTags!.isNotEmpty, isTrue);
+        for (final tag in item.lifeTags!) {
+          expect(canonicalLifeTags, contains(tag));
+        }
+        final map = item.toFirestoreMap();
+        expect(map['enLabel'], item.enLabel);
+        expect(map['lifeTags'], item.lifeTags);
+        if (isEmbeddableCategory(item.category)) {
+          expect(item.embeddingInt8Base64, isNotNull);
+          expect(item.embeddingInt8Base64!.length, inInclusiveRange(1, 2048));
+          expect(item.scale, isNotNull);
+          expect(item.scale!, greaterThan(0));
+          expect(item.embeddingModelVersion, isNotNull);
+          expect(map['embeddingInt8Base64'], item.embeddingInt8Base64);
+          expect(map['scale'], item.scale);
+          expect(map['embeddingModelVersion'], item.embeddingModelVersion);
+        } else {
+          expect(item.embeddingInt8Base64, isNull);
+          expect(item.scale, isNull);
+          expect(map.containsKey('embeddingInt8Base64'), isFalse);
+          expect(map.containsKey('scale'), isFalse);
+        }
+      }
+
       expect(detectLoadedSamplePack(women), SampleWardrobePack.women);
       expect(detectLoadedSamplePack(men), SampleWardrobePack.men);
       expect(detectLoadedSamplePack(both), SampleWardrobePack.both);
@@ -120,6 +149,49 @@ void main() {
         ),
         'Mặc 5 ngày trước',
       );
+    });
+
+    test('GarmentItem round-trips 5 hidden AI fields, caps arrays, and clears embedding', () {
+      final now = DateTime(2026, 12, 14);
+      final item = GarmentItem.fromMap('g-ai', {
+        'name': 'Áo sơ mi',
+        'category': 'top',
+        'colors': ['white', 'black', 'beige', 'blue', 'gray', 'red'],
+        'details': ['1', '2', '3', '4', '5', '6', '7'],
+        'styleTags': ['a', 'b', 'c', 'd', 'e', 'f'],
+        'occasions': ['work', 'casual', 'date', 'study', 'active', 'cultural', 'formal_event', 'extra'],
+        'enLabel': 'white cotton shirt',
+        'lifeTags': ['womenswear', 'invalid_tag'],
+        'embeddingInt8Base64': 'AQID',
+        'scale': 0.0028,
+        'embeddingModelVersion': 'marqo-v1',
+        'createdAt': now.toIso8601String(),
+        'updatedAt': now.toIso8601String(),
+      });
+
+      expect(item.enLabel, 'white cotton shirt');
+      expect(item.lifeTags, ['womenswear']);
+      expect(item.embeddingInt8Base64, 'AQID');
+      expect(item.scale, 0.0028);
+      expect(item.embeddingModelVersion, 'marqo-v1');
+
+      final backend = item.toBackendOutfitItemJson();
+      expect((backend['colors'] as List), hasLength(5));
+      expect((backend['details'] as List), hasLength(6));
+      expect((backend['styleTags'] as List), hasLength(5));
+      expect((backend['occasions'] as List), hasLength(7));
+      expect(backend['enLabel'], 'white cotton shirt');
+      expect(backend['lifeTags'], ['womenswear']);
+      expect(backend['embeddingInt8Base64'], 'AQID');
+      expect(backend['scale'], 0.0028);
+      expect(backend.containsKey('embeddingModelVersion'), isFalse);
+
+      final cleared = item.copyWith(clearEmbedding: true, clearHiddenMetadata: true);
+      expect(cleared.enLabel, isNull);
+      expect(cleared.lifeTags, isNull);
+      expect(cleared.embeddingInt8Base64, isNull);
+      expect(cleared.scale, isNull);
+      expect(cleared.embeddingModelVersion, isNull);
     });
   });
 }

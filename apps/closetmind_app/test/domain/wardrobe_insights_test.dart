@@ -35,12 +35,9 @@ void main() {
       expect(insights.forgottenItems, isEmpty);
       expect(insights.colorShares, isEmpty);
       expect(insights.categoryShares, isEmpty);
-      expect(insights.costPerWearItems, isEmpty);
-      expect(insights.averageCostPerWear, isNull);
-      expect(insights.pricedItemsCount, 0);
     });
 
-    test('tính đúng tỉ lệ khai thác 30 ngày, món lãng quên, màu sắc, nhóm đồ và CPW', () {
+    test('tính đúng tỉ lệ khai thác 30 ngày, món lãng quên, màu sắc và nhóm đồ', () {
       final now = DateTime(2026, 11, 24, 12);
       final items = [
         _item(
@@ -91,34 +88,6 @@ void main() {
       expect(insights.colorShares.first.colorCode, 'white');
       expect(insights.colorShares.first.count, 2);
       expect(insights.categoryShares, hasLength(3));
-
-      expect(insights.pricedItemsCount, 3);
-      expect(insights.costPerWearItems, hasLength(3));
-      expect(insights.costPerWearItems[0].item.id, '1');
-      expect(insights.costPerWearItems[0].costPerWear, 100000);
-      expect(insights.costPerWearItems[0].isUnworn, isFalse);
-      expect(insights.costPerWearItems[1].item.id, '2');
-      expect(insights.costPerWearItems[1].costPerWear, 400000);
-      expect(insights.costPerWearItems[2].item.id, '3');
-      expect(insights.costPerWearItems[2].isUnworn, isTrue);
-      expect(insights.costPerWearItems[2].costPerWear, 600000);
-      expect(insights.averageCostPerWear, ((500000 + 800000) / 7).round());
-    });
-
-    test('bỏ qua món không có giá hoặc giá <= 0 và averageCostPerWear là null khi chưa mặc món có giá', () {
-      final items = [
-        _item(id: '1', name: 'Áo không giá', wearCount: 3, price: null),
-        _item(id: '2', name: 'Áo giá 0', wearCount: 2, price: 0),
-        _item(id: '3', name: 'Áo chưa mặc', wearCount: 0, price: 350000),
-      ];
-
-      final insights = WardrobeInsights.compute(items);
-
-      expect(insights.pricedItemsCount, 1);
-      expect(insights.costPerWearItems, hasLength(1));
-      expect(insights.costPerWearItems.single.item.id, '3');
-      expect(insights.costPerWearItems.single.isUnworn, isTrue);
-      expect(insights.averageCostPerWear, isNull);
     });
   });
 }

@@ -15,9 +15,12 @@ import {
   FRAME_WIDTH,
   garmentToRoomSnapshot,
   generateRoomCode,
+  getAiWingWidth,
   getLookTryOnResults,
   isOwnedRoomTryOnPublicId,
   isValidRoomCode,
+  MOODBOARD_WIDTH,
+  resolveNonOverlappingFrameOrigins,
   resolveSafeLookFrameOrigin,
   resolveSnapshotImageUrl,
   toBoardItemMap,
@@ -278,5 +281,40 @@ describe('fittingRoomModels', () => {
       x: 260,
       y: 180,
     });
+  });
+
+  it('shifts right-hand frames when an AI wing opens and restores them when collapsed', () => {
+    const pos0 = defaultFramePosition(0);
+    const pos1 = defaultFramePosition(1);
+    const pos3 = defaultFramePosition(3);
+    const looks = [
+      { id: 'look_1', frameX: pos0.x, frameY: pos0.y },
+      { id: 'look_2', frameX: pos1.x, frameY: pos1.y },
+      { id: 'look_3', frameX: pos3.x, frameY: pos3.y }, // different row (y = 630)
+    ];
+
+    const singleWing = getAiWingWidth(1, true);
+    const shifted = resolveNonOverlappingFrameOrigins(looks, { look_1: singleWing });
+    expect(shifted.look_1).toEqual(pos0);
+    expect(shifted.look_2.x).toBeGreaterThanOrEqual(
+      shifted.look_1.x + FRAME_WIDTH + singleWing + 24,
+    );
+    expect(shifted.look_2.y).toBe(pos1.y);
+    // Different row is untouched
+    expect(shifted.look_3).toEqual(pos3);
+
+    // Collapsing wing restores original position
+    const restored = resolveNonOverlappingFrameOrigins(looks, { look_1: 0 });
+    expect(restored.look_2).toEqual(pos1);
+
+    // Clamping near MOODBOARD_WIDTH terminates cleanly
+    const edgeLooks = [
+      { id: 'a', frameX: MOODBOARD_WIDTH - 400, frameY: 110 },
+      { id: 'b', frameX: MOODBOARD_WIDTH - 360, frameY: 110 },
+    ];
+    const clamped = resolveNonOverlappingFrameOrigins(edgeLooks, {
+      a: getAiWingWidth(2, true),
+    });
+    expect(clamped.b.x).toBeLessThanOrEqual(MOODBOARD_WIDTH - FRAME_WIDTH - 24);
   });
 });

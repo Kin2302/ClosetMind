@@ -1,5 +1,6 @@
 using ClosetMind.Application.Abstractions;
 using ClosetMind.Application.Options;
+using ClosetMind.Infrastructure.FashionAi;
 using ClosetMind.Infrastructure.Llm;
 using ClosetMind.Infrastructure.Media;
 using ClosetMind.Infrastructure.Recognition;
@@ -89,12 +90,17 @@ public static class DependencyInjection
             .Validate(v => v.MaxUploadBytes is >= 65536 and <= 20 * 1024 * 1024, "Cloudinary:MaxUploadBytes must be 64 KB – 20 MB.")
             .ValidateOnStart();
 
+        services.AddOptions<FashionAiOptions>().BindConfiguration("FashionAi")
+            .Validate(v => v.TimeoutSeconds is >= 1 and <= 120, "FashionAi:TimeoutSeconds must be 1–120.")
+            .Validate(v => string.IsNullOrWhiteSpace(v.BaseUrl) || IsValidServiceUrl(v.BaseUrl), "FashionAi:BaseUrl must be HTTPS or loopback HTTP.")
+            .ValidateOnStart();
+
         services.AddMemoryCache();
         services.AddOptions<MemoryCacheOptions>()
             .Configure<IOptions<TryOnOptions>>((cacheOpts, tryOnOpts) =>
                 cacheOpts.SizeLimit = (long)tryOnOpts.Value.CacheSizeLimitMb * 1024 * 1024);
 
-        foreach (var name in new[] { "Groq", "Gemini", "OpenAiCompat", "OpenMeteo", "MetNo", "Recognition", "Fashn", "Modal", "Fal", "OmniTry" })
+        foreach (var name in new[] { "Groq", "Gemini", "OpenAiCompat", "OpenMeteo", "MetNo", "Recognition", "Fashn", "Modal", "Fal", "OmniTry", "FashionAi" })
         {
             services.AddHttpClient(name, client =>
                 {
@@ -126,6 +132,7 @@ public static class DependencyInjection
         services.AddTransient<IWeatherProvider, OpenMeteoWeatherProvider>();
         services.AddTransient<IDestinationSearchProvider, DestinationSearchProvider>();
         services.AddTransient<IMediaStorageService, CloudinaryMediaService>();
+        services.AddTransient<IFashionAiClient, PythonFashionAiClient>();
 
         return services;
     }
@@ -134,4 +141,9 @@ public static class DependencyInjection
         Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
         uri.Scheme == "https" &&
         string.IsNullOrEmpty(uri.UserInfo);
+
+    private static bool IsValidServiceUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        string.IsNullOrEmpty(uri.UserInfo) &&
+        (uri.Scheme == "https" || (uri.Scheme == "http" && uri.IsLoopback));
 }

@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/planner_models.dart';
 import '../../../../domain/models/travel_packing_models.dart';
-import '../../../../domain/models/wardrobe_catalog.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/widgets/tactile_button.dart';
 import '../view_models/planner_view_model.dart';
@@ -208,22 +207,6 @@ class _TravelPackConfigSheetState extends State<TravelPackConfigSheet> {
                   labelText: 'Nhu cầu riêng (không bắt buộc)',
                   hintText: 'VD: tránh giày cao gót, cần áo giữ ấm buổi tối',
                 ),
-              ),
-              const SizedBox(height: 10),
-              Text('Dịp mặc mặc định', style: textTheme.labelLarge),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  for (final entry in WardrobeCatalog.occasionLabels.entries)
-                    ChoiceChip(
-                      label: Text(entry.value),
-                      selected: vm.travelDefaultOccasion == entry.key,
-                      onSelected: (_) =>
-                          vm.setTravelDefaultOccasion(entry.key),
-                    ),
-                ],
               ),
               const SizedBox(height: 10),
               _TravelPerDayOverrideSection(
@@ -430,14 +413,10 @@ class _TravelDayOverrideRow extends StatelessWidget {
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
                     key: Key('travel_day_occasion_$dayIndex'),
-                    value: WardrobeCatalog.occasionLabels.containsKey(
-                      dayOverride.occasion,
-                    )
-                        ? dayOverride.occasion
-                        : 'casual',
+                    value: normalizeTravelOccasion(dayOverride.occasion),
                     itemHeight: 48,
                     items: [
-                      for (final entry in WardrobeCatalog.occasionLabels.entries)
+                      for (final entry in kTravelOccasionLabels.entries)
                         DropdownMenuItem<String>(
                           value: entry.key,
                           child: Text(entry.value, style: textTheme.bodySmall),

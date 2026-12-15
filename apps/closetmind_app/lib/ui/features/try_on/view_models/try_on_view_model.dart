@@ -76,7 +76,7 @@ class TryOnViewModel extends ChangeNotifier {
   final Map<String, ({Uint8List before, TryOnRunResult result})> _sessionCache = {};
 
   List<GarmentItem> get supportedGarments => _allItems
-      .where(TryOnService.isOutfitGarmentSupported)
+      .where(TryOnService.isGarmentSupported)
       .toList(growable: false);
 
   List<GarmentItem> get selectedGarments {
@@ -197,7 +197,7 @@ class TryOnViewModel extends ChangeNotifier {
   }
 
   void toggleGarment(GarmentItem item) {
-    if (TryOnService.mapOutfitCategory(item.category) == null) return;
+    if (!TryOnService.isGarmentSupported(item)) return;
     final nextItems = TryOnService.applyOutfitSlotSelection<GarmentItem>(
       selectedGarments,
       item,
@@ -213,12 +213,7 @@ class TryOnViewModel extends ChangeNotifier {
   }
 
   void selectGarmentById(String garmentId) {
-    for (final item in supportedGarments) {
-      if (item.id == garmentId) {
-        toggleGarment(item);
-        return;
-      }
-    }
+    selectOutfitByIds([garmentId]);
   }
 
   /// Selects an outfit by garment IDs (e.g. from Weekly Planner "Thử AI").

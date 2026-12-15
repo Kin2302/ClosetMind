@@ -1,12 +1,15 @@
 import {
+  Component,
+  lazy,
+  Suspense,
   useEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { AtelierScanBeam } from '../motion/AtelierMotion';
 import {
   ChevronsLeftRight,
   Download,
@@ -21,6 +24,31 @@ import {
   type TryOnHistoryEntry,
 } from '../../data/tryOnModels';
 import { resolveGarmentImageUrl } from '../../data/wardrobeRepo';
+
+const TryOnCurtain3DCanvas = lazy(() => import('./TryOnCurtain3DCanvas'));
+
+class CurtainErrorBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    return this.state.hasError ? this.props.fallback : this.props.children;
+  }
+}
+
+const LINEN_FALLBACK_OVERLAY = (
+  <div
+    className="h-full w-full"
+    style={{
+      background:
+        'linear-gradient(90deg, #dfd2bc 0%, #f2ebe0 22%, #e4d7c2 50%, #f2ebe0 78%, #dfd2bc 100%)',
+    }}
+  />
+);
 
 export type TryOnRunStage = 'idle' | 'preparing' | 'processing';
 
@@ -49,6 +77,13 @@ export function TryOnMirrorStage({
 }) {
   const prefersReduced = useReducedMotion();
   const isRunning = runStage !== 'idle';
+  const [curtainMounted, setCurtainMounted] = useState(isRunning);
+
+  useEffect(() => {
+    if (isRunning) {
+      setCurtainMounted(true);
+    }
+  }, [isRunning]);
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
@@ -208,9 +243,11 @@ export function TryOnMirrorStage({
               </div>
             )}
 
-            <span className="pointer-events-none absolute left-4 top-4 rounded-full border border-sand bg-surface/92 px-3 py-1 text-xs font-medium text-ink backdrop-blur-xs">
-              {personLabel}
-            </span>
+            {!isRunning && !curtainMounted && (
+              <span className="pointer-events-none absolute left-4 top-4 rounded-full border border-sand bg-surface/92 px-3 py-1 text-xs font-medium text-ink backdrop-blur-xs">
+                {personLabel}
+              </span>
+            )}
 
             <AnimatePresence>
             {selectedGarments.length > 0 && (
@@ -260,140 +297,40 @@ export function TryOnMirrorStage({
           </div>
         )}
 
-        {/* Fitting Room 2-Curtain Overlay (clean linen fabric, zero center popup) */}
-        <AnimatePresence>
-          {isRunning && (
-            <motion.div
-              key="tryon-curtain"
+        {/* Fitting Room 3D Linen Curtain Overlay (sweeps open to reveal result) */}
+        {prefersReduced ? (
+          <AnimatePresence>
+            {isRunning && (
+              <motion.div
+                key="tryon-curtain-reduced"
+                aria-hidden="true"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+              >
+                {LINEN_FALLBACK_OVERLAY}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        ) : (
+          curtainMounted && (
+            <div
               aria-hidden="true"
-              initial={prefersReduced ? { opacity: 0 } : { opacity: 1 }}
-              animate={{ opacity: 1 }}
-              exit={prefersReduced ? { opacity: 0 } : { opacity: 1 }}
-              transition={prefersReduced ? { duration: 0.18 } : { duration: 0.62 }}
               className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
             >
-              {/* Subtle warm backdrop behind curtain top edge */}
-              <div
-                className="absolute inset-x-0 top-0 h-5"
-                style={{
-                  background:
-                    'linear-gradient(180deg, rgba(24,23,21,0.18) 0%, rgba(24,23,21,0) 100%)',
-                }}
-              />
-
-              {/* Brushed brass curtain rod */}
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{
-                  opacity: 1,
-                  transition: prefersReduced ? { duration: 0.16 } : { duration: 0.22, delay: 0.04 },
-                }}
-                exit={{
-                  opacity: 0,
-                  transition: prefersReduced ? { duration: 0.16 } : { duration: 0.22, delay: 0.36 },
-                }}
-                className="absolute inset-x-3 top-3 z-30 flex items-center"
-              >
-                <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[#6e5028]/50 bg-[#c9a86d] shadow-xs" />
-                <div
-                  className="h-[7px] flex-1 shadow-[0_2px_6px_rgba(24,23,21,0.22)]"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, #7a5b32 0%, #c8a96e 35%, #ead8aa 55%, #8f6e3f 100%)',
-                  }}
-                />
-                <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[#6e5028]/50 bg-[#c9a86d] shadow-xs" />
-              </motion.div>
-
-              {/* Left linen curtain panel */}
-              <motion.div
-                initial={prefersReduced ? { opacity: 0 } : { x: '-104%' }}
-                animate={prefersReduced ? { opacity: 1 } : { x: '0%' }}
-                exit={prefersReduced ? { opacity: 0 } : { x: '-104%' }}
-                transition={
-                  prefersReduced
-                    ? { duration: 0.18 }
-                    : { duration: 0.56, ease: [0.22, 1, 0.36, 1] }
-                }
-                className="absolute bottom-0 left-0 top-3.5 z-20 w-[51.5%] shadow-[8px_0_24px_rgba(24,23,21,0.14)]"
-                style={{
-                  background:
-                    'linear-gradient(90deg, #dfd2bc 0%, #f5efe4 8%, #e4d7c2 18%, #f7f2e8 28%, #e1d4be 39%, #f4ede1 50%, #ddd0ba 61%, #f6f0e6 72%, #e2d5bf 83%, #efe7d9 93%, #d6c7ae 100%)',
-                }}
-              >
-                {/* Brass eyelet rings sliding with left panel */}
-                <div className="absolute -top-1.5 inset-x-0 flex justify-around px-2">
-                  {[0, 1, 2, 3, 4, 5].map((idx) => (
-                    <span
-                      key={idx}
-                      className="h-3.5 w-3.5 rounded-full border-2 border-[#a8864c] bg-transparent shadow-xs"
-                    />
-                  ))}
-                </div>
-
-                {/* Vertical drapery depth + gentle breathing fabric sheen */}
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(24,23,21,0.10) 0%, rgba(255,255,255,0.06) 24%, rgba(24,23,21,0.08) 100%)',
-                  }}
-                />
-                {!prefersReduced && (
-                  <motion.div
-                    animate={{ opacity: [0.04, 0.16, 0.04] }}
-                    transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-                    className="absolute inset-0 bg-surface"
+              <CurtainErrorBoundary fallback={isRunning ? LINEN_FALLBACK_OVERLAY : null}>
+                <Suspense fallback={isRunning ? LINEN_FALLBACK_OVERLAY : null}>
+                  <TryOnCurtain3DCanvas
+                    isOpen={!isRunning}
+                    onExitComplete={() => setCurtainMounted(false)}
                   />
-                )}
-              </motion.div>
-
-              {/* Right linen curtain panel */}
-              <motion.div
-                initial={prefersReduced ? { opacity: 0 } : { x: '104%' }}
-                animate={prefersReduced ? { opacity: 1 } : { x: '0%' }}
-                exit={prefersReduced ? { opacity: 0 } : { x: '104%' }}
-                transition={
-                  prefersReduced
-                    ? { duration: 0.18 }
-                    : { duration: 0.56, ease: [0.22, 1, 0.36, 1] }
-                }
-                className="absolute bottom-0 right-0 top-3.5 z-10 w-[51.5%] shadow-[-8px_0_24px_rgba(24,23,21,0.12)]"
-                style={{
-                  background:
-                    'linear-gradient(270deg, #dfd2bc 0%, #f5efe4 8%, #e4d7c2 18%, #f7f2e8 28%, #e1d4be 39%, #f4ede1 50%, #ddd0ba 61%, #f6f0e6 72%, #e2d5bf 83%, #efe7d9 93%, #d6c7ae 100%)',
-                }}
-              >
-                {/* Brass eyelet rings sliding with right panel */}
-                <div className="absolute -top-1.5 inset-x-0 flex justify-around px-2">
-                  {[0, 1, 2, 3, 4, 5].map((idx) => (
-                    <span
-                      key={idx}
-                      className="h-3.5 w-3.5 rounded-full border-2 border-[#a8864c] bg-transparent shadow-xs"
-                    />
-                  ))}
-                </div>
-
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(24,23,21,0.10) 0%, rgba(255,255,255,0.06) 24%, rgba(24,23,21,0.08) 100%)',
-                  }}
-                />
-                {!prefersReduced && (
-                  <motion.div
-                    animate={{ opacity: [0.04, 0.16, 0.04] }}
-                    transition={{ duration: 3.2, delay: 0.4, repeat: Infinity, ease: 'easeInOut' }}
-                    className="absolute inset-0 bg-surface"
-                  />
-                )}
-              </motion.div>
-
-              <AtelierScanBeam variant="mirror" />
-            </motion.div>
-          )}
-        </AnimatePresence>
+                </Suspense>
+              </CurtainErrorBoundary>
+            </div>
+          )
+        )}
       </div>
 
       {/* Below-Mirror Running Status Bar */}

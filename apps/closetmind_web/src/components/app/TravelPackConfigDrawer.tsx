@@ -2,15 +2,12 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronDown, Compass, Loader2, MapPin, X } from 'lucide-react';
 import type { GarmentItem } from '../../data/sampleGarments';
-import { OCCASION_LABELS } from '../../data/wardrobeCatalog';
 import {
   formatVietnameseDayLabel,
   parseDateKey,
-  PLANNER_OCCASIONS,
   STYLE_PRESET_ORDER,
   STYLE_PRESETS,
   toDateKey,
-  type PlannerOccasion,
   type StylePresetKey,
 } from '../../data/plannerModels';
 import {
@@ -19,6 +16,8 @@ import {
   PACKING_MODE_ORDER,
   POPULAR_TRAVEL_DESTINATIONS,
   TRAVEL_CONCEPT_PRESETS,
+  TRAVEL_OCCASIONS,
+  TRAVEL_OCCASION_LABELS,
   type PackingModeKey,
 } from '../../data/packingModels';
 import { AnchorGarmentPicker } from './AnchorGarmentPicker';
@@ -35,8 +34,6 @@ export function TravelPackConfigDrawer({
   onDayCountChange,
   packingMode,
   onPackingModeChange,
-  defaultOccasion,
-  onDefaultOccasionChange,
   dayOverrides,
   onDayOverrideChange,
   concepts,
@@ -60,8 +57,6 @@ export function TravelPackConfigDrawer({
   onDayCountChange: (count: number) => void;
   packingMode: PackingModeKey;
   onPackingModeChange: (mode: PackingModeKey) => void;
-  defaultOccasion: PlannerOccasion;
-  onDefaultOccasionChange: (occ: PlannerOccasion) => void;
   dayOverrides: readonly PlannerDayOverride[];
   onDayOverrideChange: (index: number, patch: Partial<PlannerDayOverride>) => void;
   concepts: readonly string[];
@@ -336,114 +331,91 @@ export function TravelPackConfigDrawer({
                 </p>
               </div>
 
-              {/* Default Occasion + Per-day customization */}
-              <div className="space-y-3">
-                <div>
-                  <p className="mt-0 mb-2 text-sm font-medium text-ink">Hoạt động chính</p>
-                  <div className="flex flex-wrap gap-2">
-                    {PLANNER_OCCASIONS.map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => onDefaultOccasionChange(key)}
-                        aria-pressed={defaultOccasion === key}
-                        className={`min-h-[44px] rounded-full border px-4 text-sm font-medium transition-colors cursor-pointer ${
-                          defaultOccasion === key
-                            ? 'border-espresso bg-espresso text-alabaster'
-                            : 'border-sand bg-surface text-umber hover:text-ink'
-                        }`}
-                      >
-                        {OCCASION_LABELS[key] ?? key}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {/* Per-day customization */}
+              <div className="rounded-2xl border border-sand bg-surface">
+                <button
+                  type="button"
+                  onClick={() => setPerDayExpanded((v) => !v)}
+                  aria-expanded={perDayExpanded}
+                  className="flex min-h-[48px] w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-ink cursor-pointer"
+                >
+                  <span>Tùy chỉnh riêng từng ngày</span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-umber transition-transform ${
+                      perDayExpanded ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
 
-                <div className="rounded-2xl border border-sand bg-surface">
-                  <button
-                    type="button"
-                    onClick={() => setPerDayExpanded((v) => !v)}
-                    aria-expanded={perDayExpanded}
-                    className="flex min-h-[48px] w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-ink cursor-pointer"
-                  >
-                    <span>Tùy chỉnh riêng từng ngày</span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-umber transition-transform ${
-                        perDayExpanded ? 'rotate-180' : ''
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {perDayExpanded && (
-                    <div className="space-y-3 border-t border-sand px-4 py-4">
-                      {Array.from({ length: dayCount }, (_, i) => {
-                        const d = new Date(
-                          parsedStart.getFullYear(),
-                          parsedStart.getMonth(),
-                          parsedStart.getDate() + i,
-                        );
-                        const dayMeta = formatVietnameseDayLabel(toDateKey(d));
-                        const current = dayOverrides[i] ?? {
-                          occasion: defaultOccasion,
-                          note: '',
-                        };
-                        return (
-                          <div
-                            key={i}
-                            className="space-y-2 rounded-xl border border-sand/80 bg-alabaster p-3"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-ink">
-                                Ngày {i + 1} · {dayMeta.shortDate}
-                              </span>
-                              <div className="flex flex-wrap gap-1.5">
-                                {PLANNER_OCCASIONS.map((occKey) => {
-                                  const active = current.occasion === occKey;
-                                  return (
-                                    <button
-                                      key={occKey}
-                                      type="button"
-                                      onClick={() =>
-                                        onDayOverrideChange(i, { occasion: occKey })
-                                      }
-                                      aria-pressed={active}
-                                      className={`min-h-[36px] rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                                        active
-                                          ? 'border-espresso bg-espresso text-alabaster'
-                                          : 'border-sand bg-surface text-umber hover:text-ink'
-                                      }`}
-                                    >
-                                      {OCCASION_LABELS[occKey] ?? occKey}
-                                    </button>
-                                  );
-                                })}
-                              </div>
+                {perDayExpanded && (
+                  <div className="space-y-3 border-t border-sand px-4 py-4">
+                    {Array.from({ length: dayCount }, (_, i) => {
+                      const d = new Date(
+                        parsedStart.getFullYear(),
+                        parsedStart.getMonth(),
+                        parsedStart.getDate() + i,
+                      );
+                      const dayMeta = formatVietnameseDayLabel(toDateKey(d));
+                      const current = dayOverrides[i] ?? {
+                        occasion: 'casual',
+                        note: '',
+                      };
+                      return (
+                        <div
+                          key={i}
+                          className="space-y-2 rounded-xl border border-sand/80 bg-alabaster p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-ink">
+                              Ngày {i + 1} · {dayMeta.shortDate}
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {TRAVEL_OCCASIONS.map((occKey) => {
+                                const active = current.occasion === occKey;
+                                return (
+                                  <button
+                                    key={occKey}
+                                    type="button"
+                                    onClick={() =>
+                                      onDayOverrideChange(i, { occasion: occKey })
+                                    }
+                                    aria-pressed={active}
+                                    className={`min-h-[36px] rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                                      active
+                                        ? 'border-espresso bg-espresso text-alabaster'
+                                        : 'border-sand bg-surface text-umber hover:text-ink'
+                                    }`}
+                                  >
+                                    {TRAVEL_OCCASION_LABELS[occKey]}
+                                  </button>
+                                );
+                              })}
                             </div>
-                            <input
-                              type="text"
-                              maxLength={120}
-                              value={current.note}
-                              onChange={(e) =>
-                                onDayOverrideChange(i, { note: e.target.value })
-                              }
-                              placeholder="Hoạt động riêng ngày này (VD: đi chùa, ăn tối)"
-                              className="min-h-[40px] w-full rounded-lg border border-sand bg-surface px-3 text-xs text-ink placeholder:text-umber"
-                            />
-                            <AnchorGarmentPicker
-                              items={wardrobeItems}
-                              selectedIds={current.anchorItemIds ?? []}
-                              compact
-                              onChange={(anchorItemIds) =>
-                                onDayOverrideChange(i, { anchorItemIds })
-                              }
-                            />
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={current.note}
+                            onChange={(e) =>
+                              onDayOverrideChange(i, { note: e.target.value })
+                            }
+                            placeholder="Hoạt động riêng ngày này (VD: đi chùa, ăn tối)"
+                            className="min-h-[40px] w-full rounded-lg border border-sand bg-surface px-3 text-xs text-ink placeholder:text-umber"
+                          />
+                          <AnchorGarmentPicker
+                            items={wardrobeItems}
+                            selectedIds={current.anchorItemIds ?? []}
+                            compact
+                            onChange={(anchorItemIds) =>
+                              onDayOverrideChange(i, { anchorItemIds })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Style Preset */}
@@ -476,7 +448,7 @@ export function TravelPackConfigDrawer({
             <div className="border-t border-sand bg-surface px-6 py-4">
               {!canMakeOutfit && (
                 <p className="mt-0 mb-2.5 text-xs text-terra-ink">
-                  Tủ đồ cần ít nhất Áo + Quần/Chân váy (hoặc Váy liền + Giày) để xếp vali.
+                  Tủ đồ cần ít nhất Áo + Quần/Chân váy (hoặc Váy liền) để xếp vali.
                 </p>
               )}
               {canMakeOutfit && destination.trim().length < 2 && (

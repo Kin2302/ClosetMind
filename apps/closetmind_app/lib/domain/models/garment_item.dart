@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import 'fashion_ai_models.dart';
+
 /// Core wardrobe item model aligned with Backend .NET 10 `OutfitItem`
 /// and Firestore `users/{uid}/garments/{id}` documents.
 @immutable
@@ -26,6 +28,11 @@ class GarmentItem {
     this.wearCount = 0,
     this.lastWornAt,
     this.price,
+    this.enLabel,
+    this.lifeTags,
+    this.embeddingInt8Base64,
+    this.scale,
+    this.embeddingModelVersion,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -50,31 +57,60 @@ class GarmentItem {
   final int wearCount;
   final DateTime? lastWornAt;
   final int? price;
+  final String? enLabel;
+  final List<String>? lifeTags;
+  final String? embeddingInt8Base64;
+  final double? scale;
+  final String? embeddingModelVersion;
   final DateTime createdAt;
   final DateTime updatedAt;
 
   /// Serializes strictly to the .NET 10 `OutfitItem` request contract.
   Map<String, dynamic> toBackendOutfitItemJson() {
+    final cleanEnLabel = sanitizeEnLabel(enLabel);
+    final cleanLifeTags = sanitizeLifeTags(lifeTags);
+    final vec = embeddingInt8Base64;
+    final hasVec = vec != null && vec.isNotEmpty && vec.length <= 2048;
+
     return {
       'itemId': id,
       'name': name,
       'category': category,
       'subcategory': subcategory,
-      'colors': colors,
+      'colors': colors.take(5).toList(growable: false),
       'pattern': pattern,
       'fit': fit,
       'formality': formality,
       'weatherWeight': weatherWeight,
-      'details': details,
-      'styleTags': styleTags,
-      'occasions': occasions,
+      'details': details.take(6).toList(growable: false),
+      'styleTags': styleTags.take(5).toList(growable: false),
+      'occasions': occasions.take(7).toList(growable: false),
       'isFavorite': isFavorite,
       'wearCount': wearCount,
       if (lastWornAt != null) 'lastWornAt': lastWornAt!.toUtc().toIso8601String(),
+      'enLabel': ?cleanEnLabel,
+      if (cleanLifeTags.isNotEmpty) 'lifeTags': cleanLifeTags,
+      if (hasVec) 'embeddingInt8Base64': vec,
+      if (isValidEmbedScale(scale)) 'scale': scale,
     };
   }
 
   Map<String, dynamic> toFirestoreMap() {
+    final cleanEnLabel = sanitizeEnLabel(enLabel);
+    final cleanLifeTags = lifeTags == null ? null : sanitizeLifeTags(lifeTags);
+    final vec = embeddingInt8Base64;
+    final cleanVec = (vec != null && vec.isNotEmpty && vec.length <= 2048)
+        ? vec
+        : null;
+    final cleanScale = isValidEmbedScale(scale) ? scale : null;
+    final cleanVersion =
+        embeddingModelVersion != null && embeddingModelVersion!.trim().isNotEmpty
+        ? embeddingModelVersion!.trim().substring(
+            0,
+            embeddingModelVersion!.trim().length.clamp(0, 120),
+          )
+        : null;
+
     return {
       'name': name,
       'category': category,
@@ -95,6 +131,12 @@ class GarmentItem {
       'wearCount': wearCount,
       'lastWornAt': lastWornAt != null ? Timestamp.fromDate(lastWornAt!) : null,
       'price': price,
+      'enLabel': ?cleanEnLabel,
+      if (cleanLifeTags != null && cleanLifeTags.isNotEmpty)
+        'lifeTags': cleanLifeTags,
+      'embeddingInt8Base64': ?cleanVec,
+      'scale': ?cleanScale,
+      'embeddingModelVersion': ?cleanVersion,
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': Timestamp.fromDate(updatedAt),
     };
@@ -102,6 +144,20 @@ class GarmentItem {
 
   factory GarmentItem.fromMap(String id, Map<String, dynamic> map) {
     final now = DateTime.now();
+    final rawVec = map['embeddingInt8Base64'];
+    final cleanVec =
+        rawVec is String && rawVec.isNotEmpty && rawVec.length <= 2048
+        ? rawVec
+        : null;
+    final rawScale = map['scale'];
+    final cleanScale = isValidEmbedScale(rawScale)
+        ? (rawScale as num).toDouble()
+        : null;
+    final rawVersion = map['embeddingModelVersion'];
+    final cleanVersion = rawVersion is String && rawVersion.trim().isNotEmpty
+        ? rawVersion.trim().substring(0, rawVersion.trim().length.clamp(0, 120))
+        : null;
+
     return GarmentItem(
       id: id,
       name: (map['name'] as String?)?.trim() ?? '',
@@ -123,6 +179,13 @@ class GarmentItem {
       wearCount: (map['wearCount'] as num?)?.toInt() ?? 0,
       lastWornAt: _readDateTime(map['lastWornAt']),
       price: (map['price'] as num?)?.toInt(),
+      enLabel: sanitizeEnLabel(map['enLabel']),
+      lifeTags: map['lifeTags'] is List
+          ? sanitizeLifeTags(map['lifeTags'])
+          : null,
+      embeddingInt8Base64: cleanVec,
+      scale: cleanScale,
+      embeddingModelVersion: cleanVersion,
       createdAt: _readDateTime(map['createdAt']) ?? now,
       updatedAt: _readDateTime(map['updatedAt']) ?? now,
     );
@@ -149,6 +212,13 @@ class GarmentItem {
     int? wearCount,
     DateTime? lastWornAt,
     int? price,
+    String? enLabel,
+    List<String>? lifeTags,
+    String? embeddingInt8Base64,
+    double? scale,
+    String? embeddingModelVersion,
+    bool clearEmbedding = false,
+    bool clearHiddenMetadata = false,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -173,6 +243,15 @@ class GarmentItem {
       wearCount: wearCount ?? this.wearCount,
       lastWornAt: lastWornAt ?? this.lastWornAt,
       price: price ?? this.price,
+      enLabel: clearHiddenMetadata ? null : (enLabel ?? this.enLabel),
+      lifeTags: clearHiddenMetadata ? null : (lifeTags ?? this.lifeTags),
+      embeddingInt8Base64: clearEmbedding
+          ? null
+          : (embeddingInt8Base64 ?? this.embeddingInt8Base64),
+      scale: clearEmbedding ? null : (scale ?? this.scale),
+      embeddingModelVersion: clearEmbedding
+          ? null
+          : (embeddingModelVersion ?? this.embeddingModelVersion),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

@@ -8,58 +8,24 @@ internal static class LlmFallbackChecks
 {
     public static void Add(List<(string Name, Func<Task> Run)> tests)
     {
-        tests.Add(("llm fallback: Groq 429 falls back once to Gemini for suggestions, preferences, and weekly", async () =>
+        tests.Add(("llm fallback: Groq 429 falls back once to Gemini for suggestions, garment-embed, and weekly", async () =>
         {
             using var app = new ApiFactory();
             var hosts = new List<string>();
-            app.Reply = (request, _) =>
+            app.Reply = async (request, ct) =>
             {
-                var host = request.RequestUri!.Host;
+                if (request.RequestUri!.AbsolutePath is "/ai/recommend" or "/ai/embed-garment")
+                    return await Samples.DefaultPipelineReply(request, ct);
+
+                var host = request.RequestUri.Host;
                 hosts.Add(host);
                 if (host == "api.groq.com")
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
                     {
                         Content = new StringContent("GROQ_RATE_LIMIT")
-                    });
+                    };
 
-                var path = request.RequestUri!.AbsolutePath;
-                if (hosts.Count(h => h == "generativelanguage.googleapis.com") == 1)
-                {
-                    return Task.FromResult(GeminiJson(new
-                    {
-                        outfits = new[]
-                        {
-                            new
-                            {
-                                itemIds = new[] { "a1", "q1", "g1" },
-                                explanation = "Áo trắng phối quần đen và giày trắng gọn gàng.",
-                                styleBadges = new[] { "Tông trung tính" }
-                            }
-                        }
-                    }));
-                }
-                if (hosts.Count(h => h == "generativelanguage.googleapis.com") == 2)
-                {
-                    return Task.FromResult(GeminiJson(new
-                    {
-                        rules = new[]
-                        {
-                            new { mode = "require", category = "top", field = "colors", value = "white" }
-                        },
-                        softPreferences = "",
-                        unresolved = Array.Empty<string>()
-                    }));
-                }
-
-                return Task.FromResult(GeminiJson(new
-                {
-                    days = new[]
-                    {
-                        new { date = "2026-11-30", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Ngày 1 gọn gàng.", styleBadges = new[] { "Tông trung tính" } },
-                        new { date = "2026-12-01", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Ngày 2 gọn gàng.", styleBadges = new[] { "Tông trung tính" } },
-                        new { date = "2026-12-02", itemIds = new[] { "a1", "q1", "g1" }, explanation = "Ngày 3 gọn gàng.", styleBadges = new[] { "Tông trung tính" } }
-                    }
-                }));
+                return await Samples.DefaultPipelineReply(request, ct);
             };
 
             using var client = app.CreateClient();
@@ -67,10 +33,15 @@ internal static class LlmFallbackChecks
             using var suggestResp = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(suggestResp.StatusCode == HttpStatusCode.OK, $"Expected 200 on suggest fallback, got {suggestResp.StatusCode}");
 
-            var prefPayload = JsonSerializer.SerializeToNode(Samples.Outfit())!;
-            prefPayload["preferences"] = "phải có áo trắng";
-            using var prefResp = await client.PostAsJsonAsync("/api/outfit-suggestions/preferences", prefPayload);
-            Expect(prefResp.StatusCode == HttpStatusCode.OK, $"Expected 200 on preferences fallback, got {prefResp.StatusCode}");
+            using var embedResp = await client.PostAsJsonAsync("/api/garments/embed", new
+            {
+                itemId = "a1",
+                name = "Áo trắng",
+                category = "top",
+                colors = new[] { "white" },
+                refreshMetadata = true
+            });
+            Expect(embedResp.StatusCode == HttpStatusCode.OK, $"Expected 200 on embed metadata fallback, got {embedResp.StatusCode}");
 
             var weeklyPayload = new
             {
@@ -86,8 +57,8 @@ internal static class LlmFallbackChecks
             Expect(weeklyResp.StatusCode == HttpStatusCode.OK, $"Expected 200 on weekly fallback, got {weeklyResp.StatusCode}");
 
             Expect(hosts.Count(h => h == "api.groq.com") == 1 &&
-                   hosts.Count(h => h == "generativelanguage.googleapis.com") == 4,
-                $"Expected 1 Groq (then cooled down) + 4 Gemini calls, got {string.Join(",", hosts)}");
+                   hosts.Count(h => h == "generativelanguage.googleapis.com") == 5,
+                $"Expected 1 Groq (then cooled down) + 5 Gemini calls (2 suggest + 1 embed + 2 weekly), got {string.Join(",", hosts)}");
         }));
 
         tests.Add(("llm fallback: Groq 503 then Gemini 429 returns safe 429 without leaking raw body", async () =>
@@ -159,20 +130,16 @@ internal static class LlmFallbackChecks
         {
             using var geminiOnlyApp = new ApiFactory { GroqKey = "" };
             var hosts = new List<string>();
-            geminiOnlyApp.Reply = (request, _) =>
+            geminiOnlyApp.Reply = async (request, ct) =>
             {
-                hosts.Add(request.RequestUri!.Host);
-                return Task.FromResult(GeminiJson(new
-                {
-                    outfits = new[]
-                    {
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ trắng đen từ Gemini.", styleBadges = new[] { "Tông trung tính" } }
-                    }
-                }));
+                if (request.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(request, ct);
+                hosts.Add(request.RequestUri.Host);
+                return await Samples.DefaultPipelineReply(request, ct);
             };
             using var client1 = geminiOnlyApp.CreateClient();
             using var resp1 = await client1.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
-            Expect(resp1.StatusCode == HttpStatusCode.OK && hosts.SequenceEqual(["generativelanguage.googleapis.com"]),
+            Expect(resp1.StatusCode == HttpStatusCode.OK && hosts.Distinct().SequenceEqual(["generativelanguage.googleapis.com"]),
                 $"Expected direct Gemini call, got {resp1.StatusCode} ({string.Join(",", hosts)})");
 
             using var noKeyApp = new ApiFactory { GroqKey = "", GeminiKey = "" };
@@ -199,13 +166,15 @@ internal static class LlmFallbackChecks
         {
             using var app = new ApiFactory { GroqKey = "", GroqKeys = "groq-key-1, groq-key-2" };
             var usedAuthHeaders = new List<string>();
-            app.Reply = (request, _) =>
+            app.Reply = async (request, ct) =>
             {
+                if (request.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(request, ct);
                 var auth = request.Headers.Authorization?.Parameter ?? "";
                 usedAuthHeaders.Add(auth);
                 if (auth == "groq-key-1")
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("429") });
-                return Task.FromResult(Samples.GroqResult(["a1", "q1", "g1"]));
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("429") };
+                return await Samples.DefaultPipelineReply(request, ct);
             };
 
             using var client = app.CreateClient();
@@ -213,8 +182,8 @@ internal static class LlmFallbackChecks
             Expect(r1.StatusCode == HttpStatusCode.OK, $"Expected 200 after rotating key, got {r1.StatusCode}");
             using var r2 = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(r2.StatusCode == HttpStatusCode.OK, $"Expected 200 on second call, got {r2.StatusCode}");
-            Expect(usedAuthHeaders.Contains("groq-key-1") && usedAuthHeaders.Count(h => h == "groq-key-2") == 2,
-                $"Expected key-1 429 then key-2 used twice without retrying cooled key-1, got: {string.Join(",", usedAuthHeaders)}");
+            Expect(usedAuthHeaders.Contains("groq-key-1") && usedAuthHeaders.Count(h => h == "groq-key-2") >= 2,
+                $"Expected key-1 429 then key-2 used without retrying cooled key-1, got: {string.Join(",", usedAuthHeaders)}");
         }));
 
         tests.Add(("llm fallback: primary stall still reserves budget for Gemini fallback", async () =>
@@ -223,24 +192,20 @@ internal static class LlmFallbackChecks
             var hosts = new List<string>();
             app.Reply = async (request, ct) =>
             {
-                hosts.Add(request.RequestUri!.Host);
+                if (request.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(request, ct);
+                hosts.Add(request.RequestUri.Host);
                 if (request.RequestUri.Host == "api.groq.com")
                 {
                     await Task.Delay(Timeout.Infinite, ct);
                 }
-                return GeminiJson(new
-                {
-                    outfits = new[]
-                    {
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tông trung tính" } }
-                    }
-                });
+                return await Samples.DefaultPipelineReply(request, ct);
             };
 
             using var client = app.CreateClient();
             using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200 from Gemini fallback after Groq stall, got {resp.StatusCode}");
-            Expect(hosts.SequenceEqual(["api.groq.com", "generativelanguage.googleapis.com"]),
+            Expect(hosts.Distinct().SequenceEqual(["api.groq.com", "generativelanguage.googleapis.com"]),
                 $"Expected Groq -> Gemini fallback, got {string.Join(",", hosts)}");
         }));
 
@@ -253,45 +218,29 @@ internal static class LlmFallbackChecks
                 OpenAiCompatModel = "qwen/qwen3-free"
             };
             var hosts = new List<string>();
-            app.Reply = (request, _) =>
+            app.Reply = async (request, ct) =>
             {
-                hosts.Add(request.RequestUri!.Host);
+                if (request.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(request, ct);
+
+                hosts.Add(request.RequestUri.Host);
                 if (request.RequestUri.Host == "api.groq.com")
                 {
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = JsonContent.Create(new
                         {
-                            choices = new[] { new { finish_reason = "length", message = new { content = "{\"outfits\":[" } } }
+                            choices = new[] { new { finish_reason = "length", message = new { content = "{\"understood\":[" } } }
                         })
-                    });
+                    };
                 }
                 if (request.RequestUri.Host == "generativelanguage.googleapis.com")
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
 
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = JsonContent.Create(new
-                    {
-                        choices = new[]
-                        {
-                            new
-                            {
-                                finish_reason = "stop",
-                                message = new
-                                {
-                                    content = JsonSerializer.Serialize(new
-                                    {
-                                        outfits = new[]
-                                        {
-                                            new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tông trung tính" } }
-                                        }
-                                    })
-                                }
-                            }
-                        }
-                    })
-                });
+                var defaultGroq = await Samples.DefaultPipelineReply(
+                    new HttpRequestMessage(HttpMethod.Post, "https://api.groq.com/openai/v1/chat/completions") { Content = request.Content },
+                    ct);
+                return defaultGroq;
             };
 
             using var client = app.CreateClient();
@@ -307,8 +256,11 @@ internal static class LlmFallbackChecks
             string? gptOssBody = null;
             gptOssApp.Reply = async (req, ct) =>
             {
-                gptOssBody = await req.Content!.ReadAsStringAsync(ct);
-                return Samples.GroqResult(["a1", "q1", "g1"]);
+                if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(req, ct);
+                var raw = await req.Content!.ReadAsStringAsync(ct);
+                gptOssBody ??= raw;
+                return await Samples.DefaultPipelineReply(new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") }, ct);
             };
             using var c1 = gptOssApp.CreateClient();
             using var r1 = await c1.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
@@ -320,8 +272,11 @@ internal static class LlmFallbackChecks
             string? qwenBody = null;
             qwenApp.Reply = async (req, ct) =>
             {
-                qwenBody = await req.Content!.ReadAsStringAsync(ct);
-                return Samples.GroqResult(["a1", "q1", "g1"]);
+                if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(req, ct);
+                var raw = await req.Content!.ReadAsStringAsync(ct);
+                qwenBody ??= raw;
+                return await Samples.DefaultPipelineReply(new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") }, ct);
             };
             using var c2 = qwenApp.CreateClient();
             using var r2 = await c2.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
@@ -330,36 +285,35 @@ internal static class LlmFallbackChecks
                 "Expected reasoning_effort omitted for qwen/qwen3.8-27b");
         }));
 
-        tests.Add(("llm gemini intra-fallback: 503 on primary model falls back to FastModel with LOW thinking", async () =>
+        tests.Add(("llm gemini intra-fallback: 503 on fast model falls back to next model with LOW thinking", async () =>
         {
             using var app = new ApiFactory { GroqKey = "" };
             var paths = new List<string>();
-            string? fastBody = null;
+            string? fallbackBody = null;
             app.Reply = async (req, ct) =>
             {
-                paths.Add(req.RequestUri!.AbsolutePath);
-                if (req.RequestUri.AbsolutePath.Contains("gemini-4-hydrogen", StringComparison.Ordinal))
+                if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(req, ct);
+
+                paths.Add(req.RequestUri.AbsolutePath);
+                if (req.RequestUri.AbsolutePath.Contains("gemini-3.5-flash-lite", StringComparison.Ordinal))
                     return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
 
-                fastBody = await req.Content!.ReadAsStringAsync(ct);
-                return GeminiJson(new
-                {
-                    outfits = new[]
-                    {
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tông trung tính" } }
-                    }
-                });
+                var raw = await req.Content!.ReadAsStringAsync(ct);
+                fallbackBody ??= raw;
+                return await Samples.DefaultPipelineReply(
+                    new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") },
+                    ct);
             };
 
             using var client = app.CreateClient();
             using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200 after intra-provider fallback, got {resp.StatusCode}");
-            Expect(paths.Count == 2 &&
-                   paths[0].Contains("gemini-4-hydrogen", StringComparison.Ordinal) &&
-                   paths[1].Contains("gemini-3.5-flash-lite", StringComparison.Ordinal),
-                $"Expected primary -> fast fallback, got: {string.Join(",", paths)}");
-            Expect(fastBody is not null && fastBody.Contains("\"thinkingLevel\":\"LOW\"", StringComparison.Ordinal),
-                "Expected LOW thinking level clamped on flash-lite");
+            Expect(paths.Contains("/v1beta/models/gemini-3.5-flash-lite:generateContent") &&
+                   paths.Contains("/v1beta/models/gemini-4-hydrogen:generateContent"),
+                $"Expected flash-lite -> primary fallback, got: {string.Join(",", paths)}");
+            Expect(fallbackBody is not null && fallbackBody.Contains("\"thinkingLevel\":\"LOW\"", StringComparison.Ordinal),
+                "Expected LOW thinking level on fallback");
         }));
 
         tests.Add(("destination search: 429 on google_search does not cool down main gemini chat key pool", async () =>
@@ -397,13 +351,19 @@ internal static class LlmFallbackChecks
                     };
                 }
 
+                if (uri.AbsolutePath == "/ai/recommend")
+                {
+                    return await Samples.DefaultPipelineReply(req, ct);
+                }
+
                 var reqBody = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
                 if (reqBody.Contains("google_search", StringComparison.Ordinal))
                 {
                     return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("SEARCH_429") };
                 }
 
-                if (!reqBody.Contains("itemIds", StringComparison.Ordinal))
+                if (reqBody.Contains("destination_seasonal_profile", StringComparison.Ordinal) ||
+                    reqBody.Contains("travelWindow", StringComparison.Ordinal))
                 {
                     return GeminiJson(new
                     {
@@ -418,16 +378,9 @@ internal static class LlmFallbackChecks
                     });
                 }
 
-                return GeminiJson(new
-                {
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo be phối quần đen và giày trắng.", styleBadges = new[] { "Nhẹ nhàng" } },
-                        new { date = d3, itemIds = new[] { "a1", "q2", "g1" }, explanation = "Áo trắng phối quần xanh và giày trắng.", styleBadges = new[] { "Tối giản" } }
-                    },
-                    missingItemHints = Array.Empty<string>()
-                });
+                return await Samples.DefaultPipelineReply(
+                    new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(reqBody, System.Text.Encoding.UTF8, "application/json") },
+                    ct);
             };
 
             var payload = new

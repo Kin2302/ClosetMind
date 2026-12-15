@@ -41,23 +41,23 @@ internal static class StylistAgentChecks
             var d2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)).ToString("yyyy-MM-dd");
             var d3 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)).ToString("yyyy-MM-dd");
 
-            app.Reply = (req, _) =>
+            app.Reply = async (req, ct) =>
             {
                 var uri = req.RequestUri!;
                 if (uri.Host.Contains("geocoding-api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         results = new[]
                         {
                             new { name = "Đà Lạt", country = "Việt Nam", latitude = 11.94, longitude = 108.45 }
                         }
-                    }));
+                    });
                 }
 
                 if (uri.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         daily = new
                         {
@@ -67,12 +67,12 @@ internal static class StylistAgentChecks
                             temperature_2m_min = new[] { 14.0, 13.0, 15.0 },
                             precipitation_probability_max = new[] { 20, 70, 15 }
                         }
-                    }));
+                    });
                 }
 
                 if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         candidates = new[]
                         {
@@ -108,18 +108,20 @@ internal static class StylistAgentChecks
                                 }
                             }
                         }
-                    }));
+                    });
                 }
 
-                return Task.FromResult(Samples.GroqContent(new
+                if (uri.AbsolutePath == "/ai/recommend")
                 {
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1", "c1" }, explanation = "Áo trắng phối quần đen và giày trắng, thêm áo khoác cho tiết trời mát.", styleBadges = new[] { "Tông trung tính" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1", "c1" }, explanation = "Áo be cùng quần đen và giày trắng phù hợp ngày có mưa.", styleBadges = new[] { "Hợp trời mưa" } },
-                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng kết hợp quần đen và giày trắng gọn nhẹ dạo phố.", styleBadges = new[] { "Tối giản" } }
-                    }
-                }));
+                    return Samples.FashionAiRecommendJson("travel_capsule", days:
+                    [
+                        (0, d1, "casual", ["a1", "q1", "g1", "c1"]),
+                        (1, d2, "study", ["a2", "q1", "g1", "c1"]),
+                        (2, d3, "work", ["a1", "q1", "g1"])
+                    ]);
+                }
+
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var client = app.CreateClient();
@@ -143,11 +145,10 @@ internal static class StylistAgentChecks
             Expect(summary.GetProperty("packingTips").GetArrayLength() >= 2, "Expected weather and etiquette packing tips");
 
             var steps = body.GetProperty("agentSteps");
-            Expect(steps.GetArrayLength() == 5, $"Expected 5 agentSteps (incl. Round 2 review), got {steps.GetArrayLength()}");
+            Expect(steps.GetArrayLength() == 4, $"Expected 4 agentSteps, got {steps.GetArrayLength()}");
             Expect(steps[0].GetProperty("toolName").GetString() == "search_destination_context", "Unexpected step 0");
             Expect(steps[0].GetProperty("status").GetString() == "ok", "Expected step 0 status ok");
             Expect(steps[3].GetProperty("toolName").GetString() == "compose_travel_capsule", "Unexpected step 3");
-            Expect(steps[4].GetProperty("toolName").GetString() == "review_travel_capsule", "Unexpected step 4");
 
             var days = body.GetProperty("days");
             Expect(days.GetArrayLength() == 3, "Expected 3 days");
@@ -211,47 +212,12 @@ internal static class StylistAgentChecks
                             }
                         });
                     }
-                    return JsonOk(new
-                    {
-                        candidates = new[]
-                        {
-                            new
-                            {
-                                finishReason = "STOP",
-                                content = new
-                                {
-                                    parts = new[]
-                                    {
-                                        new
-                                        {
-                                            text = JsonSerializer.Serialize(new
-                                            {
-                                                critiqueSummary = "Giữ vali gọn.",
-                                                days = new[]
-                                                {
-                                                    new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                                                    new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo be phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                                                    new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng cùng quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } }
-                                                },
-                                                missingItemHints = Array.Empty<string>()
-                                            })
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    });
+                    return await Samples.DefaultPipelineReply(
+                        new HttpRequestMessage(HttpMethod.Post, uri) { Content = new StringContent(reqBodyText, System.Text.Encoding.UTF8, "application/json") },
+                        ct);
                 }
 
-                return Samples.GroqContent(new
-                {
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo be phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng cùng quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } }
-                    }
-                });
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var client = app.CreateClient();
@@ -274,18 +240,18 @@ internal static class StylistAgentChecks
             var d2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)).ToString("yyyy-MM-dd");
             var d3 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)).ToString("yyyy-MM-dd");
 
-            app.Reply = (req, _) =>
+            app.Reply = async (req, ct) =>
             {
                 var uri = req.RequestUri!;
                 if (uri.Host.Contains("geocoding-api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StringContent("GEO_SECRET_BODY") });
+                    return new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StringContent("GEO_SECRET_BODY") };
 
                 if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("GEMINI_QUOTA_SECRET_BODY") });
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("GEMINI_QUOTA_SECRET_BODY") };
 
                 if (uri.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         daily = new
                         {
@@ -295,18 +261,10 @@ internal static class StylistAgentChecks
                             temperature_2m_min = new[] { 23.0, 23.0, 23.0 },
                             precipitation_probability_max = new[] { 20, 20, 20 }
                         }
-                    }));
+                    });
                 }
 
-                return Task.FromResult(Samples.GroqContent(new
-                {
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo be phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } }
-                    }
-                }));
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var client = app.CreateClient();
@@ -330,11 +288,11 @@ internal static class StylistAgentChecks
             using var app = new ApiFactory();
             var d1 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)).ToString("yyyy-MM-dd");
 
-            app.Reply = (req, _) =>
+            app.Reply = async (req, ct) =>
             {
                 if (req.RequestUri!.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         daily = new
                         {
@@ -344,17 +302,15 @@ internal static class StylistAgentChecks
                             temperature_2m_min = new[] { 16.0 },
                             precipitation_probability_max = new[] { 15 }
                         }
-                    }));
+                    });
                 }
 
-                return Task.FromResult(Samples.GroqContent(new
+                if (req.RequestUri.AbsolutePath == "/ai/recommend")
                 {
-                    candidates = new[]
-                    {
-                        new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ cũ.", styleBadges = new[] { "Tối giản" } },
-                        new { itemIds = new[] { "a2", "q1", "g1", "c1" }, explanation = "Áo be phối quần đen, giày trắng và áo khoác nâu gọn nhẹ.", styleBadges = new[] { "Dễ phối lớp" } }
-                    }
-                }));
+                    return Samples.FashionAiRecommendJson("travel_capsule", days: [(0, d1, "casual", ["a2", "q1", "g1", "c1"])]);
+                }
+
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var client = app.CreateClient();
@@ -438,21 +394,22 @@ internal static class StylistAgentChecks
                 Expect((int)insufficient.StatusCode == 422, $"Expected 422 for insufficient wardrobe, got {insufficient.StatusCode}");
 
                 // Invented ID -> 502
-                app.Reply = (req, _) =>
+                app.Reply = async (req, ct) =>
                 {
                     if (req.RequestUri!.Host.Contains("open-meteo.com", StringComparison.OrdinalIgnoreCase))
-                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-                    if (req.RequestUri!.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
-                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
-                    return Task.FromResult(Samples.GroqContent(new
+                        return new HttpResponseMessage(HttpStatusCode.NotFound);
+                    if (req.RequestUri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                        return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                    if (req.RequestUri.AbsolutePath == "/ai/recommend")
                     {
-                        days = new[]
-                        {
-                            new { date = d1, itemIds = new[] { "fake-id", "q1", "g1" }, explanation = "Bộ đồ.", styleBadges = Array.Empty<string>() },
-                            new { date = d2, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Bộ đồ.", styleBadges = Array.Empty<string>() },
-                            new { date = d3, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Bộ đồ.", styleBadges = Array.Empty<string>() }
-                        }
-                    }));
+                        return Samples.FashionAiRecommendJson("travel_capsule", days:
+                        [
+                            (0, d1, "casual", ["fake-id", "q1", "g1"]),
+                            (1, d2, "casual", ["a1", "q1", "g1"]),
+                            (2, d3, "casual", ["a2", "q1", "g1"])
+                        ]);
+                    }
+                    return await Samples.DefaultPipelineReply(req, ct);
                 };
                 using var invented = await client.PostAsJsonAsync("/api/stylist-agent/travel-pack", TravelPayload(d1, d2, d3));
                 Expect(invented.StatusCode == HttpStatusCode.BadGateway, $"Expected 502 for invented ID, got {invented.StatusCode}");
@@ -503,18 +460,18 @@ internal static class StylistAgentChecks
             var d2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)).ToString("yyyy-MM-dd");
             var d3 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)).ToString("yyyy-MM-dd");
 
-            app.Reply = (req, _) =>
+            app.Reply = async (req, ct) =>
             {
                 var uri = req.RequestUri!;
                 if (uri.Host.Contains("geocoding-api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(JsonOk(new { results = new[] { new { name = "Sa Pa", country = "Việt Nam", latitude = 22.34, longitude = 103.84 } } }));
+                    return JsonOk(new { results = new[] { new { name = "Sa Pa", country = "Việt Nam", latitude = 22.34, longitude = 103.84 } } });
                 if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("SECRET_SEARCH_ERR") });
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("SECRET_SEARCH_ERR") };
                 if (uri.Host.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 if (uri.Host.Contains("api.met.no", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(JsonOk(new
+                    return JsonOk(new
                     {
                         properties = new
                         {
@@ -531,18 +488,10 @@ internal static class StylistAgentChecks
                                 }
                             }
                         }
-                    }));
+                    });
                 }
 
-                return Task.FromResult(Samples.GroqContent(new
-                {
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo be phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo trắng phối quần đen và giày trắng.", styleBadges = new[] { "Tối giản" } }
-                    }
-                }));
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var userClient = app.CreateClient();
@@ -598,39 +547,27 @@ internal static class StylistAgentChecks
                     if (body.Contains("google_search", StringComparison.Ordinal))
                         return new HttpResponseMessage(HttpStatusCode.Forbidden);
 
-                    return JsonOk(new
-                    {
-                        candidates = new[]
-                        {
-                            new
-                            {
-                                finishReason = "STOP",
-                                content = new
-                                {
-                                    parts = new[]
-                                    {
-                                        new
-                                        {
-                                            text = JsonSerializer.Serialize(new
-                                            {
-                                                critiqueSummary = "Tối ưu vali.",
-                                                days = new[]
-                                                {
-                                                    new { date = d1, itemIds = new[] { "a1", "q1", "g1", "c1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng cùng áo khoác nâu.", styleBadges = new[] { "Tối giản" } },
-                                                    new { date = d2, itemIds = new[] { "a2", "q1", "g1", "c1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng cùng áo khoác nâu.", styleBadges = new[] { "Phối lớp" } },
-                                                    new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
-                                                },
-                                                missingItemHints = new[] { "Nên mang thêm khăn choàng mỏng cho buổi tối gió." }
-                                            })
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    });
+                    return await Samples.DefaultPipelineReply(
+                        new HttpRequestMessage(HttpMethod.Post, uri) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") },
+                        ct);
                 }
 
-                // Groq handles 5D seasonal destination synthesis + Round 1 compose
+                if (uri.AbsolutePath == "/ai/recommend")
+                {
+                    return Samples.FashionAiRecommendJson(
+                        mode: "travel_capsule",
+                        days:
+                        [
+                            (0, d1, "casual", ["a1", "q1", "g1", "c1"]),
+                            (1, d2, "study", ["a2", "q1", "g1", "c1"]),
+                            (2, d3, "work", ["a1", "q1", "g1"])
+                        ],
+                        missingItemsCIR:
+                        [
+                            new { targetCategory = "outerwear", reason = "Nên mang thêm khăn choàng mỏng cho buổi tối gió.", suggestedQueryEn = "light scarf" }
+                        ]);
+                }
+
                 var groqBody = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
                 if (groqBody.Contains("destination_seasonal_profile", StringComparison.Ordinal) ||
                     groqBody.Contains("travelWindow", StringComparison.Ordinal))
@@ -648,17 +585,9 @@ internal static class StylistAgentChecks
                     });
                 }
 
-                return Samples.GroqContent(new
-                {
-                    strategy = "Giữ vali minimal.",
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
-                    },
-                    missingItemHints = Array.Empty<string>()
-                });
+                return await Samples.DefaultPipelineReply(
+                    new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(groqBody, System.Text.Encoding.UTF8, "application/json") },
+                    ct);
             };
 
             var reqObj = JsonSerializer.SerializeToNode(TravelPayload(d1, d2, d3, "Tokyo"))!;
@@ -713,6 +642,9 @@ internal static class StylistAgentChecks
                     return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 }
 
+                if (uri.AbsolutePath == "/ai/recommend")
+                    return await Samples.DefaultPipelineReply(req, ct);
+
                 var groqBody = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
                 if (groqBody.Contains("destination_seasonal_profile", StringComparison.Ordinal) ||
                     groqBody.Contains("travelWindow", StringComparison.Ordinal))
@@ -720,15 +652,9 @@ internal static class StylistAgentChecks
                     return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 }
 
-                return Samples.GroqContent(new
-                {
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
-                    }
-                });
+                return await Samples.DefaultPipelineReply(
+                    new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(groqBody, System.Text.Encoding.UTF8, "application/json") },
+                    ct);
             };
 
             using var client = app.CreateClient();
@@ -748,9 +674,9 @@ internal static class StylistAgentChecks
             Expect(searchCalls == 2, $"Expected last-resort fallback not to be cached (searchCalls={searchCalls})");
         }));
 
-        tests.Add(("travel-pack swap-day ranks preferredPacked & non-adjacent first, storm triggers rain tip, and Round 2 failure falls back cleanly", async () =>
+        tests.Add(("travel-pack swap-day forwards preferredPacked & lockedDays and storm triggers rain tip", async () =>
         {
-            using var app = new ApiFactory { CritiqueProviderOrder = ["gemini"] };
+            using var app = new ApiFactory();
             var d1 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)).ToString("yyyy-MM-dd");
             var d2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)).ToString("yyyy-MM-dd");
             var d3 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)).ToString("yyyy-MM-dd");
@@ -767,7 +693,7 @@ internal static class StylistAgentChecks
                         daily = new
                         {
                             time = new[] { d1, d2, d3 },
-                            weather_code = new[] { 95, 1, 2 }, // 95 => "storm"
+                            weather_code = new[] { 95, 1, 2 },
                             temperature_2m_max = new[] { 22.0, 23.0, 24.0 },
                             temperature_2m_min = new[] { 15.0, 15.0, 16.0 }
                         }
@@ -776,39 +702,28 @@ internal static class StylistAgentChecks
                 if (uri.Host.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
                     return new HttpResponseMessage(HttpStatusCode.BadGateway);
 
-                var bodyText = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
-                if (bodyText.Contains("draftPlan", StringComparison.Ordinal))
-                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
-
-                return Samples.GroqContent(new
-                {
-                    days = new[]
-                    {
-                        new { date = d1, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d2, itemIds = new[] { "a2", "q1", "g1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
-                        new { date = d3, itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } }
-                    }
-                });
+                return await Samples.DefaultPipelineReply(req, ct);
             };
 
             using var client = app.CreateClient();
             using var packResp = await client.PostAsJsonAsync("/api/stylist-agent/travel-pack", TravelPayload(d1, d2, d3, "Đà Lạt"));
-            Expect(packResp.StatusCode == HttpStatusCode.OK, "Expected 200 even when Round 2 critique returns 502");
+            Expect(packResp.StatusCode == HttpStatusCode.OK, $"Expected 200, got {packResp.StatusCode}");
             var packBody = await packResp.Content.ReadFromJsonAsync<JsonElement>();
-            Expect(packBody.GetProperty("agentSteps")[4].GetProperty("status").GetString() == "fallback", "Expected step 4 status fallback on Round 2 failure");
             var tips = packBody.GetProperty("packingSummary").GetProperty("packingTips").EnumerateArray().Select(x => x.GetString()!).ToArray();
             Expect(tips.Any(t => t.Contains("mưa hoặc dông", StringComparison.OrdinalIgnoreCase)), "Expected rain/storm tip for WMO storm code 95");
 
-            // Now test SwapTravelDay ranking: candidate 0 repeats prevDay full set; candidate 1 uses preferredPacked without repeating prevDay
-            app.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+            app.Reply = async (req, ct) =>
             {
-                strategy = "Chọn bộ mới.",
-                candidates = new[]
+                if (req.RequestUri!.AbsolutePath == "/ai/recommend")
                 {
-                    new { itemIds = new[] { "a1", "q1", "g1" }, explanation = "Áo sơ mi trắng phối quần tây đen và giày sneaker trắng.", styleBadges = new[] { "Tối giản" } },
-                    new { itemIds = new[] { "a2", "q1", "g1", "c1" }, explanation = "Áo len be phối quần tây đen và giày sneaker trắng cùng áo khoác nâu.", styleBadges = new[] { "Phối lớp" } }
+                    return Samples.FashionAiRecommendJson("travel_capsule", days:
+                    [
+                        (0, "Ngày trước", "casual", ["a1", "q1", "g1"]),
+                        (1, d2, "casual", ["a2", "q1", "g1", "c1"])
+                    ]);
                 }
-            }));
+                return await Samples.DefaultPipelineReply(req, ct);
+            };
 
             var swapBody = new
             {

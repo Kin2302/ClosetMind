@@ -38,10 +38,21 @@ import {
   type GarmentRecognitionResult,
 } from '../../lib/garmentMediaService';
 import { prepareGarmentImage, type PreparedImage } from '../../lib/imagePrepare';
+import {
+  hasSemanticGarmentChanged,
+  type GarmentSemanticSnapshot,
+} from '../../lib/garmentEmbedService';
+
+export interface HiddenAiMeta {
+  enLabel: string | null;
+  lifeTags: string[];
+  refreshMetadata: boolean;
+}
 
 export interface GarmentEditorSubmitPayload {
   form: GarmentFormInput;
   newImage: PreparedImage | null;
+  hiddenAiMeta: HiddenAiMeta;
 }
 
 interface EditorFormState {
@@ -153,6 +164,11 @@ export function GarmentEditorDrawer({
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [recognizedMeta, setRecognizedMeta] = useState<{
+    enLabel: string | null;
+    lifeTags: string[];
+    baseline: GarmentSemanticSnapshot;
+  } | null>(null);
 
   const clearNewImagePreview = () => {
     if (previewObjectUrlRef.current) {
@@ -182,6 +198,7 @@ export function GarmentEditorDrawer({
       setSaving(false);
       setNameError(null);
       setSubmitError(null);
+      setRecognizedMeta(null);
       return;
     }
 
@@ -196,6 +213,7 @@ export function GarmentEditorDrawer({
     setSaving(false);
     setNameError(null);
     setSubmitError(null);
+    setRecognizedMeta(null);
   }, [open, mode, initialItem?.id]);
 
   useEffect(() => {
@@ -270,26 +288,45 @@ export function GarmentEditorDrawer({
       if (result.styleTags.length > 0) extraCount++;
       if (result.details.length > 0) extraCount++;
 
-      setForm((prev) => ({
-        ...prev,
-        name: result.name || prev.name,
-        category:
-          result.category && result.category !== 'unknown'
-            ? result.category
-            : prev.category,
-        subcategory: result.subcategory ?? prev.subcategory,
-        colors: result.colors.length > 0 ? result.colors.slice(0, 5) : prev.colors,
-        pattern: result.pattern ?? prev.pattern,
-        fit: result.fit ?? prev.fit,
-        formality: result.formality ?? prev.formality,
-        weatherWeight: result.weatherWeight ?? prev.weatherWeight,
-        styleTagsText:
-          result.styleTags.length > 0
-            ? result.styleTags.join(', ')
-            : prev.styleTagsText,
-        detailsText:
-          result.details.length > 0 ? result.details.join(', ') : prev.detailsText,
-      }));
+      setForm((prev) => {
+        const nextForm: EditorFormState = {
+          ...prev,
+          name: result.name || prev.name,
+          category:
+            result.category && result.category !== 'unknown'
+              ? result.category
+              : prev.category,
+          subcategory: result.subcategory ?? prev.subcategory,
+          colors: result.colors.length > 0 ? result.colors.slice(0, 5) : prev.colors,
+          pattern: result.pattern ?? prev.pattern,
+          fit: result.fit ?? prev.fit,
+          formality: result.formality ?? prev.formality,
+          weatherWeight: result.weatherWeight ?? prev.weatherWeight,
+          styleTagsText:
+            result.styleTags.length > 0
+              ? result.styleTags.join(', ')
+              : prev.styleTagsText,
+          detailsText:
+            result.details.length > 0 ? result.details.join(', ') : prev.detailsText,
+        };
+        setRecognizedMeta({
+          enLabel: result.enLabel || null,
+          lifeTags: result.lifeTags,
+          baseline: {
+            name: nextForm.name.trim(),
+            category: nextForm.category || 'top',
+            subcategory: nextForm.subcategory.trim() || null,
+            colors: nextForm.colors,
+            pattern: nextForm.pattern,
+            fit: nextForm.fit,
+            formality: nextForm.formality,
+            weatherWeight: nextForm.weatherWeight,
+            details: splitCommaTags(nextForm.detailsText, 20, 60),
+            styleTags: splitCommaTags(nextForm.styleTagsText, 20, 40),
+          },
+        });
+        return nextForm;
+      });
       setNameError(null);
       setAiFilledCount(extraCount);
       setAiStatusText('AI đã điền sẵn thông tin — bạn có thể chỉnh lại nếu muốn.');
@@ -411,8 +448,31 @@ export function GarmentEditorDrawer({
       price: parsedPrice,
     };
 
+    let hiddenAiMeta: HiddenAiMeta;
+    if (recognizedMeta) {
+      const changedSinceRecognize = hasSemanticGarmentChanged(recognizedMeta.baseline, payload);
+      hiddenAiMeta = changedSinceRecognize
+        ? { enLabel: null, lifeTags: [], refreshMetadata: true }
+        : {
+            enLabel: recognizedMeta.enLabel,
+            lifeTags: recognizedMeta.lifeTags,
+            refreshMetadata: false,
+          };
+    } else if (mode === 'edit' && initialItem) {
+      const changedSinceOriginal = hasSemanticGarmentChanged(initialItem, payload);
+      hiddenAiMeta = changedSinceOriginal
+        ? { enLabel: null, lifeTags: [], refreshMetadata: true }
+        : {
+            enLabel: initialItem.enLabel ?? null,
+            lifeTags: initialItem.lifeTags ?? [],
+            refreshMetadata: false,
+          };
+    } else {
+      hiddenAiMeta = { enLabel: null, lifeTags: [], refreshMetadata: true };
+    }
+
     try {
-      await onSubmit({ form: payload, newImage });
+      await onSubmit({ form: payload, newImage, hiddenAiMeta });
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'Không thể lưu món đồ lúc này. Vui lòng thử lại.',

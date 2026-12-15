@@ -47,7 +47,7 @@ public sealed class RecognitionOptions
 {
     public string[] ProviderOrder { get; set; } = [];
     public string GroqModel { get; init; } = "qwen/qwen3.8-27b";
-    public int GroqMaxCompletionTokens { get; init; } = 768;
+    public int GroqMaxCompletionTokens { get; init; } = 1024;
     public int TimeoutSeconds { get; init; } = 110;
     public int ProviderTimeoutSeconds { get; init; } = 55;
 }
@@ -101,4 +101,11 @@ public sealed class CloudinaryOptions
     public int MaxUploadBytes { get; init; } = 5 * 1024 * 1024;
     public string UploadTransformation { get; init; } = "c_limit,w_1600,h_1600,q_auto:good";
     public string UploadPreset { get; init; } = "";
+}
+
+public sealed class FashionAiOptions
+{
+    public string BaseUrl { get; init; } = "http://127.0.0.1:8100";
+    public string ApiKey { get; init; } = "";
+    public int TimeoutSeconds { get; init; } = 30;
 }

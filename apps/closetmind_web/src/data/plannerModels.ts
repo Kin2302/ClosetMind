@@ -1,4 +1,9 @@
 import { Timestamp } from 'firebase/firestore';
+import {
+  isValidEmbedScale,
+  sanitizeEnLabel,
+  sanitizeLifeTags,
+} from './fashionAiModels';
 import type { GarmentItem } from './sampleGarments';
 
 export const DEFAULT_STYLE_PRESET = 'auto' as const;
@@ -296,14 +301,14 @@ export function sameIdSet(a: readonly string[], b: readonly string[]): boolean {
 }
 
 export function isOutfitLiked(memory: StyleMemory, itemIds: readonly string[]): boolean {
-  if (itemIds.length < 2) return false;
+  if (itemIds.length < 1) return false;
   return memory.likedOutfits.some((saved) => sameIdSet(saved, itemIds));
 }
 
 export function canMakeOutfit(items: readonly GarmentItem[]): boolean {
   const cats = new Set(items.map((e) => e.category));
   const hasBottom = cats.has('pants') || cats.has('skirt');
-  return (cats.has('top') && hasBottom) || (cats.has('dress') && cats.has('shoes'));
+  return (cats.has('top') && hasBottom) || cats.has('dress');
 }
 
 export function isValidOutfitIds(
@@ -312,7 +317,7 @@ export function isValidOutfitIds(
 ): boolean {
   const unique = distinctStrings(ids);
   if (unique.length !== ids.length) return false;
-  if (unique.length < 2 || unique.length > MAX_OUTFIT_ITEMS) return false;
+  if (unique.length < 1 || unique.length > MAX_OUTFIT_ITEMS) return false;
   const cats = new Set<string>();
   for (const id of unique) {
     const item = byId.get(id);
@@ -320,7 +325,7 @@ export function isValidOutfitIds(
     cats.add(item.category);
   }
   const hasBottom = cats.has('pants') || cats.has('skirt');
-  return (cats.has('top') && hasBottom) || (cats.has('dress') && cats.has('shoes'));
+  return (cats.has('top') && hasBottom) || cats.has('dress');
 }
 
 export function canRemoveGarmentFromOutfit(
@@ -341,7 +346,7 @@ export function pruneDayAgainstWardrobe(
   for (const id of day.look.itemIds) {
     if (!validIds.has(id)) missingCount += 1;
   }
-  const valid = day.look.itemIds.length >= 2 && missingCount === 0;
+  const valid = day.look.itemIds.length >= 1 && missingCount === 0;
   return { valid, missingCount };
 }
 
@@ -360,22 +365,33 @@ export function pickBackendItems(
 }
 
 export function toBackendOutfitItem(item: GarmentItem) {
+  const enLabel = sanitizeEnLabel(item.enLabel);
+  const lifeTags = sanitizeLifeTags(item.lifeTags);
+  const hasVec =
+    typeof item.embeddingInt8Base64 === 'string' &&
+    item.embeddingInt8Base64.length > 0 &&
+    item.embeddingInt8Base64.length <= 2048;
+
   return {
     itemId: item.id,
     name: item.name,
     category: item.category,
     subcategory: item.subcategory,
-    colors: item.colors,
+    colors: item.colors.slice(0, 5),
     pattern: item.pattern,
     fit: item.fit,
     formality: item.formality,
     weatherWeight: item.weatherWeight,
-    details: item.details,
-    styleTags: item.styleTags,
-    occasions: item.occasions,
+    details: item.details.slice(0, 6),
+    styleTags: item.styleTags.slice(0, 5),
+    occasions: item.occasions.slice(0, 7),
     isFavorite: item.isFavorite,
     wearCount: item.wearCount,
     ...(item.lastWornAt ? { lastWornAt: item.lastWornAt.toISOString() } : {}),
+    ...(enLabel ? { enLabel } : {}),
+    ...(lifeTags.length > 0 ? { lifeTags } : {}),
+    ...(hasVec ? { embeddingInt8Base64: item.embeddingInt8Base64 } : {}),
+    ...(isValidEmbedScale(item.scale) ? { scale: item.scale } : {}),
   };
 }
 
@@ -389,7 +405,7 @@ export function sanitizeStyleMemory(
   const liked: string[][] = [];
   for (const raw of memory.likedOutfits) {
     const ids = distinctStrings(raw);
-    if (ids.length < 2 || ids.length > MAX_OUTFIT_ITEMS) continue;
+    if (ids.length < 1 || ids.length > MAX_OUTFIT_ITEMS) continue;
     if (hasWardrobeFilter && !ids.every((id) => validItemIds.has(id))) continue;
     if (liked.some((existing) => sameIdSet(existing, ids))) continue;
     liked.push(ids);
@@ -439,7 +455,8 @@ export function styleMemoryToRequestJson(
 ) {
   const clean = sanitizeStyleMemory(memory, validItemIds);
   return {
-    likedOutfits: clean.likedOutfits,
+    // shortcut: Backend StyleMemory.Validate requires 2..6 IDs; filter >=2 until Backend relaxes to 1..6
+    likedOutfits: clean.likedOutfits.filter((ids) => ids.length >= 2),
     preferredStyleTags: clean.preferredStyleTags,
     preferredColors: clean.preferredColors,
     avoidedItemIds: clean.avoidedItemIds,
@@ -708,9 +725,10 @@ export function extractMainOutfitIds(
     const cat = byId.get(id)?.category;
     return cat != null && MAIN_OUTFIT_CATEGORIES.has(cat);
   });
-  if (main.length < 2 || main.length > 3) return null;
+  if (main.length < 1 || main.length > 3) return null;
   const cats = new Set(main.map((id) => byId.get(id)!.category));
-  const isDress = main.length === 2 && cats.has('dress') && cats.has('shoes');
+  const isDress =
+    cats.has('dress') && (main.length === 1 || (main.length === 2 && cats.has('shoes')));
   const isSeparates =
     cats.has('top') &&
     (cats.has('pants') || cats.has('skirt')) &&

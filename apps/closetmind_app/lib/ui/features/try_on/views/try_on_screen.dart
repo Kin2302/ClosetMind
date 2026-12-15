@@ -680,17 +680,18 @@ class _GarmentPickerTray extends StatelessWidget {
                 hasSelectedItem: false,
                 onTap: () => onSelectCategory(WardrobeCatalog.allCategory),
               ),
-              for (final spec in AtelierCabinetCatalog.cabinets) ...[
-                const SizedBox(width: 6),
-                _CategoryGlyphTab(
-                  key: Key('tryon_cat_${spec.category}'),
-                  label: spec.label,
-                  category: spec.category,
-                  selected: selectedCategory == spec.category,
-                  hasSelectedItem: selectedCategories.contains(spec.category),
-                  onTap: () => onSelectCategory(spec.category),
-                ),
-              ],
+              for (final spec in AtelierCabinetCatalog.cabinets)
+                if (TryOnService.mapGarmentCategory(spec.category) != null) ...[
+                  const SizedBox(width: 6),
+                  _CategoryGlyphTab(
+                    key: Key('tryon_cat_${spec.category}'),
+                    label: spec.label,
+                    category: spec.category,
+                    selected: selectedCategory == spec.category,
+                    hasSelectedItem: selectedCategories.contains(spec.category),
+                    onTap: () => onSelectCategory(spec.category),
+                  ),
+                ],
             ],
           ),
         ),

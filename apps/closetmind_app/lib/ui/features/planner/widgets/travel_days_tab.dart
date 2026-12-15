@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../../../domain/models/planner_models.dart';
 import '../../../../domain/models/travel_packing_models.dart';
-import '../../../../domain/models/wardrobe_catalog.dart';
 import '../../../core/theme/atelier_motion.dart';
 import '../../../core/theme/closet_colors.dart';
 import '../../../core/theme/closet_typography.dart';
 import '../../../core/widgets/tactile_button.dart';
 import '../view_models/planner_view_model.dart';
+import 'fashion_ai_feedback.dart';
 import 'outfit_editorial_card.dart';
 
 class TravelDaysTab extends StatefulWidget {
@@ -79,6 +79,7 @@ class _TravelDaysTabState extends State<TravelDaysTab> {
                   day: plan.days[i],
                   dayIndex: i,
                   selected: i == index,
+                  weekdayNames: widget.weekdayNames,
                   weekdayShort: widget.weekdayShort,
                   onTap: () {
                     if (i != index) AtelierHaptics.selection();
@@ -90,6 +91,14 @@ class _TravelDaysTabState extends State<TravelDaysTab> {
           ),
         ),
         const SizedBox(height: 12),
+        if (vm.travelExhaustedDayIndex == index && !vm.isInlineEditing) ...[
+          ExhaustedRotationBanner(
+            message: vm.noticeMessage,
+            busy: isSwapping,
+            onReset: () => vm.swapTravelDay(index, resetSkipped: true),
+          ),
+          const SizedBox(height: 12),
+        ],
         AnimatedSwitcher(
           duration: disableAnimations ? Duration.zero : AtelierMotion.fast,
           switchInCurve: AtelierMotion.easeOut,
@@ -119,7 +128,7 @@ class _TravelDaysTabState extends State<TravelDaysTab> {
                       child: Text(
                         date == null
                             ? 'Ngày ${index + 1}'
-                            : '${widget.weekdayNames[date.weekday - 1]}, ${date.day}/${date.month} · ${WardrobeCatalog.occasionLabel(day.occasion)}',
+                            : '${widget.weekdayNames[date.weekday - 1]}, ${date.day}/${date.month} · ${travelOccasionLabel(day.occasion)}',
                         style: textTheme.headlineMedium,
                       ),
                     ),
@@ -242,6 +251,7 @@ class _TravelDayPill extends StatelessWidget {
     required this.day,
     required this.dayIndex,
     required this.selected,
+    required this.weekdayNames,
     required this.weekdayShort,
     required this.onTap,
   });
@@ -249,6 +259,7 @@ class _TravelDayPill extends StatelessWidget {
   final WeeklyDayPlan day;
   final int dayIndex;
   final bool selected;
+  final List<String> weekdayNames;
   final List<String> weekdayShort;
   final VoidCallback onTap;
 
@@ -261,51 +272,63 @@ class _TravelDayPill extends StatelessWidget {
     final weekday = date == null ? 'N${dayIndex + 1}' : weekdayShort[date.weekday - 1];
     final weather = day.weather;
 
-    return Material(
-      color: selected ? colors.espressoBlack : colors.warmPebble,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: selected ? colors.espressoBlack : colors.hairlineSand,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: [
+        date != null
+            ? '${weekdayNames[date.weekday - 1]} ${date.day}/${date.month}'
+            : 'Ngày ${dayIndex + 1}',
+        if (weather != null) '${weather.conditionVi}, ${weather.rangeText}',
+      ].join(', '),
+      child: Material(
+        color: selected ? colors.espressoBlack : colors.warmPebble,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: selected ? colors.espressoBlack : colors.hairlineSand,
+          ),
         ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 58, minHeight: 74),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(weekday, style: textTheme.labelMedium?.copyWith(color: fg)),
-                Text(
-                  '${date?.day ?? (dayIndex + 1)}',
-                  style: ClosetTypography.tabular(
-                    textTheme.titleMedium?.copyWith(color: fg),
-                  ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ExcludeSemantics(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 58, minHeight: 74),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(weekday, style: textTheme.labelMedium?.copyWith(color: fg)),
+                    Text(
+                      '${date?.day ?? (dayIndex + 1)}',
+                      style: ClosetTypography.tabular(
+                        textTheme.titleMedium?.copyWith(color: fg),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    if (weather != null)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            weatherIcon(weather.conditionCode),
+                            size: 12,
+                            color: fg,
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            '${weather.tempMaxC.round()}°',
+                            style: ClosetTypography.tabular(
+                              textTheme.labelSmall?.copyWith(color: fg),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                if (weather != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        weatherIcon(weather.conditionCode),
-                        size: 12,
-                        color: fg,
-                      ),
-                      const SizedBox(width: 2),
-                      Text(
-                        '${weather.tempMaxC.round()}°',
-                        style: ClosetTypography.tabular(
-                          textTheme.labelSmall?.copyWith(color: fg),
-                        ),
-                      ),
-                    ],
-                  ),
-              ],
+              ),
             ),
           ),
         ),

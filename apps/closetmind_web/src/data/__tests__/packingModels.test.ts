@@ -5,6 +5,9 @@ import {
   packingPlanFromFirestore,
   packingPlanToFirestore,
   recomputePackingStats,
+  TRAVEL_OCCASIONS,
+  TRAVEL_OCCASION_LABELS,
+  travelOccasionLabel,
   type TravelPackingPlan,
 } from '../packingModels';
 
@@ -182,5 +185,15 @@ describe('Travel Packing Models & Firestore Schema Compliance', () => {
     expect(stats.checkedItemIds).toEqual(['q1']);
     expect(stats.wearDaysById.get('q1')).toBe(2);
     expect(stats.wearDaysById.get('a1')).toBe(1);
+  });
+
+  it('exposes 6 travel-only occasions without study and maps labels safely', () => {
+    expect(TRAVEL_OCCASIONS).toHaveLength(6);
+    expect(TRAVEL_OCCASIONS as readonly string[]).not.toContain('study');
+    for (const key of TRAVEL_OCCASIONS) {
+      expect(travelOccasionLabel(key)).toBe(TRAVEL_OCCASION_LABELS[key]);
+    }
+    expect(travelOccasionLabel('study')).toBe('Dạo chơi');
+    expect(travelOccasionLabel('unknown_key')).toBe('Dạo chơi');
   });
 });

@@ -257,7 +257,7 @@ class GarmentDetailScreen extends StatelessWidget {
                 variant: ClosetButtonVariant.aiAccent,
                 expanded: true,
                 onPressed: () {
-                  context.read<TryOnViewModel>().selectGarmentById(item.id);
+                  context.read<TryOnViewModel>().selectOutfitByIds([item.id]);
                   context.go('/try-on');
                 },
               ),

@@ -42,21 +42,6 @@ class CategoryShareEntry {
 }
 
 @immutable
-class CostPerWearEntry {
-  const CostPerWearEntry({
-    required this.item,
-    required this.price,
-    required this.costPerWear,
-    required this.isUnworn,
-  });
-
-  final GarmentItem item;
-  final int price;
-  final int costPerWear;
-  final bool isUnworn;
-}
-
-@immutable
 class WardrobeInsights {
   const WardrobeInsights({
     required this.totalItems,
@@ -69,9 +54,6 @@ class WardrobeInsights {
     required this.neverWornCount,
     required this.colorShares,
     required this.categoryShares,
-    this.costPerWearItems = const [],
-    this.averageCostPerWear,
-    this.pricedItemsCount = 0,
   });
 
   final int totalItems;
@@ -84,9 +66,6 @@ class WardrobeInsights {
   final int neverWornCount;
   final List<ColorShareEntry> colorShares;
   final List<CategoryShareEntry> categoryShares;
-  final List<CostPerWearEntry> costPerWearItems;
-  final int? averageCostPerWear;
-  final int pricedItemsCount;
 
   factory WardrobeInsights.compute(
     List<GarmentItem> items, {
@@ -110,45 +89,15 @@ class WardrobeInsights {
 
     var wornLast30Days = 0;
     var totalWears = 0;
-    var pricedItemsCount = 0;
-    var totalPricedWornValue = 0;
-    var totalPricedWears = 0;
 
     final staleEntries = <ForgottenGarmentEntry>[];
     final neverWornEntries = <ForgottenGarmentEntry>[];
-    final costPerWearItems = <CostPerWearEntry>[];
     final colorCounts = <String, int>{};
     final categoryCounts = <String, int>{};
 
     for (final item in items) {
       totalWears += item.wearCount;
       categoryCounts[item.category] = (categoryCounts[item.category] ?? 0) + 1;
-
-      final price = item.price;
-      if (price != null && price > 0) {
-        pricedItemsCount++;
-        if (item.wearCount > 0) {
-          totalPricedWornValue += price;
-          totalPricedWears += item.wearCount;
-          costPerWearItems.add(
-            CostPerWearEntry(
-              item: item,
-              price: price,
-              costPerWear: (price / item.wearCount).round(),
-              isUnworn: false,
-            ),
-          );
-        } else {
-          costPerWearItems.add(
-            CostPerWearEntry(
-              item: item,
-              price: price,
-              costPerWear: price,
-              isUnworn: true,
-            ),
-          );
-        }
-      }
 
       for (final color in item.colors) {
         final code = color.trim().toLowerCase();
@@ -208,22 +157,6 @@ class WardrobeInsights {
         .toList()
       ..sort((a, b) => b.count.compareTo(a.count));
 
-    costPerWearItems.sort((a, b) {
-      if (a.isUnworn != b.isUnworn) {
-        return a.isUnworn ? 1 : -1;
-      }
-      if (!a.isUnworn) {
-        final byCpw = a.costPerWear.compareTo(b.costPerWear);
-        if (byCpw != 0) return byCpw;
-        return b.item.wearCount.compareTo(a.item.wearCount);
-      }
-      return b.price.compareTo(a.price);
-    });
-
-    final averageCostPerWear = totalPricedWears > 0
-        ? (totalPricedWornValue / totalPricedWears).round()
-        : null;
-
     return WardrobeInsights(
       totalItems: items.length,
       wornLast30DaysCount: wornLast30Days,
@@ -235,9 +168,6 @@ class WardrobeInsights {
       neverWornCount: neverWornEntries.length,
       colorShares: colorShares,
       categoryShares: categoryShares,
-      costPerWearItems: costPerWearItems,
-      averageCostPerWear: averageCostPerWear,
-      pricedItemsCount: pricedItemsCount,
     );
   }
 }

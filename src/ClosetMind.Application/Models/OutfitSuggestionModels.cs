@@ -10,9 +10,6 @@ public sealed class OutfitSuggestionRequest : IValidatableObject
     [StringLength(500)]
     public string? Preferences { get; init; }
 
-    [StringLength(32768)]
-    public string? ConfirmationToken { get; init; }
-
     [RegularExpression("^(auto|minimalist|smart_casual|korean_soft|streetwear|old_money)$")]
     public string? StylePreset { get; init; }
 
@@ -52,39 +49,38 @@ public sealed class OutfitSuggestionRequest : IValidatableObject
             }
             else
             {
-                var validIds = Items.Where(i => i.Category != "unknown").Select(i => i.ItemId).ToHashSet(StringComparer.Ordinal);
+                var validIds = Items
+                    .Where(i => i.Category is not ("unknown" or "accessory"))
+                    .Select(i => i.ItemId)
+                    .ToHashSet(StringComparer.Ordinal);
                 if (AnchorItemIds.Any(id => !validIds.Contains(id)))
-                    yield return new("Món ghim không tồn tại trong tủ hoặc chưa rõ nhóm đồ.", [nameof(AnchorItemIds)]);
+                    yield return new("Món ghim không tồn tại trong tủ hoặc không thuộc nhóm phối đồ.", [nameof(AnchorItemIds)]);
             }
         }
 
         if (ExcludedOutfits is null || ExcludedOutfits.Count > 30) yield break;
 
+        var itemsById = Items.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
         var selections = new List<HashSet<string>>();
         foreach (var ids in ExcludedOutfits)
         {
-            if (ids is null || ids.Length is < 2 or > 3 ||
+            if (ids is null || ids.Length is < 1 or > 6 ||
                 ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128) ||
                 ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
             {
-                yield return new("Mỗi bộ loại trừ cần 2–3 mã món chính hợp lệ, không lặp, tối đa 128 ký tự/mã.", [nameof(ExcludedOutfits)]);
+                yield return new("Mỗi bộ loại trừ cần 1–6 mã món hợp lệ, không lặp, tối đa 128 ký tự/mã.", [nameof(ExcludedOutfits)]);
                 continue;
             }
 
-            var categories = ids.Select(id => Items.SingleOrDefault(item => item.ItemId == id)?.Category).ToArray();
-            var dress = ids.Length == 2 && categories.Contains("dress") && categories.Contains("shoes");
-            var separates = categories.Contains("top") &&
-                (categories.Contains("pants") || categories.Contains("skirt")) &&
-                (ids.Length == 2 || categories.Contains("shoes"));
-            if (!dress && !separates)
+            if (ids.Any(id => !itemsById.TryGetValue(id, out var item) || item.Category is "unknown" or "accessory"))
             {
-                yield return new("Bộ loại trừ phải dùng món trong tủ: Váy liền + Giày hoặc Áo + Quần/Chân váy, có thể thêm Giày.", [nameof(ExcludedOutfits)]);
+                yield return new("Bộ loại trừ phải dùng món hợp lệ trong tủ (không gồm phụ kiện).", [nameof(ExcludedOutfits)]);
                 continue;
             }
 
             var selection = ids.ToHashSet(StringComparer.Ordinal);
             if (selections.Any(previous => previous.SetEquals(selection)))
-                yield return new("Các bộ loại trừ phải khác tập món chính.", [nameof(ExcludedOutfits)]);
+                yield return new("Các bộ loại trừ phải khác tập món.", [nameof(ExcludedOutfits)]);
             else selections.Add(selection);
         }
     }
@@ -136,6 +132,17 @@ public sealed class OutfitItem : IValidatableObject
 
     public DateTimeOffset? LastWornAt { get; init; }
 
+    [StringLength(400)]
+    public string? EnLabel { get; init; }
+
+    [MaxLength(22)]
+    public List<string>? LifeTags { get; init; }
+
+    [StringLength(2048)]
+    public string? EmbeddingInt8Base64 { get; init; }
+
+    public double? Scale { get; init; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext context)
     {
         string[] colors = ["black", "white", "gray", "beige", "brown", "red", "orange", "yellow", "green", "blue", "purple", "pink", "other"];
@@ -147,6 +154,10 @@ public sealed class OutfitItem : IValidatableObject
             yield return new("Chi tiết cần có nội dung, tối đa 60 ký tự.", [nameof(Details)]);
         if (StyleTags is not null && StyleTags.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 40))
             yield return new("Phong cách cần có nội dung, tối đa 40 ký tự.", [nameof(StyleTags)]);
+        if (LifeTags is not null && LifeTags.Any(tag => string.IsNullOrWhiteSpace(tag) || !FashionAiTaxonomy.LifeTagSet.Contains(tag)))
+            yield return new("Nhãn đời sống (lifeTags) không hợp lệ.", [nameof(LifeTags)]);
+        if (Scale is not null && (!double.IsFinite(Scale.Value) || Scale.Value <= 0))
+            yield return new("Hệ số scale vector không hợp lệ.", [nameof(Scale)]);
     }
 }
 
@@ -202,4 +213,9 @@ public sealed class StyleMemory : IValidatableObject
 
 public sealed record OutfitSuggestion(string[] ItemIds, string Explanation, string[] StyleBadges);
 
-public sealed record OutfitSuggestionResponse(OutfitSuggestion[] Outfits, string Status = "ok", string? Notice = null);
+public sealed record OutfitSuggestionResponse(
+    OutfitSuggestion[] Outfits,
+    string Status = "ok",
+    string? Notice = null,
+    string[]? Understood = null,
+    MissingItemAlert[]? MissingItems = null);

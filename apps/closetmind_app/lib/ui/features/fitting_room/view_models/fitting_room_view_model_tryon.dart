@@ -223,7 +223,7 @@ extension FittingRoomViewModelTryOn on FittingRoomViewModel {
     for (final entryId in garmentEntryIds.take(4)) {
       for (final item in look.items) {
         if (item.entryId == entryId &&
-            TryOnService.mapOutfitCategory(item.category) != null) {
+            TryOnService.mapGarmentCategory(item.category) != null) {
           selected.add(item);
           break;
         }

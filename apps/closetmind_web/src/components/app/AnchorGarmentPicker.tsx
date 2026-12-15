@@ -23,7 +23,10 @@ export function AnchorGarmentPicker({
   const [query, setQuery] = useState('');
 
   const eligible = useMemo(
-    () => items.filter((item) => item.category !== 'unknown'),
+    () =>
+      items.filter(
+        (item) => item.category !== 'unknown' && item.category !== 'accessory',
+      ),
     [items],
   );
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);

@@ -6,6 +6,7 @@ import {
   Magnetic,
   ShimmerCta,
 } from '../components/motion/AtelierMotion';
+import { StylistRobotLoadingCard } from '../components/app/StoryLoadingStages';
 import {
   AlertCircle,
   CalendarDays,
@@ -90,6 +91,16 @@ import { TravelPackPanel } from '../components/app/TravelPackPanel';
 import { TravelSuitcaseStage } from '../components/app/TravelSuitcaseStage';
 import type { SuitcaseTagId } from '../components/app/suitcaseHelpers';
 import { QuickSuggestDrawer } from '../components/app/QuickSuggestDrawer';
+import {
+  AiUnderstoodBar,
+  ExhaustedRotationBanner,
+  MissingItemsCard,
+} from '../components/app/FashionAiFeedback';
+import {
+  isExhaustedStatus,
+  type MissingItemAlert,
+} from '../data/fashionAiModels';
+import { occasionLabel } from '../data/wardrobeCatalog';
 
 export interface PlannerPagePreviewProps {
   initialItems: GarmentItem[];
@@ -141,7 +152,6 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const [travelStartDate, setTravelStartDate] = useState(() => toDateKey(new Date()));
   const [travelDayCount, setTravelDayCount] = useState(4);
   const [travelPackingMode, setTravelPackingMode] = useState<PackingModeKey>(DEFAULT_PACKING_MODE);
-  const [travelDefaultOccasion, setTravelDefaultOccasion] = useState<PlannerOccasion>('casual');
   const [travelDayOverrides, setTravelDayOverrides] = useState<PlannerDayOverride[]>(() =>
     Array.from({ length: 7 }, () => ({ occasion: 'casual', note: '' })),
   );
@@ -162,6 +172,12 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [weeklyUnderstood, setWeeklyUnderstood] = useState<string[]>([]);
+  const [weeklyMissingItems, setWeeklyMissingItems] = useState<MissingItemAlert[]>([]);
+  const [weeklyExhaustedDayIndex, setWeeklyExhaustedDayIndex] = useState<number | null>(null);
+  const [travelUnderstood, setTravelUnderstood] = useState<string[]>([]);
+  const [travelMissingItems, setTravelMissingItems] = useState<MissingItemAlert[]>([]);
+  const [travelExhaustedDayIndex, setTravelExhaustedDayIndex] = useState<number | null>(null);
 
   const preEditSnapshotRef = useRef<{ index: number; day: WeeklyDayPlan } | null>(null);
   const preTravelEditSnapshotRef = useRef<{ index: number; day: WeeklyDayPlan } | null>(null);
@@ -287,11 +303,6 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     );
   };
 
-  const handleTravelDefaultOccasionChange = (nextOcc: PlannerOccasion) => {
-    setTravelDefaultOccasion(nextOcc);
-    setTravelDayOverrides((prev) => prev.map((d) => ({ ...d, occasion: nextOcc })));
-  };
-
   const handleTravelDayOverrideChange = (
     index: number,
     patch: Partial<PlannerDayOverride>,
@@ -311,6 +322,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
 
   const handleGenerateWeek = async () => {
     if (isGenerating || isSwapping || isMutating || !wardrobeReady) return;
+    setConfigOpen(false);
     setIsGenerating(true);
     setErrorMessage(null);
     setNoticeMessage(null);
@@ -320,6 +332,8 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
       let nextPlan: WeeklyPlan;
       if (isPreview) {
         nextPlan = buildPreviewWeeklyPlan(items, { dayCount, occasion });
+        setWeeklyUnderstood([occasionLabel(occasion), `${dayCount} ngày`]);
+        setWeeklyMissingItems([]);
       } else {
         const res = await generateWeeklyPlan({
           items,
@@ -333,14 +347,16 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           setErrorMessage('AI chưa phối được lịch lần này. Vui lòng thử lại.');
           return;
         }
+        setWeeklyUnderstood(res.understood);
+        setWeeklyMissingItems(res.missingItems);
         nextPlan = {
           days: res.days,
           notice: res.notice,
           createdAt: new Date().toISOString(),
         };
       }
+      setWeeklyExhaustedDayIndex(null);
 
-      setConfigOpen(false);
       setFlipDirection(1);
       setFlipVersion((v) => v + 1);
       setSelectedDayIndex(0);
@@ -391,25 +407,34 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     preEditSnapshotRef.current = null;
     setDraftPlan(null);
     setNoticeMessage(null);
+    setWeeklyExhaustedDayIndex(null);
     setSelectedDayIndex(findInitialDayIndex(savedPlan));
     setFlipDirection(-1);
     setFlipVersion((v) => v + 1);
     showToast('Đã giữ lại lịch tuần trước đó.');
   };
 
-  const handleSwapDay = async () => {
+  const handleSwapDay = async (opts?: { resetSkipped?: boolean }) => {
     if (!activePlan || !currentDay || isSwapping || isGenerating || isMutating) return;
     setIsSwapping(true);
     setErrorMessage(null);
     setNoticeMessage(null);
     preEditSnapshotRef.current = null;
 
+    const resetSkipped = opts?.resetSkipped === true;
+    const baseSkipped = resetSkipped ? [] : currentDay.skippedOutfits;
+    const targetDayInput: WeeklyDayPlan = resetSkipped
+      ? { ...currentDay, skippedOutfits: [] }
+      : currentDay;
+
     try {
       let swapped: WeeklyDayPlan | null = null;
       let notice: string | null = null;
+      let exhausted = false;
 
       if (isPreview) {
-        swapped = buildPreviewSwapOutfit(currentDay, items);
+        swapped = buildPreviewSwapOutfit(targetDayInput, items);
+        exhausted = !swapped;
       } else {
         const prevIds =
           selectedDayIndex > 0 ? activePlan.days[selectedDayIndex - 1].look.itemIds : null;
@@ -419,21 +444,26 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
             : null;
         const res = await swapWeeklyDay({
           items,
-          targetDay: currentDay,
+          targetDay: targetDayInput,
           styleMemory: memory,
           previousDayItemIds: prevIds,
           nextDayItemIds: nextIds,
         });
         swapped = res.day;
         notice = res.notice;
+        if (res.understood.length > 0) setWeeklyUnderstood(res.understood);
+        if (res.missingItems.length > 0) setWeeklyMissingItems(res.missingItems);
+        exhausted = isExhaustedStatus(res.status) || !swapped;
       }
 
-      if (!swapped) {
-        showToast(notice ?? 'Không còn bộ mới phù hợp cho ngày này.');
+      if (exhausted || !swapped) {
+        setWeeklyExhaustedDayIndex(selectedDayIndex);
+        if (notice) setNoticeMessage(notice);
         return;
       }
 
-      const nextSkipped = [...currentDay.skippedOutfits, currentDay.look.itemIds].slice(
+      setWeeklyExhaustedDayIndex(null);
+      const nextSkipped = [...baseSkipped, currentDay.look.itemIds].slice(
         -MAX_SKIPPED_OUTFITS,
       );
       const nextDays = [...activePlan.days];
@@ -545,7 +575,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const handleMarkWorn = async () => {
     if (!savedPlan || hasUnsavedDraft || !currentDay || currentDay.wornAt || isMutating) return;
     const wornIds = currentDay.look.itemIds.filter((id) => validItemIds.has(id));
-    if (wornIds.length !== currentDay.look.itemIds.length || wornIds.length < 2) {
+    if (wornIds.length !== currentDay.look.itemIds.length || wornIds.length < 1) {
       setErrorMessage('Bộ này có món đã bị xóa khỏi tủ nên chưa thể ghi nhận.');
       return;
     }
@@ -599,7 +629,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const handleToggleLike = async () => {
     if (!currentDay) return;
     const ids = currentDay.look.itemIds.filter((id) => validItemIds.has(id));
-    if (ids.length < 2) return;
+    if (ids.length < 1) return;
     const liked = isOutfitLiked(memory, ids);
     const rest = memory.likedOutfits.filter((existing) => !sameIdSet(existing, ids));
     const nextLiked = liked ? rest : [ids, ...rest].slice(0, MAX_LIKED_OUTFITS);
@@ -610,7 +640,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const handleSendToTryOn = () => {
     if (!currentDay || currentDay.look.itemIds.length === 0) return;
     writeTryOnHandoffIds(currentDay.look.itemIds);
-    navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on');
+    navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on', {
+      state: { tryOnItemIds: [...currentDay.look.itemIds] },
+    });
   };
 
   const handleTogglePreferredColor = (color: string) => {
@@ -642,6 +674,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     if (!travelPlan || nextIdx < 0 || nextIdx >= travelPlan.days.length) return;
     if (nextIdx === travelDayIndex) return;
     preTravelEditSnapshotRef.current = null;
+    setTravelExhaustedDayIndex(null);
     setFlipDirection(nextIdx > travelDayIndex ? 1 : -1);
     setFlipVersion((v) => v + 1);
     setTravelDayIndex(nextIdx);
@@ -661,7 +694,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
       if (isPreview) {
         const previewWeek = buildPreviewWeeklyPlan(items, {
           dayCount: travelDayCount,
-          occasion: travelDefaultOccasion,
+          occasion: 'casual',
         });
         const stats = recomputePackingStats(previewWeek.days, [], itemsById);
         nextPack = {
@@ -696,12 +729,14 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           notice: null,
           createdAt: new Date().toISOString(),
         };
+        setTravelUnderstood([travelDestination.trim() || 'Đà Lạt', `${travelDayCount} ngày`]);
+        setTravelMissingItems([]);
       } else {
-        nextPack = await generateTravelPack({
+        const res = await generateTravelPack({
           items,
           destination: travelDestination,
           dayCount: travelDayCount,
-          defaultOccasion: travelDefaultOccasion,
+          defaultOccasion: 'casual',
           dayOverrides: travelDayOverrides.slice(0, travelDayCount),
           concepts: travelConcepts,
           userNeeds: travelUserNeeds,
@@ -709,7 +744,11 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           startDate: parseDateKey(travelStartDate) ?? undefined,
           packingMode: travelPackingMode,
         });
+        nextPack = res.plan;
+        setTravelUnderstood(res.understood);
+        setTravelMissingItems(res.missingItems);
       }
+      setTravelExhaustedDayIndex(null);
 
       if (nextPack.days.length === 0) {
         setErrorMessage('AI chưa xếp được vali lần này. Vui lòng thử lại.');
@@ -764,6 +803,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     setActiveSuitcaseTag(null);
     setTravelPlan(null);
     setTravelDayIndex(0);
+    setTravelUnderstood([]);
+    setTravelMissingItems([]);
+    setTravelExhaustedDayIndex(null);
     if (!isPreview && user) {
       try {
         await deletePackingPlan(user.uid);
@@ -775,7 +817,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     }
   };
 
-  const handleSwapTravelDay = async () => {
+  const handleSwapTravelDay = async (opts?: { resetSkipped?: boolean }) => {
     if (!travelPlan || isSwapping || isGeneratingTravel || isMutating) return;
     const currentTravelDay = travelPlan.days[travelDayIndex];
     if (!currentTravelDay) return;
@@ -785,32 +827,50 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     setNoticeMessage(null);
     preTravelEditSnapshotRef.current = null;
 
+    const resetSkipped = opts?.resetSkipped === true;
+    const baseSkipped = resetSkipped ? [] : currentTravelDay.skippedOutfits;
+    const planForSwap: TravelPackingPlan = resetSkipped
+      ? {
+          ...travelPlan,
+          days: travelPlan.days.map((d, i) =>
+            i === travelDayIndex ? { ...d, skippedOutfits: [] } : d,
+          ),
+        }
+      : travelPlan;
+
     try {
       let swapped: WeeklyDayPlan | null = null;
       let notice: string | null = null;
       let nextSteps = travelPlan.agentSteps;
+      let exhausted = false;
 
       if (isPreview) {
-        swapped = buildPreviewSwapOutfit(currentTravelDay, items);
+        swapped = buildPreviewSwapOutfit(planForSwap.days[travelDayIndex], items);
+        exhausted = !swapped;
       } else {
         const res = await swapTravelDay({
           items,
-          plan: travelPlan,
+          plan: planForSwap,
           dayIndex: travelDayIndex,
           styleMemory: memory,
         });
         swapped = res.day;
         notice = res.notice;
         if (res.agentSteps.length > 0) nextSteps = res.agentSteps;
+        if (res.understood.length > 0) setTravelUnderstood(res.understood);
+        if (res.missingItems.length > 0) setTravelMissingItems(res.missingItems);
+        exhausted = isExhaustedStatus(res.status) || !swapped;
       }
 
-      if (!swapped) {
-        showToast(notice ?? 'Không còn bộ mới phù hợp cho ngày này.');
+      if (exhausted || !swapped) {
+        setTravelExhaustedDayIndex(travelDayIndex);
+        if (notice) setNoticeMessage(notice);
         return;
       }
 
+      setTravelExhaustedDayIndex(null);
       const nextSkipped = [
-        ...currentTravelDay.skippedOutfits,
+        ...baseSkipped,
         currentTravelDay.look.itemIds,
       ].slice(-MAX_SKIPPED_OUTFITS);
       const nextDays = [...travelPlan.days];
@@ -923,7 +983,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     const day = travelPlan.days[travelDayIndex];
     if (!day || day.wornAt) return;
     const wornIds = day.look.itemIds.filter((id) => validItemIds.has(id));
-    if (wornIds.length !== day.look.itemIds.length || wornIds.length < 2) {
+    if (wornIds.length !== day.look.itemIds.length || wornIds.length < 1) {
       setErrorMessage('Bộ này có món đã bị xóa khỏi tủ nên chưa thể ghi nhận.');
       return;
     }
@@ -952,7 +1012,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     const day = travelPlan?.days[travelDayIndex];
     if (!day) return;
     const ids = day.look.itemIds.filter((id) => validItemIds.has(id));
-    if (ids.length < 2) return;
+    if (ids.length < 1) return;
     const liked = isOutfitLiked(memory, ids);
     const rest = memory.likedOutfits.filter((existing) => !sameIdSet(existing, ids));
     const nextLiked = liked ? rest : [ids, ...rest].slice(0, MAX_LIKED_OUTFITS);
@@ -964,7 +1024,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     const day = travelPlan?.days[travelDayIndex];
     if (!day || day.look.itemIds.length === 0) return;
     writeTryOnHandoffIds(day.look.itemIds);
-    navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on');
+    navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on', {
+      state: { tryOnItemIds: [...day.look.itemIds] },
+    });
   };
 
   // --- Shared Fitting Room Quick Launch ---
@@ -1314,7 +1376,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
             </h2>
             <p className="m-0 max-w-md text-sm text-umber">
               Cần ít nhất 1 cặp <strong>Áo + Quần/Chân váy</strong> hoặc{' '}
-              <strong>Váy liền + Giày</strong> trong tủ đồ để AI xếp vali cho bạn.
+              <strong>Váy liền</strong> trong tủ đồ để AI xếp vali cho bạn.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -1381,6 +1443,10 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
                   );
                 }}
                 onSwapDay={() => void handleSwapTravelDay()}
+                understood={travelUnderstood}
+                missingItems={travelMissingItems}
+                isDayExhausted={travelExhaustedDayIndex === travelDayIndex}
+                onResetDaySwap={() => void handleSwapTravelDay({ resetSkipped: true })}
                 onMarkWorn={() => void handleMarkTravelDayWorn()}
                 onToggleLike={() => void handleToggleTravelLike()}
                 onSendToTryOn={handleSendTravelToTryOn}
@@ -1408,10 +1474,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           </>
         )
       ) : isGenerating ? (
-        <AtelierScanBeam
-          variant="card"
+        <StylistRobotLoadingCard
           label={`Stylist AI đang xếp lịch tuần theo thời tiết ${cityLabel(memory.cityId)}…`}
-          className="min-h-[260px] p-8"
+          className="min-h-[290px]"
         />
       ) : !wardrobeReady ? (
         <div className="flex min-h-[360px] flex-col items-center justify-center rounded-3xl border border-sand bg-surface p-8 text-center">
@@ -1423,7 +1488,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
           </h2>
           <p className="m-0 max-w-md text-sm text-umber">
             Cần ít nhất 1 cặp <strong>Áo + Quần/Chân váy</strong> hoặc{' '}
-            <strong>Váy liền + Giày</strong> trong tủ đồ để AI lên lịch cả tuần cho bạn.
+            <strong>Váy liền</strong> trong tủ đồ để AI lên lịch cả tuần cho bạn.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -1468,6 +1533,16 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         </div>
       ) : (
         <div className="space-y-5">
+          <AiUnderstoodBar items={weeklyUnderstood} />
+
+          {weeklyExhaustedDayIndex === selectedDayIndex && (
+            <ExhaustedRotationBanner
+              message={noticeMessage}
+              busy={isSwapping}
+              onReset={() => void handleSwapDay({ resetSkipped: true })}
+            />
+          )}
+
           {/* Compact 3–7 Day Strip */}
           <div
             role="tablist"
@@ -1568,7 +1643,13 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
               handleAskFriendsSingleDay(currentDay, `${label.shortWeekday} ${label.shortDate}`);
             }}
             isOpeningRoom={isOpeningRoom}
+            onPrevDay={() => handleSelectDay(Math.max(0, selectedDayIndex - 1))}
+            onNextDay={() =>
+              handleSelectDay(Math.min(activePlan.days.length - 1, selectedDayIndex + 1))
+            }
           />
+
+          <MissingItemsCard items={weeklyMissingItems} />
         </div>
       )}
           </motion.div>
@@ -1624,8 +1705,6 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         onDayCountChange={setTravelDayCount}
         packingMode={travelPackingMode}
         onPackingModeChange={setTravelPackingMode}
-        defaultOccasion={travelDefaultOccasion}
-        onDefaultOccasionChange={handleTravelDefaultOccasionChange}
         dayOverrides={travelDayOverrides}
         onDayOverrideChange={handleTravelDayOverrideChange}
         concepts={travelConcepts}
@@ -1655,7 +1734,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         isMutating={isMutating}
         onToggleLike={(itemIds) => {
           const valid = itemIds.filter((id) => itemsById.has(id));
-          if (valid.length < 2) return;
+          if (valid.length < 1) return;
           const rest = memory.likedOutfits.filter((e) => !sameIdSet(e, valid));
           const liked = isOutfitLiked(memory, valid) ? rest : [valid, ...rest];
           void persistMemory({ ...memory, likedOutfits: liked });
@@ -1666,7 +1745,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
             return true;
           }
           const validIds = look.itemIds.filter((id) => itemsById.has(id));
-          if (validIds.length < 2) return false;
+          if (validIds.length < 1) return false;
           setIsMutating(true);
           try {
             const nextMemory = sanitizeStyleMemory(
@@ -1698,7 +1777,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
         }}
         onSendToTryOn={(itemIds) => {
           writeTryOnHandoffIds(itemIds);
-          navigate('/app/try-on');
+          navigate(import.meta.env.DEV && isPreview ? '/dev/tryon-preview' : '/app/try-on', {
+            state: { tryOnItemIds: [...itemIds] },
+          });
         }}
         onApplyToSelectedDay={async (look) => {
           if (!activePlan || selectedDayIndex >= activePlan.days.length) return;

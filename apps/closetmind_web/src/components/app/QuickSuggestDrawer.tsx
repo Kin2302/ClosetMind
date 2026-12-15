@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  AtelierScanBeam,
   BurstReactionButton,
   ShimmerCta,
 } from '../motion/AtelierMotion';
+import { StylistRobotLoadingCard } from './StoryLoadingStages';
 import {
   AlertCircle,
   Check,
@@ -13,12 +13,12 @@ import {
   MapPin,
   Shirt,
   Sparkles,
-  Wand2,
   X,
 } from 'lucide-react';
+import { isExhaustedStatus, type MissingItemAlert } from '../../data/fashionAiModels';
 import type { GarmentItem } from '../../data/sampleGarments';
 import { resolveGarmentImageUrl } from '../../data/wardrobeRepo';
-import { OCCASION_LABELS } from '../../data/wardrobeCatalog';
+import { OCCASION_LABELS, occasionLabel } from '../../data/wardrobeCatalog';
 import {
   cityLabel,
   extractMainOutfitIds,
@@ -30,13 +30,16 @@ import {
   type StyleMemory,
 } from '../../data/plannerModels';
 import {
-  analyzeQuickPreferences,
   buildPreviewQuickOutfits,
   suggestQuickOutfits,
-  type PreferenceAnalysis,
 } from '../../lib/plannerService';
 import { ApiClientError } from '../../lib/apiClient';
 import { AnchorGarmentPicker } from './AnchorGarmentPicker';
+import {
+  AiUnderstoodBar,
+  ExhaustedRotationBanner,
+  MissingItemsCard,
+} from './FashionAiFeedback';
 
 function outfitKey(ids: readonly string[]): string {
   return [...new Set(ids)].sort().join('|');
@@ -75,9 +78,11 @@ export function QuickSuggestDrawer({
   const [occasion, setOccasion] = useState<PlannerOccasion>('casual');
   const [anchorItemIds, setAnchorItemIds] = useState<string[]>([]);
   const [preferences, setPreferences] = useState('');
-  const [analysis, setAnalysis] = useState<PreferenceAnalysis | null>(null);
   const [outfits, setOutfits] = useState<OutfitLook[]>([]);
   const [excludedOutfits, setExcludedOutfits] = useState<string[][]>([]);
+  const [understood, setUnderstood] = useState<string[]>([]);
+  const [missingItems, setMissingItems] = useState<MissingItemAlert[]>([]);
+  const [exhausted, setExhausted] = useState(false);
   const [wornKeys, setWornKeys] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,58 +97,23 @@ export function QuickSuggestDrawer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, busy, onClose]);
 
-  const hasText = preferences.trim().length > 0;
-  const confirmed = analysis !== null && !analysis.needsClarification;
-
-  const handleAnalyze = async () => {
-    if (!canMakeOutfit) {
-      setError('Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền + Giày.');
-      return;
-    }
-    if (isPreview) {
-      setAnalysis({
-        status: 'ok',
-        conditions: [preferences.trim()],
-        softPreferences: '',
-        issues: [],
-        confirmationToken: 'preview-token',
-        needsClarification: false,
-      });
-      setError(null);
-      return;
-    }
-
-    setBusy(true);
+  const resetSessionResults = () => {
+    setOutfits([]);
+    setExcludedOutfits([]);
+    setUnderstood([]);
+    setMissingItems([]);
+    setExhausted(false);
     setError(null);
     setNotice(null);
-    try {
-      const result = await analyzeQuickPreferences({
-        items,
-        occasion,
-        preferences,
-        anchorItemIds,
-        styleMemory: memory,
-      });
-      setAnalysis(result);
-    } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Không thể phân tích mong muốn lúc này. Vui lòng thử lại.',
-      );
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleSuggest = async (more: boolean) => {
     if (!canMakeOutfit) {
-      setError('Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền + Giày.');
+      setError('Tủ chưa đủ nhóm: cần Áo + Quần/Chân váy hoặc Váy liền.');
       return;
     }
-    if (hasText && !confirmed) return;
 
-    let nextExcluded = excludedOutfits;
+    let nextExcluded = more ? excludedOutfits : [];
     if (more) {
       const additions: string[][] = [];
       for (const look of outfits) {
@@ -156,12 +126,29 @@ export function QuickSuggestDrawer({
         if (!dup) additions.push(main);
       }
       nextExcluded = [...nextExcluded, ...additions].slice(-30);
-      setExcludedOutfits(nextExcluded);
+    } else {
+      setExhausted(false);
     }
+    setExcludedOutfits(nextExcluded);
 
     if (isPreview) {
       const previewLooks = buildPreviewQuickOutfits(items, anchorItemIds);
+      const previewUnderstood = [
+        occasionLabel(occasion),
+        ...(preferences.trim() ? [preferences.trim().slice(0, 40)] : []),
+      ];
+      if (more && nextExcluded.length > 0 && previewLooks.every((l) => nextExcluded.some((e) => outfitKey(e) === outfitKey(l.itemIds)))) {
+        setExhausted(true);
+        setOutfits([]);
+        setUnderstood(previewUnderstood);
+        setNotice(null);
+        setError(null);
+        return;
+      }
       setOutfits(previewLooks);
+      setUnderstood(previewUnderstood);
+      setMissingItems([]);
+      setExhausted(false);
       setNotice(
         previewLooks.length === 0
           ? 'Chưa tìm thấy bộ phù hợp trong chế độ xem thử.'
@@ -179,27 +166,38 @@ export function QuickSuggestDrawer({
         items,
         occasion,
         preferences,
-        confirmationToken: hasText ? analysis?.confirmationToken : null,
         anchorItemIds,
         excludedOutfits: nextExcluded,
         styleMemory: memory,
       });
-      if (result.outfits.length === 0) {
+      setUnderstood(result.understood);
+      setMissingItems(result.missingItems);
+      const isExhausted =
+        isExhaustedStatus(result.status) ||
+        (result.outfits.length === 0 && nextExcluded.length > 0);
+
+      if (isExhausted) {
+        setExhausted(true);
+        setOutfits([]);
+        setNotice(result.notice);
+      } else if (result.outfits.length === 0) {
+        setExhausted(false);
+        setOutfits([]);
         setNotice(
           result.notice ??
-            'Không còn bộ mới phù hợp. Hãy thử đổi mong muốn hoặc món ghim.',
+          'Không tìm thấy bộ phù hợp. Hãy thử đổi mong muốn hoặc món ghim.',
         );
       } else {
+        setExhausted(false);
         setOutfits(result.outfits);
         setNotice(result.notice);
       }
     } catch (err) {
-      if (err instanceof ApiClientError) {
-        if (err.statusCode === 409) setAnalysis(null);
-        setError(err.message);
-      } else {
-        setError('Có lỗi xảy ra khi phối đồ. Vui lòng thử lại.');
-      }
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Có lỗi xảy ra khi phối đồ. Vui lòng thử lại.',
+      );
     } finally {
       setBusy(false);
     }
@@ -289,14 +287,13 @@ export function QuickSuggestDrawer({
                         type="button"
                         onClick={() => {
                           setOccasion(key);
-                          setAnalysis(null);
+                          resetSessionResults();
                         }}
                         aria-pressed={selected}
-                        className={`relative min-h-[44px] rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
-                          selected
-                            ? 'border-espresso text-alabaster'
-                            : 'border-sand bg-surface text-umber hover:text-ink'
-                        }`}
+                        className={`relative min-h-[44px] rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${selected
+                          ? 'border-espresso text-alabaster'
+                          : 'border-sand bg-surface text-umber hover:text-ink'
+                          }`}
                       >
                         {selected && (
                           <motion.span
@@ -323,7 +320,7 @@ export function QuickSuggestDrawer({
                 selectedIds={anchorItemIds}
                 onChange={(next) => {
                   setAnchorItemIds(next);
-                  setAnalysis(null);
+                  resetSessionResults();
                 }}
               />
 
@@ -342,58 +339,30 @@ export function QuickSuggestDrawer({
                   rows={2}
                   onChange={(e) => {
                     setPreferences(e.target.value);
-                    setAnalysis(null);
+                    resetSessionResults();
                   }}
                   placeholder="VD: trời nóng, tránh áo đen, ưu tiên phong cách gọn gàng..."
                   className="w-full rounded-xl border border-sand bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-umber"
                 />
               </div>
 
-              {analysis && (
-                <div
-                  className={`rounded-2xl border p-3.5 text-xs ${
-                    analysis.needsClarification
-                      ? 'border-crimson/30 bg-crimson-bg text-crimson'
-                      : 'border-sage/30 bg-sage-mist text-ink'
-                  }`}
-                >
-                  <p className="m-0 font-semibold">
-                    {analysis.needsClarification
-                      ? 'Cần làm rõ thêm mong muốn:'
-                      : 'AI đã hiểu yêu cầu của bạn:'}
-                  </p>
-                  {(analysis.conditions.length > 0 || analysis.issues.length > 0) && (
-                    <ul className="mt-1.5 mb-0 list-disc space-y-0.5 pl-4">
-                      {[...analysis.conditions, ...analysis.issues].map((line, i) => (
-                        <li key={i}>{line}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {analysis.softPreferences && (
-                    <p className="mt-1.5 mb-0 text-umber">
-                      Gợi ý mềm: {analysis.softPreferences}
-                    </p>
-                  )}
-                </div>
-              )}
-
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-2xl border border-crimson/25 bg-crimson-bg px-3.5 py-2.5 text-xs text-crimson"
+                  className="flex items-start gap-2 rounded-2xl border border-danger/25 bg-danger-bg px-3.5 py-2.5 text-xs text-danger"
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
 
-              {notice && !error && (
+              {notice && !error && !exhausted && (
                 <p className="m-0 rounded-xl border border-terra/25 bg-terra-wash px-3.5 py-2.5 text-xs text-terra-ink">
                   {notice}
                 </p>
               )}
 
-              {!hasText || confirmed ? (
+              {!exhausted && (
                 <ShimmerCta
                   disabled={busy}
                   onClick={() => void handleSuggest(outfits.length > 0)}
@@ -406,25 +375,26 @@ export function QuickSuggestDrawer({
                   )}
                   <span>{outfits.length === 0 ? 'Phối cho tôi' : 'Gợi ý bộ khác'}</span>
                 </ShimmerCta>
-              ) : (
-                <ShimmerCta
-                  disabled={busy}
-                  onClick={() => void handleAnalyze()}
-                  className="w-full justify-center !min-h-[48px]"
-                >
-                  {busy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Wand2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>Phân tích mong muốn</span>
-                </ShimmerCta>
               )}
 
-              {busy && outfits.length === 0 && (
-                <AtelierScanBeam
-                  variant="card"
-                  label="AI đang chọn bộ phối hợp thời tiết & tủ đồ của bạn…"
+              {busy && (
+                <StylistRobotLoadingCard
+                  compact
+                  label={
+                    outfits.length === 0
+                      ? 'Robot Stylist đang chọn bộ hợp thời tiết & tủ đồ của bạn…'
+                      : 'Robot Stylist đang lật sổ tìm thêm gợi ý mới cho bạn…'
+                  }
+                />
+              )}
+
+              <AiUnderstoodBar items={understood} />
+
+              {exhausted && (
+                <ExhaustedRotationBanner
+                  message={notice}
+                  busy={busy}
+                  onReset={() => void handleSuggest(false)}
                 />
               )}
 
@@ -544,6 +514,8 @@ export function QuickSuggestDrawer({
                   })}
                 </div>
               )}
+
+              <MissingItemsCard items={missingItems} />
             </div>
           </motion.div>
         </div>

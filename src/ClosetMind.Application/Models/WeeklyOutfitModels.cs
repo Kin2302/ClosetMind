@@ -106,7 +106,7 @@ public sealed class WeeklySwapDayRequest : IValidatableObject
     [Required, MinLength(1), MaxLength(200)]
     public List<OutfitItem> Items { get; init; } = [];
 
-    [Required, MinLength(2), MaxLength(6)]
+    [Required, MinLength(1), MaxLength(6)]
     public string[] CurrentItemIds { get; init; } = [];
 
     [MaxLength(10)]
@@ -134,11 +134,11 @@ public sealed class WeeklySwapDayRequest : IValidatableObject
             }
         }
 
-        if (CurrentItemIds is not null && !ValidIds(CurrentItemIds, 2, 6))
-            yield return new("Bộ hiện tại cần 2–6 mã món hợp lệ, không lặp.", [nameof(CurrentItemIds)]);
+        if (CurrentItemIds is not null && !ValidIds(CurrentItemIds, 1, 6))
+            yield return new("Bộ hiện tại cần 1–6 mã món hợp lệ, không lặp.", [nameof(CurrentItemIds)]);
 
-        if (ExcludedOutfits is not null && ExcludedOutfits.Any(ids => ids is null || !ValidIds(ids, 2, 6)))
-            yield return new("Mỗi bộ loại trừ cần 2–6 mã món hợp lệ, không lặp.", [nameof(ExcludedOutfits)]);
+        if (ExcludedOutfits is not null && ExcludedOutfits.Any(ids => ids is null || !ValidIds(ids, 1, 6)))
+            yield return new("Mỗi bộ loại trừ cần 1–6 mã món hợp lệ, không lặp.", [nameof(ExcludedOutfits)]);
 
         if (PreviousDayItemIds is { Length: > 0 } && !ValidIds(PreviousDayItemIds, 1, 6))
             yield return new("Danh sách món ngày trước không hợp lệ.", [nameof(PreviousDayItemIds)]);
@@ -177,12 +177,16 @@ public sealed record WeeklyDayOutfit(
 public sealed record WeeklyOutfitResponse(
     WeeklyDayOutfit[] Days,
     string Status = "ok",
-    string? Notice = null);
+    string? Notice = null,
+    string[]? Understood = null,
+    MissingItemAlert[]? MissingItems = null);
 
 public sealed record WeeklySwapDayResponse(
     WeeklyDayOutfit? Day,
     string Status = "ok",
-    string? Notice = null);
+    string? Notice = null,
+    string[]? Understood = null,
+    MissingItemAlert[]? MissingItems = null);
 
 public sealed record WeatherLookupResult(
     IReadOnlyDictionary<DateOnly, DailyWeatherSummary> ByDate,

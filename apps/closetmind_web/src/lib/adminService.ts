@@ -70,6 +70,7 @@ export function buildPreviewAdminOverview(
       providers: [
         { group: 'llm', name: 'groq', isConfigured: true, priority: 1, status: 'ready', successCount: 0, failureCount: 0, avgLatencyMs: 0, p95LatencyMs: 0, lastSuccessAtUtc: null, lastFailureAtUtc: null, lastFailureCode: null },
         { group: 'llm', name: 'gemini', isConfigured: true, priority: 2, status: 'ready', successCount: 0, failureCount: 0, avgLatencyMs: 0, p95LatencyMs: 0, lastSuccessAtUtc: null, lastFailureAtUtc: null, lastFailureCode: null },
+        { group: 'fashionAi', name: 'fashion-core', isConfigured: true, priority: 1, status: 'ready', successCount: 0, failureCount: 0, avgLatencyMs: 0, p95LatencyMs: 0, lastSuccessAtUtc: null, lastFailureAtUtc: null, lastFailureCode: null },
         { group: 'vision', name: 'gemini', isConfigured: true, priority: 1, status: 'ready', successCount: 0, failureCount: 0, avgLatencyMs: 0, p95LatencyMs: 0, lastSuccessAtUtc: null, lastFailureAtUtc: null, lastFailureCode: null },
         { group: 'vision', name: 'groq', isConfigured: true, priority: 2, status: 'ready', successCount: 0, failureCount: 0, avgLatencyMs: 0, p95LatencyMs: 0, lastSuccessAtUtc: null, lastFailureAtUtc: null, lastFailureCode: null },
         { group: 'tryOn', name: 'modal', isConfigured: true, priority: 1, status: 'ready', successCount: 0, failureCount: 0, avgLatencyMs: 0, p95LatencyMs: 0, lastSuccessAtUtc: null, lastFailureAtUtc: null, lastFailureCode: null },
@@ -181,6 +182,7 @@ export function buildPreviewAdminOverview(
     providers: [
       { group: 'llm', name: 'groq', isConfigured: true, priority: 1, status: 'healthy', successCount: 95, failureCount: 1, avgLatencyMs: 790, p95LatencyMs: 1480, lastSuccessAtUtc: '2026-12-07T12:12:00Z', lastFailureAtUtc: '2026-12-07T09:18:00Z', lastFailureCode: 502 },
       { group: 'llm', name: 'gemini', isConfigured: true, priority: 2, status: 'healthy', successCount: 2, failureCount: 0, avgLatencyMs: 1210, p95LatencyMs: 1420, lastSuccessAtUtc: '2026-12-07T09:18:05Z', lastFailureAtUtc: null, lastFailureCode: null },
+      { group: 'fashionAi', name: 'fashion-core', isConfigured: true, priority: 1, status: 'healthy', successCount: 97, failureCount: 0, avgLatencyMs: 440, p95LatencyMs: 680, lastSuccessAtUtc: '2026-12-07T12:12:00Z', lastFailureAtUtc: null, lastFailureCode: null },
       { group: 'vision', name: 'gemini', isConfigured: true, priority: 1, status: 'healthy', successCount: 56, failureCount: 0, avgLatencyMs: 1160, p95LatencyMs: 2410, lastSuccessAtUtc: '2026-12-07T12:09:00Z', lastFailureAtUtc: null, lastFailureCode: null },
       { group: 'vision', name: 'groq', isConfigured: true, priority: 2, status: 'healthy', successCount: 1, failureCount: 0, avgLatencyMs: 1340, p95LatencyMs: 1340, lastSuccessAtUtc: '2026-12-07T07:40:00Z', lastFailureAtUtc: null, lastFailureCode: null },
       { group: 'tryOn', name: 'modal', isConfigured: true, priority: 1, status: 'healthy', successCount: 21, failureCount: 1, avgLatencyMs: 11200, p95LatencyMs: 19500, lastSuccessAtUtc: '2026-12-07T12:05:00Z', lastFailureAtUtc: '2026-12-07T11:20:00Z', lastFailureCode: 504 },

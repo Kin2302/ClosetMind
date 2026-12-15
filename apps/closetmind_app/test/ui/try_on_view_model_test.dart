@@ -31,11 +31,12 @@ void main() {
   }
 
   group('TryOnViewModel', () {
-    test('hỗ trợ cả giày/phụ kiện, tự thay thế đúng vị trí và gọi tryOnOutfit khi chọn nhiều món', () async {
+    test('chỉ hỗ trợ 5 nhóm quần áo, tự thay thế đúng vị trí và gọi tryOnOutfit khi chọn nhiều món', () async {
       final service = FakeTryOnService();
       final vm = createVm(service: service);
 
-      expect(vm.supportedGarments.any((e) => e.category == 'shoes'), isTrue);
+      expect(vm.supportedGarments.any((e) => e.category == 'shoes'), isFalse);
+      expect(vm.supportedGarments.any((e) => e.category == 'accessory'), isFalse);
       expect(vm.selectedGarment, isNotNull);
 
       await vm.runTryOn();
@@ -49,22 +50,42 @@ void main() {
       expect(service.calls, 1);
       expect(vm.resultFromCache, isTrue);
 
-      // Thêm quần + giày để tạo bộ 3 món -> gọi tryOnOutfit.
+      // Thêm quần + áo khoác để tạo bộ 3 món -> gọi tryOnOutfit.
       final pants = vm.supportedGarments.firstWhere((e) => e.category == 'pants');
-      final shoes = vm.supportedGarments.firstWhere((e) => e.category == 'shoes');
+      final outerwear = vm.supportedGarments.firstWhere((e) => e.category == 'outerwear');
       vm.toggleGarment(pants);
-      vm.toggleGarment(shoes);
+      vm.toggleGarment(outerwear);
       expect(vm.selectedGarments.length, 3);
 
       await vm.runTryOn();
       expect(service.outfitCalls, 1);
-      expect(service.lastOutfitCategories, containsAll(['tops', 'bottoms', 'shoes']));
+      expect(service.lastOutfitCategories, containsAll(['tops', 'bottoms', 'outerwear']));
 
-      // Chọn váy liền -> tự thay thế áo + quần, giữ giày.
+      // Chọn váy liền -> tự thay thế áo + quần, giữ áo khoác.
       final dress = vm.supportedGarments.firstWhere((e) => e.category == 'dress');
       vm.toggleGarment(dress);
-      expect(vm.selectedGarments.map((e) => e.category), containsAll(['dress', 'shoes']));
+      expect(vm.selectedGarments.map((e) => e.category), containsAll(['dress', 'outerwear']));
       expect(vm.selectedGarments.any((e) => e.category == 'top' || e.category == 'pants'), isFalse);
+    });
+
+    test('selectGarmentById giữ nguyên món đã chọn và thay thế món khác; selectOutfitByIds lọc bỏ giày/phụ kiện', () {
+      final vm = createVm();
+      final top = vm.supportedGarments.firstWhere((e) => e.category == 'top');
+      final pants = vm.supportedGarments.firstWhere((e) => e.category == 'pants');
+      final outerwear = vm.supportedGarments.firstWhere((e) => e.category == 'outerwear');
+      final all = buildSampleGarments();
+      final shoes = all.firstWhere((e) => e.category == 'shoes');
+      final accessory = all.firstWhere((e) => e.category == 'accessory');
+
+      // Chọn sẵn áo + quần -> gọi selectGarmentById(top.id) không được bỏ chọn áo.
+      vm.selectOutfitByIds([top.id, pants.id]);
+      vm.selectGarmentById(top.id);
+      expect(vm.selectedGarments.map((e) => e.id).toList(), [top.id]);
+
+      // Bộ 5 món từ Planner sang Try-On: giữ 3 món quần áo, không đẩy mất áo.
+      final ok = vm.selectOutfitByIds([top.id, pants.id, outerwear.id, shoes.id, accessory.id]);
+      expect(ok, isTrue);
+      expect(vm.selectedGarments.map((e) => e.id).toList(), [top.id, pants.id, outerwear.id]);
     });
 
     test('chế độ Ảnh của tôi khóa khi chưa consent và tự reset khi đổi ảnh', () async {

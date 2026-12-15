@@ -355,7 +355,7 @@ class PlannerNeedMoreGarments extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Cần ít nhất 1 Áo + 1 Quần/Chân váy, hoặc 1 Váy liền + 1 Giày.',
+            'Cần ít nhất 1 Áo + 1 Quần/Chân váy, hoặc 1 Váy liền.',
             style: textTheme.bodyMedium,
           ),
           const SizedBox(height: 14),

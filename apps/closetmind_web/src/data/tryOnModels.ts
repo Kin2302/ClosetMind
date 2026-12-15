@@ -186,6 +186,20 @@ export function resolveTryOnHandoff(
   return { selected, skippedUnsupportedCount, missingCount };
 }
 
+export interface TryOnNavigationState {
+  tryOnItemIds?: readonly string[];
+}
+
+export function extractTryOnRouteStateIds(state: unknown): string[] | null {
+  if (!state || typeof state !== 'object') return null;
+  const raw = (state as { tryOnItemIds?: unknown }).tryOnItemIds;
+  if (!Array.isArray(raw)) return null;
+  const ids = raw.filter(
+    (v): v is string => typeof v === 'string' && v.trim().length > 0,
+  );
+  return ids.length > 0 ? ids : null;
+}
+
 export function writeTryOnHandoffIds(ids: readonly string[]): void {
   if (typeof window === 'undefined' || ids.length === 0) return;
   try {

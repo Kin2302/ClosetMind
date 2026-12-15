@@ -1,12 +1,23 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../domain/models/fashion_ai_models.dart';
 import '../../domain/models/garment_item.dart';
 import '../seed/sample_garments_seed.dart';
 
 abstract class WardrobeRepository {
   Stream<List<GarmentItem>> watchGarments(String uid);
   Future<GarmentItem> createGarment(String uid, GarmentItem item);
-  Future<void> updateGarment(String uid, GarmentItem item);
+  Future<void> updateGarment(
+    String uid,
+    GarmentItem item, {
+    bool clearEmbedding = false,
+    bool updateHiddenMetadata = false,
+  });
+  Future<void> updateGarmentEmbedding(
+    String uid,
+    String garmentId,
+    GarmentEmbeddingPatch patch,
+  );
   Future<void> seedSampleGarments(
     String uid, {
     SampleWardrobePack pack = SampleWardrobePack.women,
@@ -50,9 +61,14 @@ class FirestoreWardrobeRepository implements WardrobeRepository {
   }
 
   @override
-  Future<void> updateGarment(String uid, GarmentItem item) async {
+  Future<void> updateGarment(
+    String uid,
+    GarmentItem item, {
+    bool clearEmbedding = false,
+    bool updateHiddenMetadata = false,
+  }) async {
     final updated = item.copyWith(updatedAt: DateTime.now());
-    await _garmentsCol(uid).doc(item.id).update({
+    final data = <String, dynamic>{
       'name': updated.name,
       'category': updated.category,
       'subcategory': updated.subcategory,
@@ -68,6 +84,52 @@ class FirestoreWardrobeRepository implements WardrobeRepository {
       'imagePublicId': updated.imagePublicId,
       'price': updated.price,
       'updatedAt': Timestamp.fromDate(updated.updatedAt),
+    };
+
+    if (clearEmbedding) {
+      data['enLabel'] = null;
+      data['lifeTags'] = null;
+      data['embeddingInt8Base64'] = null;
+      data['scale'] = null;
+      data['embeddingModelVersion'] = null;
+    } else if (updateHiddenMetadata && isEmbeddableCategory(updated.category)) {
+      final cleanEnLabel = sanitizeEnLabel(updated.enLabel);
+      final cleanLifeTags = sanitizeLifeTags(updated.lifeTags);
+      data['enLabel'] = cleanEnLabel;
+      data['lifeTags'] = cleanLifeTags.isNotEmpty ? cleanLifeTags : null;
+      data['embeddingInt8Base64'] = null;
+      data['scale'] = null;
+      data['embeddingModelVersion'] = null;
+    }
+
+    await _garmentsCol(uid).doc(item.id).update(data);
+  }
+
+  @override
+  Future<void> updateGarmentEmbedding(
+    String uid,
+    String garmentId,
+    GarmentEmbeddingPatch patch,
+  ) async {
+    final cleanScale = isValidEmbedScale(patch.scale) ? patch.scale : null;
+    final vec = patch.embeddingInt8Base64;
+    final cleanVec = (vec != null && vec.isNotEmpty && vec.length <= 2048)
+        ? vec
+        : null;
+    final rawVersion = patch.embeddingModelVersion?.trim();
+    final cleanVersion = (rawVersion != null && rawVersion.isNotEmpty)
+        ? rawVersion.substring(0, rawVersion.length.clamp(0, 120))
+        : null;
+
+    await _garmentsCol(uid).doc(garmentId).update({
+      'enLabel': sanitizeEnLabel(patch.enLabel),
+      'lifeTags': patch.lifeTags != null
+          ? sanitizeLifeTags(patch.lifeTags)
+          : null,
+      'embeddingInt8Base64': cleanVec,
+      'scale': cleanScale,
+      'embeddingModelVersion': cleanVersion,
+      'updatedAt': Timestamp.now(),
     });
   }
 

@@ -29,6 +29,11 @@ rules_version = '2';
 //   - wearCount: int (required, 0..100000; supports FieldValue.increment(1))
 //   - lastWornAt: timestamp | null (optional)
 //   - price: int | null (optional, 0..1000000000)
+//   - enLabel: string | null (optional, <= 400 chars)
+//   - lifeTags: list of canonical life tags | null (optional, <= 22 items)
+//   - embeddingInt8Base64: string | null (optional, <= 2048 chars)
+//   - scale: number | null (optional, > 0 && <= 1000)
+//   - embeddingModelVersion: string | null (optional, <= 120 chars)
 //   - createdAt: timestamp (required, immutable for non-sample garments)
 //   - updatedAt: timestamp (required)
 //
@@ -264,6 +269,11 @@ service cloud.firestore {
           'wearCount',
           'lastWornAt',
           'price',
+          'enLabel',
+          'lifeTags',
+          'embeddingInt8Base64',
+          'scale',
+          'embeddingModelVersion',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -299,6 +309,25 @@ service cloud.firestore {
         data.wearCount is int && data.wearCount >= 0 && data.wearCount <= 100000 &&
         isOptionalNullableTimestamp(data, 'lastWornAt') &&
         isOptionalNullableIntRange(data, 'price', 0, 1000000000) &&
+        isOptionalNullableString(data, 'enLabel', 400) &&
+        (!('lifeTags' in data) || data.lifeTags == null || (
+          data.lifeTags is list &&
+          data.lifeTags.size() <= 22 &&
+          data.lifeTags.hasOnly([
+            'mini_short', 'midi_maxi', 'cropped_or_open', 'sheer_delicate',
+            'modest_covered', 'structured_tailored', 'lounge_street_hoodie',
+            'active_sportswear', 'dressy_statement', 'easy_layering',
+            'rain_friendly', 'rain_sensitive', 'breathable_hot',
+            'wind_cold_shield', 'sun_uv_shield', 'walkable_comfort',
+            'high_heels', 'open_toe_beach', 'closed_toe_formal',
+            'menswear', 'womenswear', 'unisex'
+          ])
+        )) &&
+        isOptionalNullableString(data, 'embeddingInt8Base64', 2048) &&
+        (!('scale' in data) || data.scale == null || (
+          data.scale is number && data.scale > 0 && data.scale <= 1000
+        )) &&
+        isOptionalNullableString(data, 'embeddingModelVersion', 120) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -390,7 +419,7 @@ service cloud.firestore {
         day.itemIds is list && day.itemIds.size() <= 10 &&
         (note == null || (note is string && note.size() <= 500)) &&
         exp is string && exp.size() <= 1000 &&
-        (w == null || (w is map && w.keys().size() <= 9));
+        (w == null || (w is map && w.keys().size() <= 12));
     }
 
     function isValidWeeklyDays(days) {

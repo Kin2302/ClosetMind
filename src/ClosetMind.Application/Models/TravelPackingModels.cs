@@ -112,7 +112,7 @@ public sealed class TravelSwapDayRequest : IValidatableObject
     [Required, MinLength(1), MaxLength(200)]
     public List<OutfitItem> Items { get; init; } = [];
 
-    [Required, MinLength(2), MaxLength(6)]
+    [Required, MinLength(1), MaxLength(6)]
     public string[] CurrentItemIds { get; init; } = [];
 
     [MaxLength(30)]
@@ -158,14 +158,14 @@ public sealed class TravelSwapDayRequest : IValidatableObject
             }
         }
 
-        if (CurrentItemIds is not null && !ValidIds(CurrentItemIds, 2, 6))
-            yield return new("Bộ hiện tại cần 2–6 mã món hợp lệ, không lặp.", [nameof(CurrentItemIds)]);
+        if (CurrentItemIds is not null && !ValidIds(CurrentItemIds, 1, 6))
+            yield return new("Bộ hiện tại cần 1–6 mã món hợp lệ, không lặp.", [nameof(CurrentItemIds)]);
 
         if (PreferredPackedItemIds is { Length: > 0 } && !ValidIds(PreferredPackedItemIds, 1, 30))
             yield return new("Danh sách món đang có sẵn trong vali không hợp lệ.", [nameof(PreferredPackedItemIds)]);
 
-        if (ExcludedOutfits is not null && ExcludedOutfits.Any(ids => ids is null || !ValidIds(ids, 2, 6)))
-            yield return new("Mỗi bộ loại trừ cần 2–6 mã món hợp lệ, không lặp.", [nameof(ExcludedOutfits)]);
+        if (ExcludedOutfits is not null && ExcludedOutfits.Any(ids => ids is null || !ValidIds(ids, 1, 6)))
+            yield return new("Mỗi bộ loại trừ cần 1–6 mã món hợp lệ, không lặp.", [nameof(ExcludedOutfits)]);
 
         if (PreviousDayItemIds is { Length: > 0 } && !ValidIds(PreviousDayItemIds, 1, 6))
             yield return new("Danh sách món ngày trước không hợp lệ.", [nameof(PreviousDayItemIds)]);
@@ -224,10 +224,14 @@ public sealed record TravelPackResponse(
     PackingSummary PackingSummary,
     AgentStepTrace[] AgentSteps,
     string Status = "ok",
-    string? Notice = null);
+    string? Notice = null,
+    string[]? Understood = null,
+    MissingItemAlert[]? MissingItems = null);
 
 public sealed record TravelSwapDayResponse(
     WeeklyDayOutfit? Day,
     AgentStepTrace[] AgentSteps,
     string Status = "ok",
-    string? Notice = null);
+    string? Notice = null,
+    string[]? Understood = null,
+    MissingItemAlert[]? MissingItems = null);

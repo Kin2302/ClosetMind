@@ -138,7 +138,7 @@ class _FittingRoomScreenState extends State<FittingRoomScreen> {
     RoomOutfitLook look,
   ) {
     final hasSupported = look.items.any(
-      (e) => TryOnService.mapOutfitCategory(e.category) != null,
+      (e) => TryOnService.mapGarmentCategory(e.category) != null,
     );
     if (!hasSupported) {
       ScaffoldMessenger.of(context)

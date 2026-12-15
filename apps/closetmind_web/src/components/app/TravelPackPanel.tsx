@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { GarmentItem } from '../../data/sampleGarments';
 import { resolveGarmentImageUrl } from '../../data/wardrobeRepo';
-import { ALL_CATEGORY, OCCASION_LABELS, categoryLabel } from '../../data/wardrobeCatalog';
+import { ALL_CATEGORY, categoryLabel } from '../../data/wardrobeCatalog';
 import {
   formatTempRange,
   formatVietnameseDayLabel,
@@ -29,9 +29,16 @@ import {
 import {
   PACKING_MODE_LABELS,
   recomputePackingStats,
+  travelOccasionLabel,
   type TravelPackingPlan,
 } from '../../data/packingModels';
 import { PlannerMagazinePage } from './PlannerMagazinePage';
+import {
+  AiUnderstoodBar,
+  ExhaustedRotationBanner,
+  MissingItemsCard,
+} from './FashionAiFeedback';
+import type { MissingItemAlert } from '../../data/fashionAiModels';
 import type { SuitcaseTagId } from './suitcaseHelpers';
 
 function stepBadgeMeta(status: string): { label: string; cls: string } {
@@ -94,6 +101,10 @@ export function TravelPackPanel({
   onRemoveGarment,
   onCommitInlineEdits,
   onCancelInlineEdits,
+  understood = [],
+  missingItems = [],
+  isDayExhausted = false,
+  onResetDaySwap,
 }: {
   activeTag: SuitcaseTagId | null;
   onSelectTag: (tag: SuitcaseTagId) => void;
@@ -122,6 +133,10 @@ export function TravelPackPanel({
   onRemoveGarment: (garmentId: string) => void;
   onCommitInlineEdits: () => void;
   onCancelInlineEdits: () => void;
+  understood?: readonly string[];
+  missingItems?: readonly MissingItemAlert[];
+  isDayExhausted?: boolean;
+  onResetDaySwap?: () => void;
 }) {
   const prefersReduced = useReducedMotion();
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL_CATEGORY);
@@ -300,6 +315,8 @@ export function TravelPackPanel({
                 >
                   {activeTag === 'journey' && (
                     <div className="space-y-4">
+                      <AiUnderstoodBar items={understood} />
+                      <MissingItemsCard items={missingItems} />
                       {/* Destination Intro & General Fashion Notes */}
                       <section className="rounded-3xl border border-sand bg-surface p-5">
                         <div className="flex flex-wrap items-center gap-2">
@@ -430,8 +447,7 @@ export function TravelPackPanel({
                         <div className="mt-3.5 space-y-2.5">
                           {plan.days.map((dayItem, idx) => {
                             const label = formatVietnameseDayLabel(dayItem.date);
-                            const occText =
-                              OCCASION_LABELS[dayItem.occasion] ?? 'Đi chơi';
+                            const occText = travelOccasionLabel(dayItem.occasion);
                             const badges = dayItem.look.styleBadges ?? [];
                             return (
                               <div
@@ -635,6 +651,13 @@ export function TravelPackPanel({
                         })}
                       </div>
 
+                      {isDayExhausted && onResetDaySwap && (
+                        <ExhaustedRotationBanner
+                          busy={isSwapping}
+                          onReset={onResetDaySwap}
+                        />
+                      )}
+
                       {currentDay && (
                         <PlannerMagazinePage
                           day={currentDay}
@@ -659,6 +682,11 @@ export function TravelPackPanel({
                           onCancelInlineEdits={onCancelInlineEdits}
                           onAskFriendsThisLook={onAskFriendsThisLook}
                           isOpeningRoom={isOpeningRoom}
+                          occasionLabelOverride={travelOccasionLabel(currentDay.occasion)}
+                          onPrevDay={() => onSelectDay(Math.max(0, selectedDayIndex - 1))}
+                          onNextDay={() =>
+                            onSelectDay(Math.min(plan.days.length - 1, selectedDayIndex + 1))
+                          }
                         />
                       )}
                     </div>

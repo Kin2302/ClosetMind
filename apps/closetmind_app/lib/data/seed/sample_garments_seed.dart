@@ -1,4 +1,5 @@
 import '../../domain/models/garment_item.dart';
+import 'sample_garment_embeddings.dart';
 
 enum SampleWardrobePack { women, men, both }
 
@@ -44,7 +45,7 @@ const List<SamplePackOption> kSamplePackOptions = [
 /// flagged with `isSample: true` for instant demo, testing, and easy 1-tap cleanup.
 List<GarmentItem> buildWomenSampleGarments({DateTime? now}) {
   final t = now ?? DateTime.now();
-  return [
+  return attachSampleAiMetadata([
     GarmentItem(
       id: 'sample_top_white_tee',
       name: 'Áo thun trắng cổ tròn',
@@ -473,12 +474,12 @@ List<GarmentItem> buildWomenSampleGarments({DateTime? now}) {
       createdAt: t.subtract(const Duration(days: 22)),
       updatedAt: t.subtract(const Duration(days: 3)),
     ),
-  ];
+  ]);
 }
 
 List<GarmentItem> buildMenExclusiveSampleGarments({DateTime? now}) {
   final t = now ?? DateTime.now();
-  return [
+  return attachSampleAiMetadata([
     GarmentItem(
       id: 'sample_m_top_black_tee',
       name: 'Áo thun đen phom rộng nam',
@@ -672,7 +673,7 @@ List<GarmentItem> buildMenExclusiveSampleGarments({DateTime? now}) {
       createdAt: t.subtract(const Duration(days: 23)),
       updatedAt: t.subtract(const Duration(days: 5)),
     ),
-  ];
+  ]);
 }
 
 List<GarmentItem> buildMenSampleGarments({DateTime? now}) {
@@ -872,7 +873,10 @@ List<GarmentItem> buildMenSampleGarments({DateTime? now}) {
       updatedAt: t.subtract(const Duration(days: 1)),
     ),
   ];
-  return [...sharedUnisex, ...buildMenExclusiveSampleGarments(now: t)];
+  return [
+    ...attachSampleAiMetadata(sharedUnisex),
+    ...buildMenExclusiveSampleGarments(now: t),
+  ];
 }
 
 List<GarmentItem> buildSampleGarments({

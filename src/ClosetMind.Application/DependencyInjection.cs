@@ -13,7 +13,8 @@ public static class DependencyInjection
         services.AddSingleton<SystemTelemetryTracker>();
         services.AddSingleton<UsageQuotaGuard>();
         services.AddSingleton<TryOnConcurrencyGate>();
-        services.AddTransient<OutfitPreferenceService>();
+        services.AddTransient<GarmentEmbedService>();
+        services.AddTransient<FashionStylistPipeline>();
         services.AddTransient<OutfitSuggestionService>();
         services.AddTransient<WeeklyOutfitService>();
         services.AddTransient<StylistAgentTools>();

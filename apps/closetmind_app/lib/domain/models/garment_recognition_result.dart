@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'fashion_ai_models.dart';
+
 /// Response contract for Backend `POST /api/garment-recognition`.
 @immutable
 class GarmentRecognitionResult {
@@ -15,6 +17,8 @@ class GarmentRecognitionResult {
     this.styleTags = const [],
     this.formality,
     this.weatherWeight,
+    this.enLabel,
+    this.lifeTags = const [],
   });
 
   final String imageStatus;
@@ -28,6 +32,8 @@ class GarmentRecognitionResult {
   final List<String> styleTags;
   final String? formality;
   final String? weatherWeight;
+  final String? enLabel;
+  final List<String> lifeTags;
 
   bool get isSingle => imageStatus == 'single';
 
@@ -45,6 +51,7 @@ class GarmentRecognitionResult {
   factory GarmentRecognitionResult.fromJson(Map<String, dynamic> json) {
     final status =
         (json['imageStatus'] as String?)?.trim().toLowerCase() ?? 'unclear';
+    final isSingle = status == 'single';
     return GarmentRecognitionResult(
       imageStatus: status,
       name: (json['name'] as String?)?.trim() ?? '',
@@ -58,6 +65,8 @@ class GarmentRecognitionResult {
       styleTags: _readStringList(json['styleTags']),
       formality: _readOptional(json['formality'], lowercase: true),
       weatherWeight: _readOptional(json['weatherWeight'], lowercase: true),
+      enLabel: isSingle ? sanitizeEnLabel(json['enLabel']) : null,
+      lifeTags: isSingle ? sanitizeLifeTags(json['lifeTags']) : const [],
     );
   }
 

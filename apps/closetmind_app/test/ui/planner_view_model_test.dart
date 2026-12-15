@@ -255,43 +255,55 @@ void main() {
   });
 
   group('Phối nhanh', () {
-    test('có mong muốn: phải phân tích và xác nhận rồi mới gửi token', () async {
+    test('gọi thẳng 1 bước qua Lõi AI, cập nhật understood và missingItems', () async {
       final s = await _setup();
+      s.service.understood = const ['Đi chơi', 'Trời nóng'];
       s.vm.setQuickPreferences('trời nóng, không mặc áo đen');
 
       await s.vm.suggestQuick();
-      expect(s.service.suggestCalls, isEmpty);
 
-      await s.vm.analyzeQuick();
-      expect(s.vm.analysis!.confirmationToken, 'token-1');
-
-      await s.vm.suggestQuick();
-      expect(s.service.suggestCalls.single.token, 'token-1');
+      expect(s.service.suggestCalls, hasLength(1));
       expect(s.service.suggestCalls.single.preferences, 'trời nóng, không mặc áo đen');
       expect(s.vm.quickOutfits, hasLength(1));
+      expect(s.vm.quickUnderstood, ['Đi chơi', 'Trời nóng']);
     });
 
-    test('đổi mong muốn hoặc dịp mặc làm mất xác nhận cũ', () async {
+    test('đổi mong muốn hoặc dịp mặc tự động làm mới kết quả cũ', () async {
       final s = await _setup();
-      s.vm.setQuickPreferences('mát mẻ');
-      await s.vm.analyzeQuick();
-      expect(s.vm.analysis, isNotNull);
+      s.service.understood = const ['Đi chơi'];
+      await s.vm.suggestQuick();
+      expect(s.vm.quickOutfits, hasLength(1));
 
       s.vm.setQuickPreferences('ấm áp');
-      expect(s.vm.analysis, isNull);
-
-      await s.vm.analyzeQuick();
-      s.vm.setQuickOccasion('work');
-      expect(s.vm.analysis, isNull);
-    });
-
-    test('không mong muốn: gọi thẳng không kèm token', () async {
-      final s = await _setup();
+      expect(s.vm.quickOutfits, isEmpty);
+      expect(s.vm.quickUnderstood, isEmpty);
 
       await s.vm.suggestQuick();
+      s.vm.setQuickOccasion('work');
+      expect(s.vm.quickOutfits, isEmpty);
+    });
 
-      expect(s.service.suggestCalls.single.token, isNull);
-      expect(s.service.suggestCalls.single.preferences, isEmpty);
+    test('trạng thái exhausted cho phép xem lại từ đầu', () async {
+      final s = await _setup();
+      await s.vm.suggestQuick();
+      s.service.suggestStatus = 'exhausted';
+      s.service.suggestOutfits = const [];
+
+      await s.vm.suggestQuick(more: true);
+      expect(s.vm.quickExhausted, isTrue);
+      expect(s.vm.quickOutfits, isEmpty);
+
+      s.service.suggestStatus = 'ok';
+      s.service.suggestOutfits = const [
+        OutfitLook(
+          itemIds: [_dress],
+          explanation: 'Váy liền đứng riêng 1 món.',
+          styleBadges: ['Gọn gàng'],
+        ),
+      ];
+      await s.vm.suggestQuick(more: false);
+      expect(s.vm.quickExhausted, isFalse);
+      expect(s.vm.quickOutfits.single.itemIds, [_dress]);
     });
 
     test('"Gợi ý bộ khác" loại trừ bằng món chính hợp lệ của bộ đang hiển thị', () async {
@@ -302,22 +314,6 @@ void main() {
       final excluded = s.service.suggestCalls.last.excluded;
       expect(excluded, hasLength(1));
       expect(sameIdSet(excluded.single, [_dress, _sneakers]), isTrue);
-    });
-
-    test('token hết hạn (409) buộc xác nhận lại và giữ nguyên mong muốn', () async {
-      final s = await _setup();
-      s.vm.setQuickPreferences('mát mẻ');
-      await s.vm.analyzeQuick();
-      s.service.suggestFailure = const ClosetApiException(
-        'Hãy phân tích và xác nhận lại nhu cầu trước khi phối.',
-        statusCode: 409,
-      );
-
-      await s.vm.suggestQuick();
-
-      expect(s.vm.analysis, isNull);
-      expect(s.vm.quickPreferences, 'mát mẻ');
-      expect(s.vm.quickError, contains('xác nhận lại'));
     });
 
     test('áp dụng bộ gợi ý vào ngày đang chọn và lưu lịch', () async {
@@ -349,7 +345,7 @@ void main() {
   });
 
   group('StyleMemory', () {
-    test('sanitized loại ID đã xóa, màu "other" và cắt đúng giới hạn Backend', () {
+    test('sanitized giữ váy 1 món cho Firestore, toRequestJson lọc >= 2 món cho Backend', () {
       final memory = StyleMemory(
         likedOutfits: [
           ['a', 'b'],
@@ -360,9 +356,13 @@ void main() {
         preferredColors: ['black', 'other', 'red', 'xyz', 'blue', 'green', 'pink', 'white'],
         preferredStyleTags: ['  Tối giản ', '', 'x' * 41, 'Tối giản'],
         avoidedItemIds: ['a', 'gone', 'b'],
-      ).sanitized({'a', 'b'});
+      ).sanitized({'a', 'b', 'solo'});
 
       expect(memory.likedOutfits, [
+        ['a', 'b'],
+        ['solo'],
+      ]);
+      expect(memory.toRequestJson({'a', 'b', 'solo'})['likedOutfits'], [
         ['a', 'b'],
       ]);
       expect(memory.preferredColors, ['black', 'red', 'blue', 'green', 'pink']);

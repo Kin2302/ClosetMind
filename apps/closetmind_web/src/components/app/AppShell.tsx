@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, useLocation, useNavigate, useOutlet } from 'react-router-dom';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { CalendarDays, LogOut, Shirt, Sparkles, Users } from 'lucide-react';
 import { getGreetingName, useAuth } from '../../auth/AuthContext';
 import { checkBackendHealth, type BackendHealthStatus } from '../../lib/apiHealth';
@@ -17,6 +17,16 @@ function resolveSectionIndex(pathname: string): number {
     (item) => pathname.startsWith(item.to) || pathname.startsWith(item.devPrefix),
   );
   return idx >= 0 ? idx : 0;
+}
+
+function FrozenOutlet() {
+  const isPresent = useIsPresent();
+  const outlet = useOutlet();
+  const lastOutletRef = useRef(outlet);
+  if (isPresent) {
+    lastOutletRef.current = outlet;
+  }
+  return lastOutletRef.current;
 }
 
 export function AppShell({ children }: { children?: ReactNode }) {
@@ -198,7 +208,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
           }}
           className={`min-w-0 ${isRoomRoute ? 'pb-[76px] md:pb-0' : 'pb-28 md:pb-12'}`}
         >
-          {children ?? <Outlet />}
+          {children ?? <FrozenOutlet />}
         </motion.main>
       </AnimatePresence>
 

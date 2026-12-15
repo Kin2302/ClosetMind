@@ -75,7 +75,15 @@ export interface AdminOverviewResponse {
 }
 
 export const STANDARD_CAPABILITY_KEYS = ['llm', 'recognition', 'tryOn', 'weather'] as const;
-export const PROVIDER_GROUP_ORDER = ['llm', 'vision', 'tryOn', 'weather', 'search', 'media'] as const;
+export const PROVIDER_GROUP_ORDER = [
+  'llm',
+  'fashionAi',
+  'vision',
+  'tryOn',
+  'weather',
+  'search',
+  'media',
+] as const;
 
 function asRecord(raw: unknown): Record<string, unknown> {
   return raw !== null && typeof raw === 'object' && !Array.isArray(raw)
@@ -400,6 +408,8 @@ export function providerGroupLabelVi(group: string): string {
   switch (group) {
     case 'llm':
       return 'Phối đồ & Lịch tuần';
+    case 'fashionAi':
+      return 'Lõi AI phối đồ';
     case 'vision':
       return 'Nhận diện ảnh món đồ';
     case 'tryOn':
@@ -439,6 +449,8 @@ export function providerDisplayName(name: string): string {
       return 'Open-Meteo Geocoding';
     case 'cloudinary':
       return 'Cloudinary';
+    case 'fashion-core':
+      return 'Modal Fashion AI Core';
     default:
       return name;
   }

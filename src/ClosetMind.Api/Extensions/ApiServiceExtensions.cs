@@ -24,12 +24,6 @@ public static class ApiServiceExtensions
             .Validate(v => !v.Enabled || !string.IsNullOrWhiteSpace(v.FirebaseProjectId), "Auth:FirebaseProjectId is required when Auth:Enabled is true.")
             .ValidateOnStart();
 
-        services.AddOptions<ConfirmationTokenOptions>().BindConfiguration("ConfirmationToken")
-            .Validate(v => v.TtlMinutes is >= 1 and <= 1440, "ConfirmationToken:TtlMinutes must be 1–1440.")
-            .Validate(v => string.IsNullOrEmpty(v.Secret) || Encoding.UTF8.GetByteCount(v.Secret) >= 32, "ConfirmationToken:Secret must be at least 32 bytes.")
-            .Validate(v => environment.IsDevelopment() || environment.IsEnvironment("Testing") || Encoding.UTF8.GetByteCount(v.Secret) >= 32, "ConfirmationToken:Secret is required outside Development.")
-            .ValidateOnStart();
-
         services.AddOptions<AdminOptions>().BindConfiguration("Admin")
             .Validate(v => v.AllowedEmails.Length <= 50 && v.AllowedUids.Length <= 50, "Admin allowlists cannot exceed 50 entries.")
             .Validate(v => v.AllowedEmails.All(e => !string.IsNullOrWhiteSpace(e) && e.Contains('@')), "Admin:AllowedEmails contains invalid email.")

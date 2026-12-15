@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:http_parser/http_parser.dart';
 
 import '../../../../data/repositories/wardrobe_repository.dart';
 import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/cloudinary_media_service.dart';
+import '../../../../data/services/garment_embed_service.dart';
 import '../../../../data/services/garment_photo_picker.dart';
 import '../../../../data/services/garment_recognition_service.dart';
 import '../../../../data/services/subject_segmentation_service.dart';
+import '../../../../domain/models/fashion_ai_models.dart';
 import '../../../../domain/models/garment_item.dart';
 import '../../../../domain/models/garment_recognition_result.dart';
 import '../../../../domain/models/wardrobe_catalog.dart';
@@ -29,6 +33,7 @@ class GarmentEditorViewModel extends ChangeNotifier {
     required this._recognitionService,
     required this._segmentationService,
     required this._photoPicker,
+    this._embedService,
     GarmentItem? initialItem,
     String? initialCategory,
   }) : _initialItem = initialItem {
@@ -63,10 +68,16 @@ class GarmentEditorViewModel extends ChangeNotifier {
   final GarmentRecognitionService _recognitionService;
   final SubjectSegmentationService _segmentationService;
   final GarmentPhotoPicker _photoPicker;
+  final GarmentEmbedService? _embedService;
   final GarmentItem? _initialItem;
 
   bool _disposed = false;
   int _processGeneration = 0;
+
+  // Hidden Fashion AI metadata (never exposed to UI).
+  String? _recognizedEnLabel;
+  List<String> _recognizedLifeTags = const [];
+  GarmentSemanticSnapshot? _recognizedBaseline;
 
   bool get isEditMode => _initialItem != null;
 
@@ -301,6 +312,9 @@ class GarmentEditorViewModel extends ChangeNotifier {
         : null;
     _details = result.details.take(maxDetails).toList();
     _styleTags = result.styleTags.take(maxStyleTags).toList();
+    _recognizedEnLabel = result.enLabel;
+    _recognizedLifeTags = result.lifeTags;
+    _recognizedBaseline = _currentSemanticSnapshot();
     _aiFillRevision++;
 
     _notice = EditorNotice(
@@ -415,6 +429,22 @@ class GarmentEditorViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  GarmentSemanticSnapshot _currentSemanticSnapshot() {
+    final trimmedSub = _subcategory.trim();
+    return GarmentSemanticSnapshot(
+      name: _name.trim(),
+      category: _category,
+      subcategory: trimmedSub.isEmpty ? null : trimmedSub,
+      colors: List<String>.unmodifiable(_colors),
+      pattern: _pattern,
+      fit: _fit,
+      formality: _formality,
+      weatherWeight: _weatherWeight,
+      details: List<String>.unmodifiable(_details),
+      styleTags: List<String>.unmodifiable(_styleTags),
+    );
+  }
+
   Future<bool> save() async {
     if (isBusy) return false;
 
@@ -439,8 +469,8 @@ class GarmentEditorViewModel extends ChangeNotifier {
     int? parsedPrice;
     if (cleanPriceRaw.isNotEmpty) {
       parsedPrice = int.tryParse(cleanPriceRaw);
-      if (parsedPrice == null || parsedPrice < 0) {
-        _errorMessage = 'Giá mua cần là số nguyên không âm (VNĐ).';
+      if (parsedPrice == null || parsedPrice < 0 || parsedPrice > 1000000000) {
+        _errorMessage = 'Giá mua cần là số nguyên từ 0 đến 1.000.000.000 VNĐ.';
         _safeNotify();
         return false;
       }
@@ -467,6 +497,43 @@ class GarmentEditorViewModel extends ChangeNotifier {
 
       final now = DateTime.now();
       final existing = _initialItem;
+      final currentSnapshot = _currentSemanticSnapshot();
+
+      String? nextEnLabel;
+      List<String> nextLifeTags = const [];
+      bool refreshMetadata;
+      if (_recognizedBaseline != null) {
+        if (hasSemanticGarmentChanged(_recognizedBaseline!, currentSnapshot)) {
+          nextEnLabel = null;
+          nextLifeTags = const [];
+          refreshMetadata = true;
+        } else {
+          nextEnLabel = _recognizedEnLabel;
+          nextLifeTags = _recognizedLifeTags;
+          refreshMetadata = false;
+        }
+      } else if (existing != null) {
+        if (hasSemanticGarmentChanged(
+          GarmentSemanticSnapshot.fromGarment(existing),
+          currentSnapshot,
+        )) {
+          nextEnLabel = null;
+          nextLifeTags = const [];
+          refreshMetadata = true;
+        } else {
+          nextEnLabel = existing.enLabel;
+          nextLifeTags = existing.lifeTags ?? const [];
+          refreshMetadata = false;
+        }
+      } else {
+        nextEnLabel = null;
+        nextLifeTags = const [];
+        refreshMetadata = true;
+      }
+
+      final canKeepMeta =
+          !refreshMetadata && isEmbeddableCategory(currentSnapshot.category);
+
       final item = GarmentItem(
         id: existing?.id ?? '',
         name: cleanName,
@@ -488,12 +555,38 @@ class GarmentEditorViewModel extends ChangeNotifier {
         wearCount: existing?.wearCount ?? 0,
         lastWornAt: existing?.lastWornAt,
         price: parsedPrice,
+        enLabel: canKeepMeta ? nextEnLabel : null,
+        lifeTags: canKeepMeta && nextLifeTags.isNotEmpty ? nextLifeTags : null,
+        embeddingInt8Base64: existing?.embeddingInt8Base64,
+        scale: existing?.scale,
+        embeddingModelVersion: existing?.embeddingModelVersion,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       );
 
-      if (isEditMode) {
-        await _wardrobeRepository.updateGarment(uid, item);
+      if (isEditMode && existing != null) {
+        final changingToNonEmbeddable = !isEmbeddableCategory(
+          currentSnapshot.category,
+        );
+        final replaceImage = newlyUploaded != null;
+        final needsReembed =
+            !existing.isSample &&
+            !changingToNonEmbeddable &&
+            shouldReembedGarment(
+              existing,
+              currentSnapshot,
+              replaceImage: replaceImage,
+            );
+        if (changingToNonEmbeddable) {
+          _embedService?.cancelPending(existing.id);
+        }
+
+        await _wardrobeRepository.updateGarment(
+          uid,
+          item,
+          clearEmbedding: changingToNonEmbeddable,
+          updateHiddenMetadata: !changingToNonEmbeddable && needsReembed,
+        );
         // Best-effort cleanup of replaced Cloudinary image after Firestore succeeds.
         final oldPublicId = _existingImagePublicId?.trim();
         if (newlyUploaded != null &&
@@ -504,8 +597,35 @@ class GarmentEditorViewModel extends ChangeNotifier {
             await _mediaUploadService.deleteMedia(oldPublicId);
           } catch (_) {}
         }
+
+        if (needsReembed) {
+          unawaited(
+            _embedService?.embedInBackground(
+              uid: uid,
+              garmentId: existing.id,
+              isSample: existing.isSample,
+              snapshot: currentSnapshot,
+              imageUrl: item.imageUrl,
+              enLabel: refreshMetadata ? null : nextEnLabel,
+              lifeTags: refreshMetadata ? null : nextLifeTags,
+              refreshMetadata: refreshMetadata,
+            ),
+          );
+        }
       } else {
-        await _wardrobeRepository.createGarment(uid, item);
+        final created = await _wardrobeRepository.createGarment(uid, item);
+        unawaited(
+          _embedService?.embedInBackground(
+            uid: uid,
+            garmentId: created.id,
+            isSample: created.isSample,
+            snapshot: currentSnapshot,
+            imageUrl: created.imageUrl,
+            enLabel: canKeepMeta ? nextEnLabel : null,
+            lifeTags: canKeepMeta ? nextLifeTags : null,
+            refreshMetadata: refreshMetadata,
+          ),
+        );
       }
 
       return true;

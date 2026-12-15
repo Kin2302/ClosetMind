@@ -93,7 +93,13 @@ void main() {
       expect(find.byKey(const Key('mode_standard_model')), findsOneWidget);
       expect(find.byKey(const Key('mode_personal_photo')), findsOneWidget);
       expect(find.byKey(const Key('tryon_cat_all')), findsOneWidget);
+      expect(find.byKey(const Key('tryon_cat_top')), findsOneWidget);
       expect(find.byKey(const Key('tryon_cat_pants')), findsOneWidget);
+      expect(find.byKey(const Key('tryon_cat_skirt')), findsOneWidget);
+      expect(find.byKey(const Key('tryon_cat_dress')), findsOneWidget);
+      expect(find.byKey(const Key('tryon_cat_outerwear')), findsOneWidget);
+      expect(find.byKey(const Key('tryon_cat_shoes')), findsNothing);
+      expect(find.byKey(const Key('tryon_cat_accessory')), findsNothing);
 
       // Lọc theo danh mục Quần và chọn thêm 1 món.
       await tester.tap(find.byKey(const Key('tryon_cat_pants')));

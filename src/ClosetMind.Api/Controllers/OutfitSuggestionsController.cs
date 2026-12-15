@@ -11,7 +11,6 @@ namespace ClosetMind.Api.Controllers;
 [EnableRateLimiting("ai-standard")]
 public sealed class OutfitSuggestionsController(
     OutfitSuggestionService service,
-    OutfitPreferenceService preferences,
     UsageQuotaGuard quota) : ControllerBase
 {
     [HttpPost]
@@ -22,15 +21,5 @@ public sealed class OutfitSuggestionsController(
         var uid = UserIdentity.GetUid(User);
         quota.ConsumeStandard(uid);
         return Ok(await service.SuggestAsync(request, ct, uid));
-    }
-
-    [HttpPost("preferences")]
-    [RequestSizeLimit(512 * 1024)]
-    public async Task<ActionResult<OutfitPreferenceAnalysis>> Analyze(
-        OutfitSuggestionRequest request, CancellationToken ct)
-    {
-        var uid = UserIdentity.GetUid(User);
-        quota.ConsumeStandard(uid);
-        return Ok(await preferences.AnalyzeAsync(request, ct, uid));
     }
 }

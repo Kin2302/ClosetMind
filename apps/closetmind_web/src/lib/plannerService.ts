@@ -1,4 +1,10 @@
 import { apiRequestJson } from './apiClient';
+import {
+  isEmbeddableCategory,
+  parseMissingItems,
+  parseUnderstood,
+  type MissingItemAlert,
+} from '../data/fashionAiModels';
 import type { GarmentItem } from '../data/sampleGarments';
 import {
   cityById,
@@ -30,12 +36,16 @@ interface BackendWeeklyOutfitResponse {
   days?: BackendWeeklyDayOutfit[];
   status?: string;
   notice?: string | null;
+  understood?: unknown;
+  missingItems?: unknown;
 }
 
 interface BackendWeeklySwapDayResponse {
   day?: BackendWeeklyDayOutfit | null;
   status?: string;
   notice?: string | null;
+  understood?: unknown;
+  missingItems?: unknown;
 }
 
 function readStringArray(raw: unknown): string[] {
@@ -89,13 +99,19 @@ export async function generateWeeklyPlan(params: {
   styleMemory: StyleMemory;
   now?: Date;
   signal?: AbortSignal;
-}): Promise<{ days: WeeklyDayPlan[]; notice: string | null }> {
+}): Promise<{
+  days: WeeklyDayPlan[];
+  status: string;
+  notice: string | null;
+  understood: string[];
+  missingItems: MissingItemAlert[];
+}> {
   const today = params.now ?? new Date();
   const cleanNote = params.note.trim().slice(0, 120);
   const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
   const validIds = new Set(pickedItems.map((i) => i.id));
-  const nonUnknownIds = new Set(
-    pickedItems.filter((i) => i.category !== 'unknown').map((i) => i.id),
+  const embeddableIds = new Set(
+    pickedItems.filter((i) => isEmbeddableCategory(i.category)).map((i) => i.id),
   );
 
   const daysInput = Array.from({ length: Math.min(7, Math.max(3, params.dayCount)) }, (_, i) => {
@@ -104,7 +120,7 @@ export async function generateWeeklyPlan(params: {
     const dayOccasion = override?.occasion ?? params.occasion;
     const dayNote = (override?.note !== undefined ? override.note : cleanNote).trim().slice(0, 120);
     const anchors = Array.from(
-      new Set((override?.anchorItemIds ?? []).filter((id) => nonUnknownIds.has(id))),
+      new Set((override?.anchorItemIds ?? []).filter((id) => embeddableIds.has(id))),
     ).slice(0, 2);
     return {
       date: toDateKey(d),
@@ -139,7 +155,10 @@ export async function generateWeeklyPlan(params: {
 
   return {
     days,
+    status: typeof response.status === 'string' ? response.status : 'ok',
     notice: typeof response.notice === 'string' && response.notice.trim() ? response.notice.trim() : null,
+    understood: parseUnderstood(response.understood),
+    missingItems: parseMissingItems(response.missingItems),
   };
 }
 
@@ -150,12 +169,22 @@ export async function swapWeeklyDay(params: {
   previousDayItemIds?: readonly string[] | null;
   nextDayItemIds?: readonly string[] | null;
   signal?: AbortSignal;
-}): Promise<{ day: WeeklyDayPlan | null; notice: string | null }> {
+}): Promise<{
+  day: WeeklyDayPlan | null;
+  status: string;
+  notice: string | null;
+  understood: string[];
+  missingItems: MissingItemAlert[];
+}> {
   const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
   const validIds = new Set(pickedItems.map((i) => i.id));
+  const embeddableIds = new Set(
+    pickedItems.filter((i) => isEmbeddableCategory(i.category)).map((i) => i.id),
+  );
 
   const excludedOutfits = params.targetDay.skippedOutfits
-    .filter((ids) => ids.length >= 2 && ids.length <= 6 && ids.every((id) => validIds.has(id)))
+    .map((ids) => ids.filter((id) => embeddableIds.has(id)))
+    .filter((ids) => ids.length >= 1 && ids.length <= 6)
     .slice(-MAX_SKIPPED_OUTFITS);
 
   const cleanNote = params.targetDay.note?.trim().slice(0, 120) || null;
@@ -190,7 +219,10 @@ export async function swapWeeklyDay(params: {
 
   return {
     day: response.day ? fromBackendDay(response.day, cleanNote) : null,
+    status: typeof response.status === 'string' ? response.status : 'ok',
     notice: typeof response.notice === 'string' && response.notice.trim() ? response.notice.trim() : null,
+    understood: parseUnderstood(response.understood),
+    missingItems: parseMissingItems(response.missingItems),
   };
 }
 
@@ -346,7 +378,7 @@ export function buildPreviewWeeklyPlan(
       occasion,
       note: null,
       look: {
-        itemIds: filteredIds.length >= 2 ? filteredIds : items.slice(0, 3).map((x) => x.id),
+        itemIds: filteredIds.length >= 1 ? filteredIds : items.slice(0, 3).map((x) => x.id),
         explanation: preset.explanation,
         styleBadges: [...preset.styleBadges],
       },
@@ -373,7 +405,7 @@ export function buildPreviewSwapOutfit(
   const currentKey = [...targetDay.look.itemIds].sort().join('|');
   for (const preset of PREVIEW_PRESET_LOOKS) {
     const candidateIds = preset.itemIds.filter((id) => validIds.has(id));
-    if (candidateIds.length < 2) continue;
+    if (candidateIds.length < 1) continue;
     const candidateKey = [...candidateIds].sort().join('|');
     if (candidateKey === currentKey) continue;
     const isSkipped = targetDay.skippedOutfits.some(
@@ -395,23 +427,6 @@ export function buildPreviewSwapOutfit(
   return null;
 }
 
-export interface PreferenceAnalysis {
-  status: string;
-  conditions: string[];
-  softPreferences: string;
-  issues: string[];
-  confirmationToken: string | null;
-  needsClarification: boolean;
-}
-
-interface BackendPreferenceResponse {
-  status?: string;
-  conditions?: unknown;
-  softPreferences?: string;
-  issues?: unknown;
-  confirmationToken?: string | null;
-}
-
 interface BackendQuickOutfitEntry {
   itemIds?: unknown;
   explanation?: string;
@@ -422,71 +437,42 @@ interface BackendQuickSuggestResponse {
   outfits?: BackendQuickOutfitEntry[];
   status?: string;
   notice?: string | null;
+  understood?: unknown;
+  missingItems?: unknown;
 }
 
 function buildQuickBody(params: {
   items: readonly GarmentItem[];
   occasion: string;
   preferences: string;
-  confirmationToken?: string | null;
   anchorItemIds?: readonly string[];
   excludedOutfits?: readonly (readonly string[])[];
   styleMemory: StyleMemory;
 }) {
   const pickedItems = pickBackendItems(params.items, params.styleMemory.avoidedItemIds);
   const validIds = new Set(pickedItems.map((i) => i.id));
-  const nonUnknownIds = new Set(
-    pickedItems.filter((i) => i.category !== 'unknown').map((i) => i.id),
+  const embeddableIds = new Set(
+    pickedItems.filter((i) => isEmbeddableCategory(i.category)).map((i) => i.id),
   );
   const anchors = Array.from(
-    new Set((params.anchorItemIds ?? []).filter((id) => nonUnknownIds.has(id))),
+    new Set((params.anchorItemIds ?? []).filter((id) => embeddableIds.has(id))),
   ).slice(0, 2);
+  const excludedOutfits = (params.excludedOutfits ?? [])
+    .map((ids) => ids.filter((id) => embeddableIds.has(id)))
+    .filter((ids) => ids.length >= 1 && ids.length <= 6)
+    .slice(-30);
   const cleanPrefs = params.preferences.trim().slice(0, 500);
   const location = buildLocationPayload(params.styleMemory.cityId);
 
   return {
     occasion: params.occasion,
     ...(cleanPrefs ? { preferences: cleanPrefs } : {}),
-    ...(params.confirmationToken ? { confirmationToken: params.confirmationToken } : {}),
     ...(location ? { location } : {}),
     ...(anchors.length > 0 ? { anchorItemIds: anchors } : {}),
-    excludedOutfits: (params.excludedOutfits ?? []).slice(-30),
+    excludedOutfits,
     stylePreset: params.styleMemory.stylePreset,
     styleMemory: styleMemoryToRequestJson(params.styleMemory, validIds),
     items: pickedItems.map(toBackendOutfitItem),
-  };
-}
-
-export async function analyzeQuickPreferences(params: {
-  items: readonly GarmentItem[];
-  occasion: string;
-  preferences: string;
-  anchorItemIds?: readonly string[];
-  styleMemory: StyleMemory;
-  signal?: AbortSignal;
-}): Promise<PreferenceAnalysis> {
-  const response = await apiRequestJson<BackendPreferenceResponse>(
-    '/api/outfit-suggestions/preferences',
-    {
-      method: 'POST',
-      timeoutMs: PLANNER_AI_TIMEOUT_MS,
-      signal: params.signal,
-      body: buildQuickBody(params),
-    },
-  );
-  const status = typeof response.status === 'string' ? response.status : '';
-  const token =
-    typeof response.confirmationToken === 'string' && response.confirmationToken.trim()
-      ? response.confirmationToken
-      : null;
-  return {
-    status,
-    conditions: readStringArray(response.conditions),
-    softPreferences:
-      typeof response.softPreferences === 'string' ? response.softPreferences.trim() : '',
-    issues: readStringArray(response.issues),
-    confirmationToken: token,
-    needsClarification: status === 'needs_clarification' || token === null,
   };
 }
 
@@ -494,12 +480,17 @@ export async function suggestQuickOutfits(params: {
   items: readonly GarmentItem[];
   occasion: string;
   preferences: string;
-  confirmationToken?: string | null;
   anchorItemIds?: readonly string[];
   excludedOutfits?: readonly (readonly string[])[];
   styleMemory: StyleMemory;
   signal?: AbortSignal;
-}): Promise<{ outfits: OutfitLook[]; notice: string | null }> {
+}): Promise<{
+  outfits: OutfitLook[];
+  status: string;
+  notice: string | null;
+  understood: string[];
+  missingItems: MissingItemAlert[];
+}> {
   const response = await apiRequestJson<BackendQuickSuggestResponse>(
     '/api/outfit-suggestions',
     {
@@ -514,7 +505,7 @@ export async function suggestQuickOutfits(params: {
   if (Array.isArray(response.outfits)) {
     for (const entry of response.outfits) {
       const itemIds = readStringArray(entry.itemIds).filter((id) => pickedIds.has(id));
-      if (itemIds.length < 2) continue;
+      if (itemIds.length < 1) continue;
       outfits.push({
         itemIds,
         explanation: typeof entry.explanation === 'string' ? entry.explanation.trim() : '',
@@ -524,10 +515,13 @@ export async function suggestQuickOutfits(params: {
   }
   return {
     outfits,
+    status: typeof response.status === 'string' ? response.status : 'ok',
     notice:
       typeof response.notice === 'string' && response.notice.trim()
         ? response.notice.trim()
         : null,
+    understood: parseUnderstood(response.understood),
+    missingItems: parseMissingItems(response.missingItems),
   };
 }
 
@@ -539,7 +533,7 @@ export function buildPreviewQuickOutfits(
   const looks: OutfitLook[] = [];
   for (const preset of PREVIEW_PRESET_LOOKS) {
     const ids = preset.itemIds.filter((id) => validIds.has(id));
-    if (ids.length < 2) continue;
+    if (ids.length < 1) continue;
     if (anchorItemIds.length > 0 && !anchorItemIds.every((id) => ids.includes(id))) {
       continue;
     }
@@ -550,7 +544,7 @@ export function buildPreviewQuickOutfits(
     });
     if (looks.length >= 3) break;
   }
-  if (looks.length === 0 && items.length >= 2) {
+  if (looks.length === 0 && items.length >= 1) {
     looks.push({
       itemIds: items.slice(0, 3).map((x) => x.id),
       explanation: 'Bộ phối nhanh từ những món có sẵn trong tủ của bạn.',

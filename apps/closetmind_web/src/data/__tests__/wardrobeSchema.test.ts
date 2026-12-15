@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Timestamp } from 'firebase/firestore';
 import { describe, expect, it } from 'vitest';
 import { buildSampleGarments, detectLoadedSamplePack } from '../sampleGarments';
+import { CANONICAL_LIFE_TAGS, isEmbeddableCategory } from '../fashionAiModels';
 import { ALL_CATEGORY, formatLastWorn, formatVnd } from '../wardrobeCatalog';
 import {
   ALLOWED_FIRESTORE_GARMENT_KEYS,
@@ -109,6 +110,30 @@ describe('ClosetMind Web Wardrobe Schema & Catalog', () => {
       if (payload.price != null) {
         expect(payload.price as number).toBeGreaterThanOrEqual(0);
         expect(payload.price as number).toBeLessThanOrEqual(1_000_000_000);
+      }
+
+      expect(typeof item.enLabel).toBe('string');
+      expect((item.enLabel as string).length).toBeGreaterThan(0);
+      expect(Array.isArray(item.lifeTags)).toBe(true);
+      expect((item.lifeTags ?? []).length).toBeGreaterThan(0);
+      for (const tag of item.lifeTags ?? []) {
+        expect(CANONICAL_LIFE_TAGS).toContain(tag);
+      }
+
+      if (isEmbeddableCategory(item.category)) {
+        expect(typeof item.embeddingInt8Base64).toBe('string');
+        expect((item.embeddingInt8Base64 as string).length).toBeGreaterThan(0);
+        expect((item.embeddingInt8Base64 as string).length).toBeLessThanOrEqual(2048);
+        expect(typeof item.scale).toBe('number');
+        expect(item.scale as number).toBeGreaterThan(0);
+        expect(typeof item.embeddingModelVersion).toBe('string');
+        expect(payload.embeddingInt8Base64).toBe(item.embeddingInt8Base64);
+        expect(payload.scale).toBe(item.scale);
+      } else {
+        expect(item.embeddingInt8Base64).toBeUndefined();
+        expect(item.scale).toBeUndefined();
+        expect(payload.embeddingInt8Base64).toBeUndefined();
+        expect(payload.scale).toBeUndefined();
       }
     }
   });
@@ -293,6 +318,31 @@ describe('ClosetMind Web Wardrobe Schema & Catalog', () => {
     }
     expect(editKeys).not.toContain('createdAt');
     expect(editKeys).not.toContain('isSample');
+
+    expect(ALLOWED_FIRESTORE_GARMENT_KEYS).toHaveLength(26);
+
+    const clearedPayload = buildUpdateGarmentPayload(
+      {
+        name: 'Túi tote',
+        category: 'accessory',
+        subcategory: null,
+        colors: ['black'],
+        pattern: 'solid',
+        fit: null,
+        formality: null,
+        weatherWeight: null,
+        details: [],
+        styleTags: [],
+        occasions: ['casual'],
+        price: null,
+      },
+      { clearEmbedding: true },
+    );
+    expect(clearedPayload.enLabel).toBeNull();
+    expect(clearedPayload.lifeTags).toBeNull();
+    expect(clearedPayload.embeddingInt8Base64).toBeNull();
+    expect(clearedPayload.scale).toBeNull();
+    expect(clearedPayload.embeddingModelVersion).toBeNull();
     expect(editKeys).not.toContain('wearCount');
     expect(editKeys).not.toContain('imageUrl');
 
