@@ -29,3 +29,4 @@ ml/.venv/
 ml/artifacts/
 *.pt
 *.onnx
+*.tsbuildinfo
