@@ -392,6 +392,8 @@ class InMemoryPlannerRepository implements PlannerRepository {
   StyleMemory memory;
   WeeklyPlan? plan;
   TravelPackingPlan? packingPlan;
+  final _memoryCtrl = StreamController<StyleMemory>.broadcast();
+  final _planCtrl = StreamController<WeeklyPlan?>.broadcast();
   final _packingCtrl = StreamController<TravelPackingPlan?>.broadcast();
   bool failCommit = false;
   bool failSavePlan = false;
@@ -401,6 +403,20 @@ class InMemoryPlannerRepository implements PlannerRepository {
   final List<({List<String> garmentIds, StyleMemory memory, WeeklyPlan? plan})>
   commits = [];
 
+  void pushStyleMemory(StyleMemory value) {
+    memory = value;
+    if (!_memoryCtrl.isClosed) {
+      _memoryCtrl.add(value);
+    }
+  }
+
+  void pushPlan(WeeklyPlan? value) {
+    plan = value;
+    if (!_planCtrl.isClosed) {
+      _planCtrl.add(value);
+    }
+  }
+
   void pushPackingPlan(TravelPackingPlan? value) {
     packingPlan = value;
     if (!_packingCtrl.isClosed) {
@@ -409,12 +425,35 @@ class InMemoryPlannerRepository implements PlannerRepository {
   }
 
   @override
+  Stream<StyleMemory> watchStyleMemory(String uid) => Stream.multi((controller) {
+    controller.add(memory);
+    final sub = _memoryCtrl.stream.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller.onCancel = sub.cancel;
+  });
+
+  @override
   Future<StyleMemory> loadStyleMemory(String uid) async => memory;
 
   @override
   Future<void> saveStyleMemory(String uid, StyleMemory value) async {
     memory = value;
+    if (!_memoryCtrl.isClosed) _memoryCtrl.add(value);
   }
+
+  @override
+  Stream<WeeklyPlan?> watchPlan(String uid) => Stream.multi((controller) {
+    controller.add(plan);
+    final sub = _planCtrl.stream.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller.onCancel = sub.cancel;
+  });
 
   @override
   Future<WeeklyPlan?> loadPlan(String uid) async => plan;
@@ -424,6 +463,7 @@ class InMemoryPlannerRepository implements PlannerRepository {
     savePlanCalls++;
     if (failSavePlan) throw Exception('Save plan failed');
     plan = value;
+    if (!_planCtrl.isClosed) _planCtrl.add(value);
   }
 
   @override
@@ -436,7 +476,11 @@ class InMemoryPlannerRepository implements PlannerRepository {
     if (failCommit) throw Exception('Commit failed');
     commits.add((garmentIds: garmentIds, memory: memory, plan: plan));
     this.memory = memory;
-    if (plan != null) this.plan = plan;
+    if (!_memoryCtrl.isClosed) _memoryCtrl.add(memory);
+    if (plan != null) {
+      this.plan = plan;
+      if (!_planCtrl.isClosed) _planCtrl.add(plan);
+    }
   }
 
   @override
@@ -852,6 +896,7 @@ class FakeTryOnService implements TryOnService {
   int calls = 0;
   int outfitCalls = 0;
   String? lastCategory;
+  String? lastGarmentPhotoType;
   List<String>? lastOutfitCategories;
 
   @override
@@ -863,6 +908,7 @@ class FakeTryOnService implements TryOnService {
   }) async {
     calls++;
     lastCategory = category;
+    lastGarmentPhotoType = garmentPhotoType;
     if (pendingCompleter != null) {
       return pendingCompleter!.future;
     }
@@ -926,15 +972,21 @@ class _InMemoryRoomBucket {
 
 class InMemoryFittingRoomRepository implements FittingRoomRepository {
   final Map<String, _InMemoryRoomBucket> _rooms = {};
+  final _hostedRoomsCtrl = StreamController<String>.broadcast();
   bool shouldFailMutation = false;
   String? fixedNextRoomCode;
   int _commentSeq = 1;
 
   FittingRoom? getRoomSnapshot(String code) => _rooms[code]?.room;
 
-  @override
-  Future<List<FittingRoom>> loadHostedOpenRooms(String uid) async {
-    return _rooms.values
+  void _notifyHostedLobby(String hostUid) {
+    if (!_hostedRoomsCtrl.isClosed) {
+      _hostedRoomsCtrl.add(hostUid);
+    }
+  }
+
+  List<FittingRoom> _snapshotHostedOpenRooms(String uid) {
+    final list = _rooms.values
         .where((b) => b.room.hostUid == uid && b.room.isOpen)
         .map((b) {
           final lookItems = b.looks.fold<int>(0, (acc, l) => acc + l.items.length);
@@ -943,7 +995,26 @@ class InMemoryFittingRoomRepository implements FittingRoomRepository {
             totalGarmentCount: lookItems + b.room.boardItems.length,
           );
         })
-        .toList(growable: false);
+        .toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return List<FittingRoom>.unmodifiable(list);
+  }
+
+  @override
+  Stream<List<FittingRoom>> watchHostedOpenRooms(String uid) =>
+      Stream.multi((controller) {
+        controller.add(_snapshotHostedOpenRooms(uid));
+        final sub = _hostedRoomsCtrl.stream.listen((changedUid) {
+          if (changedUid == uid && !controller.isClosed) {
+            controller.add(_snapshotHostedOpenRooms(uid));
+          }
+        }, onError: controller.addError);
+        controller.onCancel = sub.cancel;
+      });
+
+  @override
+  Future<List<FittingRoom>> loadHostedOpenRooms(String uid) async {
+    return _snapshotHostedOpenRooms(uid);
   }
 
   @override
@@ -992,6 +1063,7 @@ class InMemoryFittingRoomRepository implements FittingRoomRepository {
       ),
     );
     _rooms[code] = bucket;
+    _notifyHostedLobby(host.uid);
     return room;
   }
 
@@ -1447,6 +1519,7 @@ class InMemoryFittingRoomRepository implements FittingRoomRepository {
       updatedAt: DateTime.now(),
     );
     bucket.roomCtrl.add(bucket.room);
+    _notifyHostedLobby(bucket.room.hostUid);
   }
 
   @override
@@ -1477,6 +1550,7 @@ class InMemoryFittingRoomRepository implements FittingRoomRepository {
   }
 
   void dispose() {
+    _hostedRoomsCtrl.close();
     for (final bucket in _rooms.values) {
       bucket.dispose();
     }

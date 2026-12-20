@@ -7,6 +7,7 @@ public sealed class GroqOptions
     public string Model { get; init; } = "openai/gpt-oss-20b";
     public string? FastModel { get; init; }
     public string? CritiqueModel { get; init; }
+    public string[] FallbackModels { get; init; } = [];
     public int TimeoutSeconds { get; init; } = 60;
 }
 

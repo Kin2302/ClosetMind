@@ -22,6 +22,7 @@ import type { AppUser } from '../auth/AuthContext';
 import type { GarmentItem } from './sampleGarments';
 import { firestoreDb } from '../lib/firebase';
 import {
+  cleanHttpsUrl,
   commentFromMap,
   defaultFramePosition,
   fittingRoomFromMap,
@@ -103,11 +104,11 @@ function userDisplayName(user: AppUser): string {
   return safeRoomDisplayName(local, 'Thành viên');
 }
 
-export async function loadHostedOpenRooms(uid: string): Promise<FittingRoom[]> {
-  const q = query(roomsCol(), where('hostUid', '==', uid));
-  const snap = await getDocs(q);
-  const openRooms = snap.docs
-    .map((d) => fittingRoomFromMap(d.id, d.data() as Record<string, unknown>))
+async function enrichHostedOpenRooms(
+  docs: readonly { id: string; data: () => Record<string, unknown> }[],
+): Promise<FittingRoom[]> {
+  const openRooms = docs
+    .map((d) => fittingRoomFromMap(d.id, d.data()))
     .filter((r) => r.status === 'open')
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 
@@ -128,6 +129,45 @@ export async function loadHostedOpenRooms(uid: string): Promise<FittingRoom[]> {
         return room;
       }
     }),
+  );
+}
+
+export async function loadHostedOpenRooms(uid: string): Promise<FittingRoom[]> {
+  const q = query(roomsCol(), where('hostUid', '==', uid));
+  const snap = await getDocs(q);
+  return enrichHostedOpenRooms(
+    snap.docs.map((d) => ({ id: d.id, data: () => d.data() as Record<string, unknown> })),
+  );
+}
+
+export function watchHostedOpenRooms(
+  uid: string,
+  onData: (rooms: FittingRoom[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  let seq = 0;
+  const q = query(roomsCol(), where('hostUid', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const currentSeq = ++seq;
+      void enrichHostedOpenRooms(
+        snap.docs.map((d) => ({ id: d.id, data: () => d.data() as Record<string, unknown> })),
+      )
+        .then((rooms) => {
+          if (currentSeq === seq) {
+            onData(rooms);
+          }
+        })
+        .catch((err) => {
+          if (currentSeq === seq) {
+            onError?.(err instanceof Error ? err : new Error('Không thể tải danh sách phòng.'));
+          }
+        });
+    },
+    (err) => {
+      onError?.(err);
+    },
   );
 }
 
@@ -323,7 +363,7 @@ export async function joinRoom(params: {
     if (existingMember.exists()) {
       await updateDoc(memberRef, {
         displayName: name,
-        photoUrl: user.photoUrl && /^https?:\/\//i.test(user.photoUrl) ? user.photoUrl : null,
+        photoUrl: cleanHttpsUrl(user.photoUrl),
         lastActiveAt: Timestamp.fromDate(now),
       });
     } else {

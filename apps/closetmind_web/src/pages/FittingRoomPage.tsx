@@ -59,6 +59,7 @@ import {
   updateRoomSettings,
   updateRoomTryOnCacheOnly,
   watchComments,
+  watchHostedOpenRooms,
   watchLooks,
   watchMembers,
   watchRackItems,
@@ -141,17 +142,26 @@ export function FittingRoomPage({ preview }: { preview?: RoomPreviewFixture }) {
   // Load user's own closet & hosted rooms (live mode)
   useEffect(() => {
     if (isPreview || !user) return;
-    const unsub = watchGarments(
+    const unsubGarments = watchGarments(
       user.uid,
       (items) => setOwnGarments(items),
       () => {},
     );
     setLoadingLobby(true);
-    void loadHostedOpenRooms(user.uid)
-      .then((rooms) => setHostedRooms(rooms))
-      .catch(() => {})
-      .finally(() => setLoadingLobby(false));
-    return unsub;
+    const unsubHostedRooms = watchHostedOpenRooms(
+      user.uid,
+      (rooms) => {
+        setHostedRooms(rooms);
+        setLoadingLobby(false);
+      },
+      () => {
+        setLoadingLobby(false);
+      },
+    );
+    return () => {
+      unsubGarments();
+      unsubHostedRooms();
+    };
   }, [isPreview, user?.uid]);
 
   useEffect(() => {

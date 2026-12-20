@@ -56,9 +56,9 @@ internal static class LlmFallbackChecks
             using var weeklyResp = await client.PostAsJsonAsync("/api/weekly-outfits", weeklyPayload);
             Expect(weeklyResp.StatusCode == HttpStatusCode.OK, $"Expected 200 on weekly fallback, got {weeklyResp.StatusCode}");
 
-            Expect(hosts.Count(h => h == "api.groq.com") == 1 &&
-                   hosts.Count(h => h == "generativelanguage.googleapis.com") == 5,
-                $"Expected 1 Groq (then cooled down) + 5 Gemini calls (2 suggest + 1 embed + 2 weekly), got {string.Join(",", hosts)}");
+            Expect(hosts.Count(h => h == "api.groq.com") == 2 &&
+                   hosts.Count(h => h == "generativelanguage.googleapis.com") == 4,
+                $"Expected 2 Groq calls (primary + qwen fallback, then cooled down) + 4 Gemini calls (1 suggest + 1 embed + 2 weekly), got {string.Join(",", hosts)}");
         }));
 
         tests.Add(("llm fallback: Groq 503 then Gemini 429 returns safe 429 without leaking raw body", async () =>
@@ -80,7 +80,9 @@ internal static class LlmFallbackChecks
             };
 
             using var client = app.CreateClient();
-            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            var req = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            req["preferences"] = "không mặc màu đỏ";
+            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", req);
             var body = await response.Content.ReadAsStringAsync();
             Expect(response.StatusCode == HttpStatusCode.TooManyRequests, $"Expected 429, got {response.StatusCode}");
             Expect(calls == 2, $"Expected 2 provider calls, got {calls}");
@@ -98,7 +100,9 @@ internal static class LlmFallbackChecks
             };
 
             using var client = app.CreateClient();
-            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            var req = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            req["preferences"] = "không mặc màu đỏ";
+            using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", req);
             Expect(response.StatusCode == HttpStatusCode.BadGateway, $"Expected 502, got {response.StatusCode}");
             Expect(calls == 2, $"Expected fallback to Gemini when Groq returns malformed JSON (calls={calls})");
         }));
@@ -118,7 +122,9 @@ internal static class LlmFallbackChecks
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
             try
             {
-                using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit(), cts.Token);
+                var req = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+                req["preferences"] = "gọn gàng";
+                using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", req, cts.Token);
                 Expect((int)response.StatusCode == 499, $"Expected 499, got {response.StatusCode}");
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
@@ -145,7 +151,9 @@ internal static class LlmFallbackChecks
             using var noKeyApp = new ApiFactory { GroqKey = "", GeminiKey = "" };
             noKeyApp.Reply = (_, _) => throw new Exception("No-key request reached provider");
             using var client2 = noKeyApp.CreateClient();
-            using var resp2 = await client2.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            var noKeyReq = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            noKeyReq["preferences"] = "gọn gàng";
+            using var resp2 = await client2.PostAsJsonAsync("/api/outfit-suggestions", noKeyReq);
             Expect(resp2.StatusCode == HttpStatusCode.ServiceUnavailable, $"Expected 503 when both keys missing, got {resp2.StatusCode}");
         }));
 

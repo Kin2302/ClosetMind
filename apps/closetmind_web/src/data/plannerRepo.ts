@@ -1,4 +1,13 @@
-import { doc, getDoc, increment, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  increment,
+  onSnapshot,
+  setDoc,
+  Timestamp,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
 import { firestoreDb } from '../lib/firebase';
 import {
   createDefaultStyleMemory,
@@ -25,6 +34,26 @@ function weeklyPlanDocRef(uid: string) {
   return doc(requireDb(), 'users', uid, 'weeklyPlans', 'current');
 }
 
+export function watchStyleMemory(
+  uid: string,
+  onData: (memory: StyleMemory) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    styleMemoryDocRef(uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(createDefaultStyleMemory());
+        return;
+      }
+      onData(styleMemoryFromFirestore(snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      onError?.(err);
+    },
+  );
+}
+
 export async function loadStyleMemory(uid: string): Promise<StyleMemory> {
   const snap = await getDoc(styleMemoryDocRef(uid));
   if (!snap.exists()) return createDefaultStyleMemory();
@@ -33,6 +62,26 @@ export async function loadStyleMemory(uid: string): Promise<StyleMemory> {
 
 export async function saveStyleMemory(uid: string, memory: StyleMemory): Promise<void> {
   await setDoc(styleMemoryDocRef(uid), styleMemoryToFirestore(memory));
+}
+
+export function watchWeeklyPlan(
+  uid: string,
+  onData: (plan: WeeklyPlan | null) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    weeklyPlanDocRef(uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(weeklyPlanFromFirestore(snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      onError?.(err);
+    },
+  );
 }
 
 export async function loadWeeklyPlan(uid: string): Promise<WeeklyPlan | null> {

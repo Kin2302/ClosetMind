@@ -66,10 +66,13 @@ public static class FashionAiTaxonomy
         ["light", "medium", "heavy"];
 
     public static readonly string[] RuleFields =
-        ["category", "colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags"];
+        ["category", "colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags", "keyword"];
 
     public static readonly string[] SoftFields =
-        ["colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags"];
+        ["colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags", "keyword"];
+
+    public static readonly string[] OccasionCodes =
+        ["study", "work", "casual", "date", "formal_event", "active", "cultural"];
 
     public static readonly string[] GenderPreferences =
         ["any", "men", "women"];
@@ -80,6 +83,7 @@ public static class FashionAiTaxonomy
     private static readonly HashSet<string> FitSet = new(FitCodes, StringComparer.Ordinal);
     private static readonly HashSet<string> FormalitySet = new(FormalityCodes, StringComparer.Ordinal);
     private static readonly HashSet<string> WeatherWeightSet = new(WeatherWeightCodes, StringComparer.Ordinal);
+    public static readonly HashSet<string> OccasionSet = new(OccasionCodes, StringComparer.Ordinal);
 
     public static bool IsValidRuleValue(string field, string value) => field switch
     {
@@ -90,6 +94,7 @@ public static class FashionAiTaxonomy
         "formality" => FormalitySet.Contains(value),
         "weatherWeight" => WeatherWeightSet.Contains(value),
         "lifeTags" => LifeTagSet.Contains(value),
+        "keyword" => !string.IsNullOrWhiteSpace(value) && value.Length <= 60,
         _ => false
     };
 
@@ -149,7 +154,9 @@ public sealed record FashionAiDayPlan(
     FashionAiSoftPreference[] SoftPreferences,
     string StyleQueryEn,
     string[] PinnedItemIds,
-    string GenderPreference = "any");
+    string GenderPreference = "any",
+    string? StylePreset = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? SlotQueriesEn = null);
 
 public sealed record FashionAiPlanningGoal(
     string Mode,
@@ -158,7 +165,8 @@ public sealed record FashionAiPlanningGoal(
     bool Day2Rotation = false,
     int? SwapDayIndex = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<int, string[]>? LockedDays = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PreferredPackedItemIds = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PreferredPackedItemIds = null,
+    int CandidatePoolSize = 12);
 
 public sealed record FashionAiWardrobeItem(
     string Id,
@@ -174,7 +182,8 @@ public sealed record FashionAiWardrobeItem(
     double StyleMemoryScore,
     string? EmbeddingInt8Base64,
     double? Scale,
-    string? EnLabel);
+    string? EnLabel,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Occasions = null);
 
 public sealed record FashionAiRecommendRequest(
     FashionAiDayPlan[] Days,
@@ -187,7 +196,8 @@ public sealed record FashionAiScoreBreakdown(
     double Weather,
     double Memory,
     double Penalty,
-    double Total);
+    double Total,
+    double Rules = 0);
 
 public sealed record FashionAiOutfitCandidate(
     string[] ItemIds,
@@ -199,7 +209,8 @@ public sealed record FashionAiWeeklyDayResult(
     string DayLabel,
     string Occasion,
     FashionAiWeather Weather,
-    FashionAiOutfitCandidate? Outfit);
+    FashionAiOutfitCandidate? Outfit,
+    FashionAiOutfitCandidate[]? Candidates = null);
 
 public sealed record FashionAiTravelPlanResult(
     string[] CapsuleItemIds,

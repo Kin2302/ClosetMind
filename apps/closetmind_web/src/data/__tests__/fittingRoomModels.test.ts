@@ -5,6 +5,7 @@ import {
   buildRoomInviteUrl,
   buildRoomTryOnCacheKey,
   cleanCloudinaryImageUrl,
+  cleanHttpsUrl,
   cleanLocalAssetPath,
   computeLookSignature,
   computeLookTryOnGarmentKey,
@@ -19,12 +20,14 @@ import {
   getLookTryOnResults,
   isOwnedRoomTryOnPublicId,
   isValidRoomCode,
+  memberFromMap,
   MOODBOARD_WIDTH,
   resolveNonOverlappingFrameOrigins,
   resolveSafeLookFrameOrigin,
   resolveSnapshotImageUrl,
   toBoardItemMap,
   toFittingRoomMap,
+  toMemberMap,
   toTryOnResultMap,
   tryOnResultFromMap,
 } from '../fittingRoomModels';
@@ -316,5 +319,71 @@ describe('fittingRoomModels', () => {
       a: getAiWingWidth(2, true),
     });
     expect(clamped.b.x).toBeLessThanOrEqual(MOODBOARD_WIDTH - FRAME_WIDTH - 24);
+  });
+
+  it('preserves Google https avatar URLs in member maps and rejects http/oversized URLs', () => {
+    const googleAvatar = 'https://lh3.googleusercontent.com/a/ACg8ocK_example_avatar=s96-c';
+    expect(cleanHttpsUrl(googleAvatar)).toBe(googleAvatar);
+    expect(cleanHttpsUrl('http://example.com/avatar.jpg')).toBeNull();
+    expect(cleanHttpsUrl('https://a')).toBeNull();
+    expect(cleanHttpsUrl(`https://example.com/${'a'.repeat(1000)}`)).toBeNull();
+
+    const now = new Date('2026-12-16T00:00:00.000Z');
+    const serialized = toMemberMap({
+      uid: 'u-google',
+      displayName: 'Minh',
+      photoUrl: googleAvatar,
+      role: 'host',
+      joinedAt: now,
+      lastActiveAt: now,
+    });
+    expect(serialized.photoUrl).toBe(googleAvatar);
+
+    const parsed = memberFromMap('u-google', {
+      uid: 'u-google',
+      displayName: 'Minh',
+      photoUrl: googleAvatar,
+      role: 'host',
+      joinedAt: Timestamp.fromDate(now),
+      lastActiveAt: Timestamp.fromDate(now),
+    });
+    expect(parsed.photoUrl).toBe(googleAvatar);
+  });
+
+  it('matches room tryOnCache entries by sorted entryId keys from Flutter or Web', () => {
+    const now = new Date('2026-12-16T00:00:00.000Z');
+    const sample = buildSampleGarments();
+    const top = garmentToRoomSnapshot(
+      sample.find((g) => g.category === 'top')!,
+      'host1',
+      'Host',
+      now,
+    );
+    const pants = garmentToRoomSnapshot(
+      sample.find((g) => g.category === 'pants')!,
+      'host1',
+      'Host',
+      now,
+    );
+    const sortedKey = [top.entryId, pants.entryId].sort().join(',');
+
+    const results = getLookTryOnResults(
+      { id: 'look_1', items: [pants, top], tryOnPreview: null },
+      [
+        {
+          cacheKey: 'model:female|sorted|flat-lay',
+          garmentEntryId: sortedKey,
+          garmentName: 'Top + Pants',
+          personMode: 'standardModel',
+          modelPresetId: 'female',
+          resultImageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/tryon.png',
+          resultPublicId: null,
+          createdByUid: 'host1',
+          createdAt: now,
+        },
+      ],
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0].garmentEntryId).toBe(sortedKey);
   });
 });

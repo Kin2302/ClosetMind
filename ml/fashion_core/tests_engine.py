@@ -485,7 +485,7 @@ def test_200_item_wardrobe_performance_under_1s() -> None:
     ]
     req = RecommendRequest(
         days=[DayPlanInput(weather=WeatherInput(tempMinC=20.0, tempMaxC=29.0, rainProb=20, uvMax=6.0))],
-        planningGoal=PlanningGoalInput(mode="single_top3"),
+        planningGoal=PlanningGoalInput(mode="single_top3", candidatePoolSize=3),
         wardrobe=wardrobe,
     )
     # Warmup once so ONNX session buffers are initialized
@@ -513,3 +513,394 @@ def test_fastapi_health_recommend_and_service_key(monkeypatch: pytest.MonkeyPatc
         json={"itemId": "k1", "enLabel": "white shirt"},
     )
     assert auth_ok.status_code == 200
+
+
+def test_hot_weather_28c_blocks_heavy_and_outerwear() -> None:
+    engine = _surrogate_engine()
+    items = _sample_wardrobe()
+    res = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(occasion="work", weather=WeatherInput(tempMinC=25.0, tempMaxC=30.0, rainProb=10, uvMax=8.0))],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=items,
+        )
+    )
+    assert res.status == "ok"
+    assert len(res.outfits) >= 1
+    item_lookup = {i.id: i for i in items}
+    for o in res.outfits:
+        for iid in o.itemIds:
+            assert item_lookup[iid].weatherWeight != "heavy"
+            assert "wind_cold_shield" not in item_lookup[iid].lifeTags
+            assert item_lookup[iid].cat != "outerwear"
+
+
+def test_last_worn_days_does_not_override_style_relevance() -> None:
+    embedder = SigLipEmbedderAdapter(mode="surrogate")
+    engine = FashionRecommendationEngine(scorer=OutfitScorerAdapter(), embedder=embedder)
+    query = "clean white office shirt tailored black trousers"
+    q_vec = embedder.embed_text(query)
+    off_vec = -q_vec
+
+    q_b64, q_scale = quantize_embedding_int8(q_vec)
+    off_b64, off_scale = quantize_embedding_int8(off_vec)
+
+    wardrobe = [
+        WardrobeItemInput(
+            id="t_match", name="Sơ mi trắng hợp gu", cat="top", colors=["white"], formality="smart_casual",
+            weatherWeight="light", lastWornDays=1, embeddingInt8Base64=q_b64, scale=q_scale,
+        ),
+        WardrobeItemInput(
+            id="b_match", name="Quần tây hợp gu", cat="pants", colors=["black"], formality="smart_casual",
+            weatherWeight="light", lastWornDays=1, embeddingInt8Base64=q_b64, scale=q_scale,
+        ),
+        WardrobeItemInput(
+            id="t_stale", name="Áo lệch gu nằm lâu", cat="top", colors=["red"], formality="casual",
+            weatherWeight="light", lastWornDays=45, embeddingInt8Base64=off_b64, scale=off_scale,
+        ),
+        WardrobeItemInput(
+            id="b_stale", name="Quần lệch gu nằm lâu", cat="pants", colors=["yellow"], formality="casual",
+            weatherWeight="light", lastWornDays=45, embeddingInt8Base64=off_b64, scale=off_scale,
+        ),
+        WardrobeItemInput(
+            id="s_one", name="Giày loafer", cat="shoes", colors=["black"], formality="smart_casual",
+            weatherWeight="light", lastWornDays=5, embeddingInt8Base64=q_b64, scale=q_scale,
+        ),
+    ]
+    res = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(occasion="work", weather=WeatherInput(tempMinC=22.0, tempMaxC=26.0), styleQueryEn=query)],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(res.outfits) >= 1
+    assert "t_match" in res.outfits[0].itemIds
+    assert "b_match" in res.outfits[0].itemIds
+
+
+def test_two_stage_core_preserves_top_bottom_compatibility() -> None:
+    engine = _surrogate_engine()
+    items = _sample_wardrobe()
+    # Cold weather (15C) must attach outerwear and shoes in Stage 2
+    res_cold = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(occasion="casual", weather=WeatherInput(tempMinC=13.0, tempMaxC=16.0))],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=items,
+        )
+    )
+    assert len(res_cold.outfits) >= 1
+    item_lookup = {i.id: i for i in items}
+    top_cats = [item_lookup[i].cat for i in res_cold.outfits[0].itemIds]
+    assert "outerwear" in top_cats
+    assert "shoes" in top_cats
+
+    # Mild weather (24C) attaches shoes and avoids heavy puffer/winter outerwear when unrequested
+    res_mild = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(occasion="work", weather=WeatherInput(tempMinC=21.0, tempMaxC=24.0))],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=items,
+        )
+    )
+    assert len(res_mild.outfits) >= 1
+    mild_cats = [item_lookup[i].cat for i in res_mild.outfits[0].itemIds]
+    assert "shoes" in mild_cats
+    assert all(item_lookup[i].weatherWeight != "heavy" for i in res_mild.outfits[0].itemIds)
+
+
+def _uc_wardrobe() -> list[WardrobeItemInput]:
+    return [
+        WardrobeItemInput(
+            id="white_shirt", name="Áo sơ mi trắng cổ đức", cat="top", colors=["white"], pattern="solid", fit="regular",
+            formality="smart_casual", weatherWeight="light", occasions=["work", "study", "date", "formal_event", "cultural"],
+            lifeTags=["structured_tailored", "modest_covered", "breathable_hot", "easy_layering", "unisex"],
+            enLabel="white tailored button-up shirt smart casual", lastWornDays=4,
+        ),
+        WardrobeItemInput(
+            id="light_tee", name="Áo thun kem thoáng mát", cat="top", colors=["beige"], pattern="solid", fit="relaxed",
+            formality="casual", weatherWeight="light", occasions=["casual", "study", "active"],
+            lifeTags=["breathable_hot", "modest_covered", "unisex"],
+            enLabel="beige relaxed breathable cotton t-shirt", lastWornDays=6,
+        ),
+        WardrobeItemInput(
+            id="gym_tank", name="Áo ba lỗ tập gym", cat="top", colors=["black"], pattern="solid", fit="slim",
+            formality="casual", weatherWeight="light", occasions=["active"],
+            lifeTags=["active_sportswear", "cropped_or_open", "breathable_hot"],
+            enLabel="black athletic gym tank top sportswear", lastWornDays=3,
+        ),
+        WardrobeItemInput(
+            id="graphic_hoodie", name="Hoodie nỉ in hình", cat="top", colors=["gray"], pattern="graphic", fit="oversized",
+            formality="casual", weatherWeight="heavy", occasions=["casual", "study"],
+            lifeTags=["lounge_street_hoodie", "wind_cold_shield"],
+            enLabel="gray oversized graphic hoodie", lastWornDays=10,
+        ),
+        WardrobeItemInput(
+            id="red_blouse", name="Áo kiểu đỏ nổi bật", cat="top", colors=["red"], pattern="solid", fit="slim",
+            formality="smart_casual", weatherWeight="light", occasions=["date", "formal_event"],
+            lifeTags=["dressy_statement"],
+            enLabel="red fitted blouse", lastWornDays=9,
+        ),
+        WardrobeItemInput(
+            id="black_trousers", name="Quần tây đen ống đứng", cat="pants", colors=["black"], pattern="solid", fit="regular",
+            formality="formal", weatherWeight="medium", occasions=["work", "formal_event", "cultural", "date"],
+            lifeTags=["structured_tailored", "modest_covered", "unisex"],
+            enLabel="black tailored trousers slacks", lastWornDays=5,
+        ),
+        WardrobeItemInput(
+            id="beige_chinos", name="Quần kaki be suông", cat="pants", colors=["beige"], pattern="solid", fit="relaxed",
+            formality="smart_casual", weatherWeight="light", occasions=["work", "study", "casual", "cultural"],
+            lifeTags=["modest_covered", "walkable_comfort", "breathable_hot"],
+            enLabel="beige relaxed chino pants", lastWornDays=7,
+        ),
+        WardrobeItemInput(
+            id="blue_jeans", name="Quần jean xanh", cat="pants", colors=["blue"], pattern="solid", fit="regular",
+            formality="casual", weatherWeight="medium", occasions=["casual", "study"],
+            lifeTags=["walkable_comfort", "unisex"],
+            enLabel="blue denim jeans", lastWornDays=2,
+        ),
+        WardrobeItemInput(
+            id="mini_skirt", name="Chân váy ngắn đen", cat="skirt", colors=["black"], pattern="solid", fit="slim",
+            formality="casual", weatherWeight="light", occasions=["casual", "date"],
+            lifeTags=["mini_short", "womenswear"],
+            enLabel="black mini skirt", lastWornDays=8,
+        ),
+        WardrobeItemInput(
+            id="white_sneaker", name="Giày sneaker trắng êm chân", cat="shoes", colors=["white"], pattern="solid",
+            formality="casual", weatherWeight="light", occasions=["casual", "study", "active", "cultural"],
+            lifeTags=["walkable_comfort", "unisex"],
+            enLabel="white comfortable walking sneakers", lastWornDays=1,
+        ),
+        WardrobeItemInput(
+            id="brown_loafer", name="Giày loafer da nâu", cat="shoes", colors=["brown"], pattern="solid",
+            formality="smart_casual", weatherWeight="medium", occasions=["work", "date", "formal_event", "cultural"],
+            lifeTags=["closed_toe_formal", "walkable_comfort", "unisex"],
+            enLabel="brown leather loafers", lastWornDays=12,
+        ),
+        WardrobeItemInput(
+            id="black_heels", name="Giày cao gót đen", cat="shoes", colors=["black"], pattern="solid",
+            formality="formal", weatherWeight="light", occasions=["date", "formal_event", "work"],
+            lifeTags=["high_heels", "dressy_statement", "womenswear"],
+            enLabel="black high heels", lastWornDays=15,
+        ),
+        WardrobeItemInput(
+            id="beach_sandal", name="Dép xỏ ngón đi biển", cat="shoes", colors=["beige"], pattern="solid",
+            formality="casual", weatherWeight="light", occasions=["casual", "active"],
+            lifeTags=["open_toe_beach", "breathable_hot"],
+            enLabel="beach flip flop sandals", lastWornDays=14,
+        ),
+        WardrobeItemInput(
+            id="beige_blazer", name="Áo khoác blazer be mỏng", cat="outerwear", colors=["beige"], pattern="solid", fit="regular",
+            formality="smart_casual", weatherWeight="medium", occasions=["work", "date", "formal_event", "cultural"],
+            lifeTags=["structured_tailored", "easy_layering"],
+            enLabel="beige tailored blazer", lastWornDays=18,
+        ),
+    ]
+
+
+def test_uc01_to_uc08_core_scenarios_and_white_shirt_preservation() -> None:
+    engine = _surrogate_engine()
+    wardrobe = _uc_wardrobe()
+
+    # UC01: Work hot 33C blocks gym tank, beach sandal, heavy hoodie
+    uc01 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(occasion="work", stylePreset="smart_casual", weather=WeatherInput(tempMinC=27.0, tempMaxC=33.0))],
+            planningGoal=PlanningGoalInput(mode="single_top3", candidatePoolSize=12),
+            wardrobe=wardrobe,
+        )
+    )
+    assert uc01.status == "ok" and len(uc01.outfits) >= 2
+    for o in uc01.outfits:
+        assert "gym_tank" not in o.itemIds
+        assert "beach_sandal" not in o.itemIds
+        assert "graphic_hoodie" not in o.itemIds
+        assert o.scores.rules > 0
+
+    # UC02: Beach sunny hot
+    uc02 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(
+                occasion="casual",
+                weather=WeatherInput(tempMinC=28.0, tempMaxC=34.0, uvMax=10.0),
+                softPreferences=[SoftPreferenceInput(direction="prefer", field="lifeTags", value="breathable_hot", weight=0.10)],
+                styleQueryEn="breezy beach sunny casual outfit sandals",
+            )],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(uc02.outfits) >= 1
+    assert "graphic_hoodie" not in uc02.outfits[0].itemIds
+
+    # UC03: Park long walking prefers walkable shoes, avoids high heels
+    uc03 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(
+                occasion="casual",
+                weather=WeatherInput(tempMinC=22.0, tempMaxC=26.0),
+                softPreferences=[
+                    SoftPreferenceInput(direction="prefer", field="lifeTags", value="walkable_comfort", weight=0.10),
+                    SoftPreferenceInput(direction="avoid", field="lifeTags", value="high_heels", weight=0.10),
+                ],
+                styleQueryEn="comfortable park walking sneakers casual outfit",
+            )],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(uc03.outfits) >= 1
+    assert "black_heels" not in uc03.outfits[0].itemIds
+
+    # UC04: Slimming goal
+    uc04 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(
+                occasion="work",
+                weather=WeatherInput(tempMinC=22.0, tempMaxC=26.0),
+                softPreferences=[
+                    SoftPreferenceInput(direction="prefer", field="colors", value="black", weight=0.08),
+                    SoftPreferenceInput(direction="prefer", field="lifeTags", value="structured_tailored", weight=0.08),
+                    SoftPreferenceInput(direction="avoid", field="fit", value="slim", weight=0.08),
+                ],
+            )],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(uc04.outfits) >= 1
+
+    # UC05: Fuller look cool 21C
+    uc05 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(
+                occasion="casual",
+                weather=WeatherInput(tempMinC=18.0, tempMaxC=21.0),
+                softPreferences=[
+                    SoftPreferenceInput(direction="prefer", field="colors", value="beige", weight=0.08),
+                    SoftPreferenceInput(direction="prefer", field="fit", value="relaxed", weight=0.08),
+                ],
+            )],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(uc05.outfits) >= 1
+
+    # UC06: Keyword require("áo sơ mi trắng") + exclude("quần jean") + exclude(colors="red")
+    # AND preserve multiple white-shirt outfits in Top 10-12 (no white-shirt penalty!)
+    uc06 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(
+                occasion="work",
+                weather=WeatherInput(tempMinC=22.0, tempMaxC=26.0),
+                hardRules=[
+                    OutfitRuleInput(mode="require", category="top", field="keyword", value="áo sơ mi trắng"),
+                    OutfitRuleInput(mode="exclude", category="pants", field="keyword", value="quần jean"),
+                    OutfitRuleInput(mode="exclude", category="all", field="colors", value="red"),
+                ],
+            )],
+            planningGoal=PlanningGoalInput(mode="single_top3", candidatePoolSize=12),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(uc06.outfits) >= 2
+    assert all("white_shirt" in o.itemIds for o in uc06.outfits)
+    assert all("blue_jeans" not in o.itemIds and "red_blouse" not in o.itemIds for o in uc06.outfits)
+
+    # UC07: Temple/cultural 34C -> modest covered + breathable, no mini skirt or gym tank
+    uc07 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(
+                occasion="cultural",
+                weather=WeatherInput(tempMinC=27.0, tempMaxC=34.0),
+                hardRules=[
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="mini_short"),
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="cropped_or_open"),
+                ],
+            )],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(uc07.outfits) >= 1
+    assert all("mini_skirt" not in o.itemIds and "gym_tank" not in o.itemIds for o in uc07.outfits)
+
+    # UC08: Presentation / client meeting
+    uc08 = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(
+                occasion="work",
+                weather=WeatherInput(tempMinC=21.0, tempMaxC=25.0),
+                hardRules=[
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="active_sportswear"),
+                    OutfitRuleInput(mode="exclude", category="all", field="lifeTags", value="lounge_street_hoodie"),
+                    OutfitRuleInput(mode="exclude", category="shoes", field="lifeTags", value="open_toe_beach"),
+                ],
+                softPreferences=[
+                    SoftPreferenceInput(direction="prefer", field="lifeTags", value="structured_tailored", weight=0.10),
+                ],
+            )],
+            planningGoal=PlanningGoalInput(mode="single_top3"),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(uc08.outfits) >= 1
+    assert all("beach_sandal" not in o.itemIds and "graphic_hoodie" not in o.itemIds for o in uc08.outfits)
+
+
+def test_outerwear_exclusion_and_multiday_candidate_pools() -> None:
+    engine = _surrogate_engine()
+    wardrobe = _uc_wardrobe()
+
+    # If client excludes ["white_shirt", "black_trousers", "brown_loafer"] (outerwear stripped),
+    # Python must ALSO exclude ["white_shirt", "black_trousers", "brown_loafer", "beige_blazer"]!
+    res_excl = engine.recommend(
+        RecommendRequest(
+            days=[DayPlanInput(occasion="work", weather=WeatherInput(tempMinC=15.0, tempMaxC=20.0))],
+            planningGoal=PlanningGoalInput(
+                mode="single_top3",
+                excludedOutfits=[["white_shirt", "black_trousers", "brown_loafer"]],
+            ),
+            wardrobe=wardrobe,
+        )
+    )
+    for o in res_excl.outfits:
+        core_set = {iid for iid in o.itemIds if iid != "beige_blazer"}
+        assert core_set != {"white_shirt", "black_trousers", "brown_loafer"}
+
+    # UC09: Travel 3 days returns 3-8 candidates/day without hard-coded cap
+    res_travel = engine.recommend(
+        RecommendRequest(
+            days=[
+                DayPlanInput(dayLabel="Ngày 1", occasion="casual", weather=WeatherInput(tempMinC=15.0, tempMaxC=24.0)),
+                DayPlanInput(dayLabel="Ngày 2", occasion="cultural", weather=WeatherInput(tempMinC=16.0, tempMaxC=23.0)),
+                DayPlanInput(dayLabel="Ngày 3", occasion="date", weather=WeatherInput(tempMinC=15.0, tempMaxC=22.0)),
+            ],
+            planningGoal=PlanningGoalInput(mode="travel_capsule", candidatePoolSize=8),
+            wardrobe=wardrobe,
+        )
+    )
+    assert res_travel.travel is not None
+    assert len(res_travel.travel.days) == 3
+    for d in res_travel.travel.days:
+        assert 1 <= len(d.candidates) <= 8
+        assert d.outfit is not None
+
+    # Weekly 3 days also returns candidates/day
+    res_weekly = engine.recommend(
+        RecommendRequest(
+            days=[
+                DayPlanInput(dayLabel="T2", occasion="work", weather=WeatherInput(tempMinC=24.0, tempMaxC=30.0)),
+                DayPlanInput(dayLabel="T3", occasion="study", weather=WeatherInput(tempMinC=24.0, tempMaxC=30.0)),
+                DayPlanInput(dayLabel="T4", occasion="casual", weather=WeatherInput(tempMinC=23.0, tempMaxC=29.0)),
+            ],
+            planningGoal=PlanningGoalInput(mode="weekly_no_repeat", candidatePoolSize=8),
+            wardrobe=wardrobe,
+        )
+    )
+    assert len(res_weekly.weekly) == 3
+    for d in res_weekly.weekly:
+        assert 1 <= len(d.candidates) <= 8
+        assert d.outfit is not None

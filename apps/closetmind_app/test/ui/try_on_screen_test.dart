@@ -5,6 +5,7 @@ import 'package:closetmind_app/data/repositories/auth_repository.dart';
 import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/data/services/garment_photo_picker.dart';
 import 'package:closetmind_app/data/services/try_on_service.dart';
+import 'package:closetmind_app/domain/models/garment_recognition_result.dart';
 import 'package:closetmind_app/ui/core/theme/closet_theme.dart';
 import 'package:closetmind_app/ui/core/widgets/atelier_illustration_slot.dart';
 import 'package:closetmind_app/ui/features/try_on/view_models/try_on_view_model.dart';
@@ -295,6 +296,68 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('save_tryon_result_button')), findsOneWidget);
       expect(find.byKey(const Key('tryon_session_history_strip')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Chụp ướm nhanh: bấm Chụp ướm -> AI gợi ý -> đổi kiểu Trên người -> Ướm thử ngay',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final tryOnService = FakeTryOnService();
+      final recognitionService = FakeGarmentRecognitionService(
+        nextResult: const GarmentRecognitionResult(
+          imageStatus: 'single',
+          name: 'Đầm đỏ rượu vang',
+          category: 'dress',
+        ),
+      );
+      final vm = TryOnViewModel(
+        tryOnService: tryOnService,
+        imageLoader: FakeTryOnImageLoader(),
+        photoPicker: FakeGarmentPhotoPicker(),
+        recognitionService: recognitionService,
+      );
+      vm.bindUser('uid-test');
+      vm.updateItems(buildSampleGarments());
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ClosetTheme.light(),
+          home: ChangeNotifierProvider<TryOnViewModel>.value(
+            value: vm,
+            child: const Scaffold(body: TryOnScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('tryon_quick_snap_button')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('quick_snap_source_gallery')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Đầm đỏ rượu vang'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('quick_snap_type_model')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('quick_snap_confirm_button')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(tryOnService.calls, 1);
+      expect(tryOnService.lastCategory, 'one-pieces');
+      expect(tryOnService.lastGarmentPhotoType, 'model');
+      expect(find.byKey(const Key('tryon_quick_snap_chip')), findsOneWidget);
+      expect(find.byKey(const Key('save_tryon_result_button')), findsOneWidget);
     },
   );
 }

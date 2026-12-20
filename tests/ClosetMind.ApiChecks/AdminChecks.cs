@@ -141,7 +141,9 @@ internal static class AdminChecks
             using var userClient = app.CreateClient();
             userClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
                 "Bearer", MintJwt(key, uid: "user-1", email: "user@example.com", emailVerified: true));
-            using var suggestResp = await userClient.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            var suggestReq = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            suggestReq["preferences"] = "gọn gàng";
+            using var suggestResp = await userClient.PostAsJsonAsync("/api/outfit-suggestions", suggestReq);
             Expect(suggestResp.StatusCode == HttpStatusCode.OK, $"Expected fallback 200, got {suggestResp.StatusCode}");
 
             using var adminClient = app.CreateClient();

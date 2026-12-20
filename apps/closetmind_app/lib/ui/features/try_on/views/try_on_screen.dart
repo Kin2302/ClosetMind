@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../data/services/closet_api_client.dart';
+import '../../../../data/services/garment_photo_picker.dart';
 import '../../../../data/services/server_config_store.dart';
 import '../../../../data/services/try_on_service.dart';
 import '../../../../domain/models/garment_item.dart';
@@ -15,6 +16,7 @@ import '../../../core/widgets/tactile_button.dart';
 import '../../closet/widgets/atelier_cabinet_catalog.dart';
 import '../../closet/widgets/garment_card.dart';
 import '../view_models/try_on_view_model.dart';
+import '../widgets/quick_snap_garment_sheet.dart';
 import '../widgets/try_on_consent_sheet.dart';
 import '../widgets/try_on_stage_card.dart';
 
@@ -77,6 +79,78 @@ class _TryOnScreenState extends State<TryOnScreen> {
     await vm.runTryOn();
   }
 
+  Future<void> _handleQuickSnap(TryOnViewModel vm) async {
+    final source = await _showQuickSnapSourceSheet();
+    if (!mounted || source == null) return;
+    final photo = await vm.pickQuickSnapPhoto(source);
+    if (!mounted || photo == null) return;
+    final snap = await showQuickSnapGarmentSheet(
+      context,
+      photo: photo,
+      onRecognize: vm.recognizeQuickSnapPhoto,
+    );
+    if (!mounted || snap == null) return;
+    vm.setQuickSnapGarment(snap);
+    await _handleRunTryOn(vm);
+  }
+
+  Future<PhotoSource?> _showQuickSnapSourceSheet() {
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+    return showModalBottomSheet<PhotoSource>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: colors.canvas,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                'Chụp hoặc chọn ảnh đồ muốn ướm',
+                style: textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            ListTile(
+              key: const Key('quick_snap_source_camera'),
+              minTileHeight: 52,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: Icon(Icons.photo_camera_outlined, color: colors.terracotta),
+              title: const Text('Chụp ảnh ngay'),
+              subtitle: const Text('Chụp đồ treo trên kệ hoặc người mặc'),
+              onTap: () => Navigator.of(sheetContext).pop(PhotoSource.camera),
+            ),
+            const SizedBox(height: 4),
+            ListTile(
+              key: const Key('quick_snap_source_gallery'),
+              minTileHeight: 52,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: Icon(Icons.photo_library_outlined, color: colors.charcoalInk),
+              title: const Text('Chọn ảnh có sẵn'),
+              subtitle: const Text('Lấy ảnh vừa chụp từ thư viện máy'),
+              onTap: () => Navigator.of(sheetContext).pop(PhotoSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<TryOnViewModel>();
@@ -86,6 +160,8 @@ class _TryOnScreenState extends State<TryOnScreen> {
     final textScale = MediaQuery.textScalerOf(context).scale(1);
     final supported = vm.supportedGarments;
     final selectedGarments = vm.selectedGarments;
+    final quickSnap = vm.quickSnapGarment;
+    final canQuickSnap = widget.roomLaunch == null;
     final selectedIds = selectedGarments.map((e) => e.id).toSet();
     final selectedCategories = selectedGarments.map((e) => e.category).toSet();
     final filtered = supported
@@ -125,7 +201,14 @@ class _TryOnScreenState extends State<TryOnScreen> {
                       onSaveResult: () => _handleSaveResult(vm),
                     ),
                   ),
-                  if (selectedGarments.isNotEmpty) ...[
+                  if (quickSnap != null) ...[
+                    const SizedBox(height: 6),
+                    _QuickSnapSelectedBanner(
+                      snap: quickSnap,
+                      isRunning: vm.isRunning,
+                      onClear: vm.clearQuickSnapGarment,
+                    ),
+                  ] else if (selectedGarments.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     _SelectedGarmentsStrip(
                       selectedGarments: selectedGarments,
@@ -141,6 +224,9 @@ class _TryOnScreenState extends State<TryOnScreen> {
                     filtered: filtered,
                     selectedIds: selectedIds,
                     isRunning: vm.isRunning,
+                    onQuickSnap: canQuickSnap && !vm.isRunning
+                        ? () => _handleQuickSnap(vm)
+                        : null,
                     onSelectCategory: (cat) =>
                         setState(() => _selectedCategory = cat),
                     onToggleGarment: vm.toggleGarment,
@@ -204,9 +290,34 @@ class _TryOnScreenState extends State<TryOnScreen> {
                   const SizedBox(height: 14),
                   _EmptyTryOnWardrobeCard(
                     onAddGarment: () => context.push('/closet/add'),
+                    onQuickSnap: canQuickSnap && !vm.isRunning
+                        ? () => _handleQuickSnap(vm)
+                        : null,
                   ),
+                  if (quickSnap != null) ...[
+                    const SizedBox(height: 10),
+                    _QuickSnapSelectedBanner(
+                      snap: quickSnap,
+                      isRunning: vm.isRunning,
+                      onClear: vm.clearQuickSnapGarment,
+                    ),
+                    const SizedBox(height: 12),
+                    _RunTryOnCta(
+                      vm: vm,
+                      onPressed: vm.canTriggerTryOn
+                          ? () => _handleRunTryOn(vm)
+                          : null,
+                    ),
+                  ],
                 ] else ...[
-                  if (selectedGarments.isNotEmpty) ...[
+                  if (quickSnap != null) ...[
+                    const SizedBox(height: 10),
+                    _QuickSnapSelectedBanner(
+                      snap: quickSnap,
+                      isRunning: vm.isRunning,
+                      onClear: vm.clearQuickSnapGarment,
+                    ),
+                  ] else if (selectedGarments.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     _SelectedGarmentsStrip(
                       selectedGarments: selectedGarments,
@@ -222,6 +333,9 @@ class _TryOnScreenState extends State<TryOnScreen> {
                     filtered: filtered,
                     selectedIds: selectedIds,
                     isRunning: vm.isRunning,
+                    onQuickSnap: canQuickSnap && !vm.isRunning
+                        ? () => _handleQuickSnap(vm)
+                        : null,
                     onSelectCategory: (cat) =>
                         setState(() => _selectedCategory = cat),
                     onToggleGarment: vm.toggleGarment,
@@ -639,6 +753,80 @@ class _SelectedGarmentChip extends StatelessWidget {
   }
 }
 
+class _QuickSnapSelectedBanner extends StatelessWidget {
+  const _QuickSnapSelectedBanner({
+    required this.snap,
+    required this.isRunning,
+    required this.onClear,
+  });
+
+  final QuickSnapGarment snap;
+  final bool isRunning;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        button: true,
+        enabled: !isRunning,
+        onTap: isRunning ? null : onClear,
+        label: 'Bỏ đồ vừa chụp ${snap.label}',
+        excludeSemantics: true,
+        child: Material(
+          key: const Key('tryon_quick_snap_chip'),
+          color: colors.terracottaWash,
+          shape: StadiumBorder(
+            side: BorderSide(color: colors.terracotta),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: isRunning ? null : onClear,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.photo_camera_outlined,
+                      size: 16,
+                      color: colors.deepTerracottaInk,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Vừa chụp · ${snap.label}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: colors.deepTerracottaInk,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: colors.deepTerracottaInk,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _GarmentPickerTray extends StatelessWidget {
   const _GarmentPickerTray({
     required this.selectedCategory,
@@ -646,6 +834,7 @@ class _GarmentPickerTray extends StatelessWidget {
     required this.filtered,
     required this.selectedIds,
     required this.isRunning,
+    this.onQuickSnap,
     required this.onSelectCategory,
     required this.onToggleGarment,
   });
@@ -655,6 +844,7 @@ class _GarmentPickerTray extends StatelessWidget {
   final List<GarmentItem> filtered;
   final Set<String> selectedIds;
   final bool isRunning;
+  final VoidCallback? onQuickSnap;
   final ValueChanged<String> onSelectCategory;
   final ValueChanged<GarmentItem> onToggleGarment;
 
@@ -662,16 +852,22 @@ class _GarmentPickerTray extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.closetColors;
     final textTheme = Theme.of(context).textTheme;
+    final categoryHeight =
+        MediaQuery.textScalerOf(context).scale(48).clamp(48.0, 72.0);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          height: 48,
+          height: categoryHeight,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
+              if (onQuickSnap != null) ...[
+                _QuickSnapCategoryButton(onTap: onQuickSnap!),
+                const SizedBox(width: 6),
+              ],
               _CategoryGlyphTab(
                 key: const Key('tryon_cat_all'),
                 label: 'Tất cả',
@@ -726,6 +922,49 @@ class _GarmentPickerTray extends StatelessWidget {
                 ),
               ),
       ],
+    );
+  }
+}
+
+class _QuickSnapCategoryButton extends StatelessWidget {
+  const _QuickSnapCategoryButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.closetColors;
+
+    return Semantics(
+      button: true,
+      onTap: onTap,
+      label: 'Chụp ướm ngay',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: 'Chụp ướm ngay',
+        excludeFromSemantics: true,
+        child: Material(
+          key: const Key('tryon_quick_snap_button'),
+          color: colors.terracottaWash,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: colors.terracotta),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(
+                Icons.add_a_photo_outlined,
+                size: 20,
+                color: colors.deepTerracottaInk,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -889,9 +1128,14 @@ class _RunTryOnCta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = vm.selectedGarments.length;
+    final label = vm.hasQuickSnapGarment
+        ? 'Mặc thử đồ vừa chụp'
+        : count > 1
+        ? 'Mặc thử cả bộ ($count món)'
+        : 'Mặc thử AI';
     return TactileButton(
       key: const Key('run_tryon_button'),
-      label: count > 1 ? 'Mặc thử cả bộ ($count món)' : 'Mặc thử AI',
+      label: label,
       icon: const Icon(Icons.auto_awesome_outlined),
       variant: ClosetButtonVariant.aiAccent,
       expanded: true,
@@ -902,9 +1146,13 @@ class _RunTryOnCta extends StatelessWidget {
 }
 
 class _EmptyTryOnWardrobeCard extends StatelessWidget {
-  const _EmptyTryOnWardrobeCard({required this.onAddGarment});
+  const _EmptyTryOnWardrobeCard({
+    required this.onAddGarment,
+    this.onQuickSnap,
+  });
 
   final VoidCallback onAddGarment;
+  final VoidCallback? onQuickSnap;
 
   @override
   Widget build(BuildContext context) {
@@ -933,11 +1181,25 @@ class _EmptyTryOnWardrobeCard extends StatelessWidget {
             style: textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
-          TactileButton(
-            key: const Key('tryon_add_garment_button'),
-            label: 'Thêm đồ vào tủ',
-            icon: const Icon(Icons.add_rounded),
-            onPressed: onAddGarment,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TactileButton(
+                key: const Key('tryon_add_garment_button'),
+                label: 'Thêm đồ vào tủ',
+                icon: const Icon(Icons.add_rounded),
+                onPressed: onAddGarment,
+              ),
+              if (onQuickSnap != null)
+                TactileButton(
+                  key: const Key('tryon_empty_quick_snap_button'),
+                  label: 'Chụp ướm ngay',
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  variant: ClosetButtonVariant.aiAccent,
+                  onPressed: onQuickSnap,
+                ),
+            ],
           ),
         ],
       ),

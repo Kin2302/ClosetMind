@@ -5,7 +5,9 @@ import 'package:closetmind_app/data/seed/sample_garments_seed.dart';
 import 'package:closetmind_app/data/services/closet_api_client.dart';
 import 'package:closetmind_app/data/services/gallery_saver_service.dart';
 import 'package:closetmind_app/data/services/garment_photo_picker.dart';
+import 'package:closetmind_app/data/services/garment_recognition_service.dart';
 import 'package:closetmind_app/data/services/try_on_service.dart';
+import 'package:closetmind_app/domain/models/garment_recognition_result.dart';
 import 'package:closetmind_app/ui/features/try_on/view_models/try_on_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http_parser/http_parser.dart';
@@ -16,12 +18,14 @@ void main() {
   TryOnViewModel createVm({
     FakeTryOnService? service,
     FakeGarmentPhotoPicker? picker,
+    GarmentRecognitionService? recognitionService,
     GallerySaverService? gallerySaver,
   }) {
     final vm = TryOnViewModel(
       tryOnService: service ?? FakeTryOnService(),
       imageLoader: FakeTryOnImageLoader(),
       photoPicker: picker ?? FakeGarmentPhotoPicker(),
+      recognitionService: recognitionService,
       gallerySaver: gallerySaver ?? _FakeGallerySaverService(),
     );
     vm.bindUser('uid-1');
@@ -220,6 +224,67 @@ void main() {
       vm.bindUser('uid-2');
       expect(vm.sessionHistory, isEmpty);
       expect(vm.activeHistoryId, isNull);
+    });
+
+    test('Chụp ướm nhanh: nhận diện loại đồ, chịu lỗi AI, gửi đúng photoType và xóa nháp khi chọn đồ tủ', () async {
+      final service = FakeTryOnService();
+      final picker = FakeGarmentPhotoPicker();
+      final recognition = FakeGarmentRecognitionService(
+        nextResult: const GarmentRecognitionResult(
+          imageStatus: 'single',
+          name: 'Đầm đỏ rượu vang',
+          category: 'dress',
+        ),
+      );
+      final vm = createVm(
+        service: service,
+        picker: picker,
+        recognitionService: recognition,
+      );
+
+      expect(TryOnViewModel.mapRecognizedCategoryToQuickSnap('dress'), 'dress');
+      expect(TryOnViewModel.mapRecognizedCategoryToQuickSnap('skirt'), 'pants');
+      expect(TryOnViewModel.mapRecognizedCategoryToQuickSnap('outerwear'), 'top');
+
+      final picked = await vm.pickQuickSnapPhoto(PhotoSource.gallery);
+      expect(picked, isNotNull);
+      final rec = await vm.recognizeQuickSnapPhoto(picked!);
+      expect(rec?.name, 'Đầm đỏ rượu vang');
+
+      // Lỗi AI không làm crash, trả null để người dùng chọn tay.
+      recognition.failWith = Exception('timeout');
+      expect(await vm.recognizeQuickSnapPhoto(picked), isNull);
+
+      vm.setQuickSnapGarment(
+        QuickSnapGarment(
+          photo: picked,
+          category: 'dress',
+          garmentPhotoType: 'model',
+          label: 'Đầm đỏ rượu vang',
+        ),
+      );
+      expect(vm.hasQuickSnapGarment, isTrue);
+      expect(vm.selectedGarments, isEmpty);
+
+      await vm.runTryOn();
+      expect(service.calls, 1);
+      expect(service.lastCategory, 'one-pieces');
+      expect(service.lastGarmentPhotoType, 'model');
+      expect(vm.hasResult, isTrue);
+
+      // Chọn lại món từ tủ đồ -> tự xóa món chụp nháp.
+      vm.toggleGarment(vm.supportedGarments.first);
+      expect(vm.hasQuickSnapGarment, isFalse);
+
+      // Ảnh vượt 8 MB bị từ chối với thông báo tiếng Việt.
+      picker.nextPhoto = PickedPhoto(
+        path: '/tmp/too_big.jpg',
+        bytes: Uint8List(TryOnService.maxImageBytes + 1),
+        filename: 'too_big.jpg',
+        contentType: MediaType('image', 'jpeg'),
+      );
+      expect(await vm.pickQuickSnapPhoto(PhotoSource.camera), isNull);
+      expect(vm.errorMessage, contains('8 MB'));
     });
   });
 }

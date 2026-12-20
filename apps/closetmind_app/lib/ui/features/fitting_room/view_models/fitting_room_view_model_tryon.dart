@@ -53,7 +53,15 @@ extension FittingRoomViewModelTryOn on FittingRoomViewModel {
         contentType: mediaType,
       );
 
-      final ids = garments.map((e) => e.id).toList()..sort();
+      final targetLook = looks.where((e) => e.id == lookId).firstOrNull;
+      final entryIdByGarmentId = <String, String>{
+        for (final snap in targetLook?.items ?? const <RoomGarmentSnapshot>[])
+          snap.garmentId: snap.entryId,
+      };
+      final ids = garments
+          .map((e) => entryIdByGarmentId[e.id] ?? e.id)
+          .toList()
+        ..sort();
       final personKey = personMode == TryOnPersonMode.standardModel
           ? 'model:${selectedModel.id}'
           : 'personal:${beforeBytes.length}';
@@ -338,7 +346,8 @@ extension FittingRoomViewModelTryOn on FittingRoomViewModel {
         return false;
       }
 
-      final joinedEntryIds = selected.map((e) => e.entryId).join(',');
+      final sortedEntryIds = selected.map((e) => e.entryId).toList()..sort();
+      final joinedEntryIds = sortedEntryIds.join(',');
       final summaryEntryIds = joinedEntryIds.length > 290
           ? joinedEntryIds.substring(0, 290)
           : joinedEntryIds;

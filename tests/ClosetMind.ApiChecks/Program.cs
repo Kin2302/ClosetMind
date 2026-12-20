@@ -33,7 +33,9 @@ var tests = new List<(string Name, Func<Task> Run)>
         using var app = new ApiFactory();
         app.Reply = (_, _) => Task.FromResult(Samples.GroqResult(["invented", "q1", "g1"]));
         using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+        var req = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+        req["preferences"] = "ưu tiên gọn gàng";
+        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", req);
         Check(response.StatusCode == HttpStatusCode.BadGateway, "Invented item was accepted");
     }),
     ("try-on returns the generated image for one person and one garment", async () =>
@@ -181,7 +183,7 @@ tests.Add(("suggestion validates history before returning session limit", async 
 
 foreach (var (failure, expected, expectedCalls) in new[]
 {
-    ("quota", 429, 1), ("forbidden", 503, 1), ("network", 502, 1), ("timeout", 504, 1),
+    ("quota", 429, 2), ("forbidden", 503, 1), ("network", 502, 1), ("timeout", 504, 1),
     ("malformed JSON", 502, 1), ("malformed envelope", 502, 1), ("missing key", 503, 0)
 })
 {
@@ -208,19 +210,21 @@ foreach (var (failure, expected, expectedCalls) in new[]
             };
         };
         using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.OutfitWithHistory(1));
-        Check((int)response.StatusCode == expected, "Provider failure was mistaken for no new outfits");
+        var req = Samples.OutfitWithHistory(1);
+        req["preferences"] = "không mặc màu đỏ";
+        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", req);
+        Check((int)response.StatusCode == expected, $"Provider failure was mistaken for no new outfits (got {(int)response.StatusCode}, expected {expected})");
         Check(response.Content.Headers.ContentType?.MediaType == "application/problem+json", "Expected error ProblemDetails");
         Check(!(await response.Content.ReadAsStringAsync()).Contains("RAW_PROVIDER_DETAILS"), "Provider details leaked");
-        Check(calls == expectedCalls, "Provider failure triggered an unexpected call or retry");
+        Check(calls == expectedCalls, $"Provider failure triggered unexpected call count: {calls} != {expectedCalls}");
     }
     ));
 }
 
-tests.Add(("suggestion returns up to 3 outfits with batched 1-shot explanations", async () =>
+tests.Add(("suggestion returns up to 3 outfits with batched 1-shot selection and explanations", async () =>
 {
     using var app = new ApiFactory();
-    var explainCalls = 0;
+    var selectCalls = 0;
     app.Reply = async (req, ct) =>
     {
         if (req.RequestUri!.AbsolutePath == "/ai/recommend")
@@ -228,8 +232,8 @@ tests.Add(("suggestion returns up to 3 outfits with batched 1-shot explanations"
         if (req.RequestUri.Host == "api.groq.com")
         {
             var raw = await req.Content!.ReadAsStringAsync(ct);
-            if (raw.Contains("fashion_outfit_explanations", StringComparison.Ordinal))
-                explainCalls++;
+            if (raw.Contains("fashion_select_single", StringComparison.Ordinal))
+                selectCalls++;
             return await Samples.DefaultPipelineReply(
                 new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") },
                 ct);
@@ -245,7 +249,7 @@ tests.Add(("suggestion returns up to 3 outfits with batched 1-shot explanations"
     Check(response.StatusCode == HttpStatusCode.OK, "3 outfits failed");
     var outfits = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("outfits");
     Check(outfits.GetArrayLength() == 3, "Expected 3 outfits");
-    Check(explainCalls == 1, $"Expected 1 batched explanation call, got {explainCalls}");
+    Check(selectCalls == 1, $"Expected 1 batched selection+explanation call, got {selectCalls}");
 }
 ));
 
@@ -363,7 +367,9 @@ foreach (var code in new[] { HttpStatusCode.TooManyRequests, HttpStatusCode.Forb
         using var app = new ApiFactory();
         app.Reply = (_, _) => Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent("SECRET_AND_RAW_PROVIDER_ERROR") });
         using var client = app.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+        var req = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+        req["preferences"] = "gọn gàng";
+        using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", req);
         var expected = code == HttpStatusCode.TooManyRequests ? 429 : code == HttpStatusCode.Forbidden ? 503 : 502;
         Check((int)response.StatusCode == expected, "Wrong error status");
         Check(!(await response.Content.ReadAsStringAsync()).Contains("SECRET_AND_RAW_PROVIDER_ERROR"), "Raw provider error leaked");
@@ -467,7 +473,9 @@ foreach (var endpoint in new[] { "outfit-suggestions", "try-on" })
         using var app = new ApiFactory { GroqKey = "", GeminiKey = "", FashnToken = "" };
         app.Reply = (_, _) => throw new Exception("Missing-key request reached provider");
         using var client = app.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(Samples.Outfit()) };
+        var outfitWithPref = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+        outfitWithPref["preferences"] = "gọn gàng";
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(outfitWithPref) };
         using var response = await client.SendAsync(request);
         Check(response.StatusCode == HttpStatusCode.ServiceUnavailable, "Missing key was not reported");
     }
@@ -478,7 +486,9 @@ foreach (var endpoint in new[] { "outfit-suggestions", "try-on" })
         using var app = new ApiFactory();
         app.Reply = (_, _) => throw new HttpRequestException("PRIVATE_NETWORK_DETAILS");
         using var client = app.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(Samples.Outfit()) };
+        var outfitWithPref = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+        outfitWithPref["preferences"] = "gọn gàng";
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(outfitWithPref) };
         using var response = await client.SendAsync(request);
         Check(response.StatusCode == HttpStatusCode.BadGateway, "Network error was not handled");
         Check(!(await response.Content.ReadAsStringAsync()).Contains("PRIVATE_NETWORK_DETAILS"), "Network detail leaked");
@@ -490,7 +500,9 @@ foreach (var endpoint in new[] { "outfit-suggestions", "try-on" })
         using var app = new ApiFactory();
         app.Reply = async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); throw new Exception("Unreachable"); };
         using var client = app.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(Samples.Outfit()) };
+        var outfitWithPref = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+        outfitWithPref["preferences"] = "gọn gàng";
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(outfitWithPref) };
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
         try
         {
@@ -507,7 +519,9 @@ foreach (var endpoint in new[] { "outfit-suggestions", "try-on" })
         using var app = new ApiFactory { TimeoutSeconds = 1, GeminiKey = "" };
         app.Reply = async (_, ct) => { calls++; await Task.Delay(Timeout.Infinite, ct); throw new Exception("Unreachable"); };
         using var client = app.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(Samples.Outfit()) };
+        var outfitWithPref = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+        outfitWithPref["preferences"] = "gọn gàng";
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{endpoint}") { Content = endpoint == "try-on" ? Samples.TryOn() : JsonContent.Create(outfitWithPref) };
         using var response = await client.SendAsync(request);
         Check(response.StatusCode == HttpStatusCode.GatewayTimeout, $"Expected 504, got {response.StatusCode}");
         Check(calls == 1, "Request was automatically retried");
@@ -705,18 +719,43 @@ internal static class Samples
                         dressCodeName = (string?)null,
                         softPreferences = Array.Empty<object>(),
                         styleQueryEn = "clean balanced everyday outfit",
+                        slotQueriesEn = new
+                        {
+                            top = "clean shirt",
+                            bottom = "tailored trousers",
+                            dress = "modest day dress",
+                            shoes = "clean sneakers",
+                            outerwear = "light blazer"
+                        },
                         genderPreference = "any"
                     }).ToArray()
                 });
             }
 
-            if (schemaName == "fashion_outfit_explanations")
+            if (schemaName == "fashion_select_single")
             {
-                var outfitCount = userDoc.RootElement.GetProperty("outfits").GetArrayLength();
+                var candCount = userDoc.RootElement.GetProperty("candidates").GetArrayLength();
+                var pickCount = Math.Min(3, candCount);
                 return GroqContent(new
                 {
-                    items = Enumerable.Range(0, outfitCount).Select(_ => new
+                    selected = Enumerable.Range(0, pickCount).Select(i => new
                     {
+                        candidateIndex = i,
+                        explanation = "Áo trắng phối cùng quần đen và giày trắng tạo tổng thể gọn gàng.",
+                        styleBadges = new[] { "Tông trung tính", "Gọn gàng" }
+                    }).ToArray()
+                });
+            }
+
+            if (schemaName == "fashion_select_multiday")
+            {
+                var daysArr = userDoc.RootElement.GetProperty("days");
+                return GroqContent(new
+                {
+                    days = Enumerable.Range(0, daysArr.GetArrayLength()).Select(i => new
+                    {
+                        dayIndex = daysArr[i].GetProperty("dayIndex").GetInt32(),
+                        candidateIndex = 0,
                         explanation = "Áo trắng phối cùng quần đen và giày trắng tạo tổng thể gọn gàng.",
                         styleBadges = new[] { "Tông trung tính", "Gọn gàng" }
                     }).ToArray()
@@ -740,7 +779,8 @@ internal static class Samples
             var userText = parts[parts.GetArrayLength() - 1].GetProperty("text").GetString() ?? "";
             var reqFields = rawBody.GetProperty("generationConfig").GetProperty("responseJsonSchema").GetProperty("required")
                 .EnumerateArray().Select(x => x.GetString()).ToHashSet(StringComparer.Ordinal);
-            var isExplain = reqFields.Contains("items");
+            var isSelectSingle = reqFields.Contains("selected");
+            var isSelectMultiday = reqFields.Contains("days") && userText.Contains("\"candidates\"", StringComparison.Ordinal);
             var isEmbedMeta = reqFields.Contains("enLabel");
 
             object contentObj;
@@ -748,20 +788,46 @@ internal static class Samples
             {
                 contentObj = new { enLabel = "unisex white regular cotton shirt casual", lifeTags = new[] { "unisex", "breathable_hot" } };
             }
-            else if (isExplain)
+            else if (isSelectSingle)
             {
-                var count = 1;
+                var candCount = 1;
                 try
                 {
                     using var doc = JsonDocument.Parse(userText);
-                    if (doc.RootElement.TryGetProperty("outfits", out var arr))
-                        count = arr.GetArrayLength();
+                    if (doc.RootElement.TryGetProperty("candidates", out var arr))
+                        candCount = Math.Min(3, arr.GetArrayLength());
                 }
                 catch { }
                 contentObj = new
                 {
-                    items = Enumerable.Range(0, count).Select(_ => new
+                    selected = Enumerable.Range(0, candCount).Select(i => new
                     {
+                        candidateIndex = i,
+                        explanation = "Áo trắng phối cùng quần đen và giày trắng gọn gàng.",
+                        styleBadges = new[] { "Tông trung tính" }
+                    }).ToArray()
+                };
+            }
+            else if (isSelectMultiday)
+            {
+                var dayIndices = new List<int> { 0 };
+                try
+                {
+                    using var doc = JsonDocument.Parse(userText);
+                    if (doc.RootElement.TryGetProperty("days", out var arr))
+                    {
+                        dayIndices = Enumerable.Range(0, arr.GetArrayLength())
+                            .Select(i => arr[i].GetProperty("dayIndex").GetInt32())
+                            .ToList();
+                    }
+                }
+                catch { }
+                contentObj = new
+                {
+                    days = dayIndices.Select(di => new
+                    {
+                        dayIndex = di,
+                        candidateIndex = 0,
                         explanation = "Áo trắng phối cùng quần đen và giày trắng gọn gàng.",
                         styleBadges = new[] { "Tông trung tính" }
                     }).ToArray()
@@ -787,6 +853,14 @@ internal static class Samples
                         dressCodeName = (string?)null,
                         softPreferences = Array.Empty<object>(),
                         styleQueryEn = "clean balanced everyday outfit",
+                        slotQueriesEn = new
+                        {
+                            top = "clean shirt",
+                            bottom = "tailored trousers",
+                            dress = "modest day dress",
+                            shoes = "clean sneakers",
+                            outerwear = "light blazer"
+                        },
                         genderPreference = "any"
                     }).ToArray()
                 };

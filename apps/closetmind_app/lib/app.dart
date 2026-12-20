@@ -147,6 +147,7 @@ class _ClosetMindAppState extends State<ClosetMindApp> {
       tryOnService: _tryOnService,
       imageLoader: _tryOnImageLoader,
       photoPicker: _photoPicker,
+      recognitionService: _recognitionService,
       gallerySaver: gallerySaver,
     );
     _fittingRoomViewModel = FittingRoomViewModel(

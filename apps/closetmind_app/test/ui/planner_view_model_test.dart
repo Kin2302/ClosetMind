@@ -618,4 +618,113 @@ void main() {
       );
     });
   });
+
+  group('Realtime sync & conflict protection', () {
+    test('cập nhật StyleMemory và WeeklyPlan tức thì khi đang xem bình thường', () async {
+      final s = await _setup();
+      await pumpEventQueue();
+
+      s.repo.pushStyleMemory(
+        const StyleMemory(stylePreset: 'old_money', cityId: 'dalat'),
+      );
+      final remotePlan = WeeklyPlan(
+        createdAt: DateTime(2026, 12, 16),
+        days: const [
+          WeeklyDayPlan(
+            date: '2026-12-16',
+            occasion: 'party',
+            look: OutfitLook(itemIds: [_shirt, _chinos], explanation: 'Từ Web'),
+          ),
+        ],
+      );
+      s.repo.pushPlan(remotePlan);
+      await pumpEventQueue();
+
+      expect(s.vm.memory.stylePreset, 'old_money');
+      expect(s.vm.memory.cityId, 'dalat');
+      expect(s.vm.plan?.days.single.occasion, 'party');
+      expect(s.vm.noticeMessage, isNull);
+    });
+
+    test('giữ bản nháp, hiện dòng nhắc nhẹ và tự hiện bản mới khi hủy nháp', () async {
+      final s = await _setup();
+      await pumpEventQueue();
+
+      s.vm.setDayCount(3);
+      await s.vm.generateWeek(now: DateTime(2026, 12, 16));
+      expect(s.vm.hasUnsavedDraft, isTrue);
+
+      final remotePlan = WeeklyPlan(
+        createdAt: DateTime(2026, 12, 16),
+        days: const [
+          WeeklyDayPlan(
+            date: '2026-12-16',
+            occasion: 'work',
+            look: OutfitLook(itemIds: [_shirt, _chinos], explanation: 'Từ Web'),
+          ),
+        ],
+      );
+      s.repo.pushPlan(remotePlan);
+      await pumpEventQueue();
+
+      expect(s.vm.hasUnsavedDraft, isTrue);
+      expect(s.vm.plan!.days.length, 3);
+      expect(
+        s.vm.noticeMessage,
+        'Lịch tuần vừa được cập nhật từ thiết bị khác.',
+      );
+
+      s.vm.discardDraftPlan();
+      expect(s.vm.hasUnsavedDraft, isFalse);
+      expect(s.vm.plan?.days.single.look.explanation, 'Từ Web');
+    });
+
+    test('bảo vệ chỉnh tay inline và áp dụng bản mới khi hủy chỉnh', () async {
+      final s = await _setup();
+      await pumpEventQueue();
+      s.vm.setDayCount(3);
+      await s.vm.generateWeek(now: DateTime(2026, 12, 16));
+      await s.vm.confirmDraftPlan();
+
+      s.vm.startEditingGarment(_tee);
+      s.vm.replaceGarmentInSelectedDay(_tee, _shirt);
+
+      final remotePlan = WeeklyPlan(
+        createdAt: DateTime(2026, 12, 16),
+        days: const [
+          WeeklyDayPlan(
+            date: '2026-12-16',
+            occasion: 'party',
+            look: OutfitLook(itemIds: [_shirt, _chinos], explanation: 'Từ Web'),
+          ),
+        ],
+      );
+      s.repo.pushPlan(remotePlan);
+      await pumpEventQueue();
+
+      expect(s.vm.isInlineEditing, isTrue);
+      expect(s.vm.plan!.days.length, 3);
+      expect(
+        s.vm.noticeMessage,
+        'Lịch tuần vừa được cập nhật từ thiết bị khác.',
+      );
+
+      s.vm.cancelInlineEdit();
+      expect(s.vm.isInlineEditing, isFalse);
+      expect(s.vm.plan?.days.single.occasion, 'party');
+    });
+
+    test('nối lại toàn bộ kênh lắng nghe nếu bindUser lại cùng uid sau detachRealtime', () async {
+      final s = await _setup();
+      await pumpEventQueue();
+
+      await s.vm.detachRealtime();
+      s.vm.bindUser('u1');
+      await pumpEventQueue();
+
+      s.repo.pushStyleMemory(const StyleMemory(stylePreset: 'streetwear'));
+      await pumpEventQueue();
+      expect(s.vm.memory.stylePreset, 'streetwear');
+    });
+  });
 }

@@ -13,6 +13,7 @@ class FittingRoomException implements Exception {
 }
 
 abstract class FittingRoomRepository {
+  Stream<List<FittingRoom>> watchHostedOpenRooms(String uid);
   Future<List<FittingRoom>> loadHostedOpenRooms(String uid);
 
   Future<FittingRoom> createRoom({
@@ -177,11 +178,9 @@ class FirestoreFittingRoomRepository implements FittingRoomRepository {
     return chosen.length > 60 ? chosen.substring(0, 60) : chosen;
   }
 
-  @override
-  Future<List<FittingRoom>> loadHostedOpenRooms(String uid) async {
-    final snap = await _rooms
-        .where('hostUid', isEqualTo: uid)
-        .get();
+  Future<List<FittingRoom>> _enrichHostedRooms(
+    QuerySnapshot<Map<String, dynamic>> snap,
+  ) {
     final list = snap.docs
         .map((doc) => FittingRoom.fromMap(doc.id, doc.data()))
         .where((room) => room.isOpen)
@@ -204,6 +203,16 @@ class FirestoreFittingRoomRepository implements FittingRoomRepository {
         }
       }),
     );
+  }
+
+  @override
+  Stream<List<FittingRoom>> watchHostedOpenRooms(String uid) =>
+      _rooms.where('hostUid', isEqualTo: uid).snapshots().asyncMap(_enrichHostedRooms);
+
+  @override
+  Future<List<FittingRoom>> loadHostedOpenRooms(String uid) async {
+    final snap = await _rooms.where('hostUid', isEqualTo: uid).get();
+    return _enrichHostedRooms(snap);
   }
 
   @override

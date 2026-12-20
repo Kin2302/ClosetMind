@@ -11,11 +11,112 @@ internal static class WeeklyOutfitGuardrails
 {
     private static readonly string[] RawEnglishLeaks =
     [
-        "smart_casual", "korean_soft", "old_money", "weatherweight", "weather_weight",
+        "smart_casual", "smart casual", "korean_soft", "old_money", "weatherweight", "weather_weight",
         "stylepreset", "style_preset", "polka_dot", "oversized", "relaxed", "regular", "slim",
-        "striped", "plaid", "floral", "graphic", "textured", "casual", "formal",
-        "outerwear", "accessory"
+        "solid", "striped", "plaid", "floral", "graphic", "textured", "casual", "formal",
+        "outerwear", "accessory", "date", "work", "study", "party"
     ];
+
+    private static readonly (string Pattern, string Replacement)[] EnglishPhraseReplacements =
+    [
+        (@"(?<!\p{L})smart[\s_]+casual(?!\p{L})", "lịch sự năng động"),
+        (@"(?<!\p{L})old[\s_]+money(?!\p{L})", "thanh lịch cổ điển"),
+        (@"(?<!\p{L})korean[\s_]+soft(?!\p{L})", "nhẹ nhàng Hàn Quốc"),
+        (@"(?<!\p{L})polka[\s_]+dot(?!\p{L})", "chấm bi"),
+        (@"(?<!\p{L})fit\s+oversized(?!\p{L})", "phom rộng"),
+        (@"(?<!\p{L})fit\s+relaxed(?!\p{L})", "phom thoải mái"),
+        (@"(?<!\p{L})fit\s+regular(?!\p{L})", "phom vừa vặn"),
+        (@"(?<!\p{L})fit\s+slim(?!\p{L})", "phom ôm gọn"),
+        (@"(?<!\p{L})tông\s+solid(?!\p{L})", "màu trơn"),
+        (@"(?<!\p{L})phong\s+cách\s+casual(?!\p{L})", "phong cách thường ngày"),
+        (@"(?<!\p{L})phong\s+cách\s+formal(?!\p{L})", "phong cách trang trọng"),
+        (@"(?<!\p{L})oversized(?!\p{L})", "phom rộng"),
+        (@"(?<!\p{L})relaxed(?!\p{L})", "thoải mái"),
+        (@"(?<!\p{L})regular(?!\p{L})", "vừa vặn"),
+        (@"(?<!\p{L})slim(?!\p{L})", "ôm gọn"),
+        (@"(?<!\p{L})solid(?!\p{L})", "trơn"),
+        (@"(?<!\p{L})striped(?!\p{L})", "kẻ sọc"),
+        (@"(?<!\p{L})plaid(?!\p{L})", "kẻ caro"),
+        (@"(?<!\p{L})floral(?!\p{L})", "họa tiết hoa"),
+        (@"(?<!\p{L})graphic(?!\p{L})", "in họa tiết"),
+        (@"(?<!\p{L})casual(?!\p{L})", "thường ngày"),
+        (@"(?<!\p{L})formal(?!\p{L})", "trang trọng"),
+        (@"(?<!\p{L})fit(?!\p{L})", "phom"),
+    ];
+
+    private static readonly Dictionary<string, string> UnderstoodChipTranslations = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["work"] = "Đi làm",
+        ["study"] = "Đi học",
+        ["casual"] = "Thường ngày",
+        ["date"] = "Hẹn hò",
+        ["party"] = "Dự tiệc",
+        ["sport"] = "Thể thao",
+        ["beach"] = "Đi biển",
+        ["cultural"] = "Trang nghiêm",
+        ["travel"] = "Du lịch",
+        ["smart_casual"] = "Lịch sự năng động",
+        ["smart casual"] = "Lịch sự năng động",
+        ["minimalist"] = "Tối giản",
+        ["streetwear"] = "Đường phố",
+        ["korean_soft"] = "Nhẹ nhàng Hàn Quốc",
+        ["old_money"] = "Thanh lịch cổ điển",
+    };
+
+    public static string[] SanitizeUnderstoodChips(IEnumerable<string> chips)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(6);
+        foreach (var raw in chips)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+            var trimmed = raw.Trim();
+            var translated = UnderstoodChipTranslations.TryGetValue(trimmed, out var mapped)
+                ? mapped
+                : ReplaceEnglishTokens(trimmed);
+            translated = Regex.Replace(translated, @"\s{2,}", " ").Trim();
+            if (translated.Length == 0 || !seen.Add(translated))
+                continue;
+            result.Add(translated);
+            if (result.Count >= 6)
+                break;
+        }
+        return result.ToArray();
+    }
+
+    public static string SanitizeExplanation(
+        string? rawExplanation,
+        OutfitItem[] selected,
+        string occasion,
+        PlaybookPromptGuidance guidance,
+        DailyWeatherSummary? weather)
+    {
+        if (string.IsNullOrWhiteSpace(rawExplanation) || rawExplanation.Trim().Length > 1000)
+            return BuildGroundedExplanation(selected, occasion, guidance, weather);
+
+        var cleaned = ReplaceEnglishTokens(rawExplanation.Trim().Normalize(NormalizationForm.FormC));
+        cleaned = Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
+
+        if (string.IsNullOrWhiteSpace(cleaned) ||
+            RawEnglishLeaks.Any(leak => Regex.IsMatch(
+                cleaned.ToLowerInvariant(),
+                $@"(?<!\p{{L}}){Regex.Escape(leak)}(?!\p{{L}})",
+                RegexOptions.CultureInvariant)))
+        {
+            return BuildGroundedExplanation(selected, occasion, guidance, weather);
+        }
+
+        return cleaned;
+    }
+
+    private static string ReplaceEnglishTokens(string input)
+    {
+        var text = input;
+        foreach (var (pattern, replacement) in EnglishPhraseReplacements)
+            text = Regex.Replace(text, pattern, replacement, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return text;
+    }
 
     public static string BuildGroundedExplanation(
         OutfitItem[] selected,

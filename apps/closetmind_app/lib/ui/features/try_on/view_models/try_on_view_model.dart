@@ -3,12 +3,29 @@ import 'package:flutter/foundation.dart';
 import '../../../../data/services/closet_api_client.dart';
 import '../../../../data/services/gallery_saver_service.dart';
 import '../../../../data/services/garment_photo_picker.dart';
+import '../../../../data/services/garment_recognition_service.dart';
 import '../../../../data/services/try_on_service.dart';
 import '../../../../domain/models/garment_item.dart';
+import '../../../../domain/models/garment_recognition_result.dart';
 
 enum TryOnPersonMode { standardModel, personalPhoto }
 
 enum TryOnProgressStage { idle, preparingImages, processingGpu, completed }
+
+@immutable
+class QuickSnapGarment {
+  const QuickSnapGarment({
+    required this.photo,
+    required this.category,
+    required this.garmentPhotoType,
+    required this.label,
+  });
+
+  final PickedPhoto photo;
+  final String category;
+  final String garmentPhotoType;
+  final String label;
+}
 
 @immutable
 class TryOnSessionEntry {
@@ -40,12 +57,14 @@ class TryOnViewModel extends ChangeNotifier {
     required this._tryOnService,
     required this._imageLoader,
     required this._photoPicker,
+    this._recognitionService,
     GallerySaverService? gallerySaver,
   }) : _gallerySaver = gallerySaver ?? MethodChannelGallerySaverService();
 
   final TryOnService _tryOnService;
   final TryOnImageLoader _imageLoader;
   final GarmentPhotoPicker _photoPicker;
+  final GarmentRecognitionService? _recognitionService;
   final GallerySaverService _gallerySaver;
 
   static const int maxOutfitItems = 4;
@@ -54,6 +73,7 @@ class TryOnViewModel extends ChangeNotifier {
   String? _uid;
   List<GarmentItem> _allItems = const [];
   List<String> _selectedGarmentIds = const [];
+  QuickSnapGarment? _quickSnapGarment;
 
   TryOnPersonMode _mode = TryOnPersonMode.standardModel;
   TryOnModelPreset _selectedModel = kStandardTryOnModels.first;
@@ -92,6 +112,9 @@ class TryOnViewModel extends ChangeNotifier {
     return selected.isNotEmpty ? selected.first : null;
   }
 
+  QuickSnapGarment? get quickSnapGarment => _quickSnapGarment;
+  bool get hasQuickSnapGarment => _quickSnapGarment != null;
+
   String get selectedCountLabel =>
       '${selectedGarments.length}/$maxOutfitItems món';
 
@@ -122,7 +145,9 @@ class TryOnViewModel extends ChangeNotifier {
   }
 
   bool get canRunTryOn {
-    if (isRunning || selectedGarments.isEmpty) return false;
+    if (isRunning || (selectedGarments.isEmpty && _quickSnapGarment == null)) {
+      return false;
+    }
     if (_mode == TryOnPersonMode.standardModel) return true;
     return _personalPhoto != null && _personalPhotoConsented;
   }
@@ -135,7 +160,9 @@ class TryOnViewModel extends ChangeNotifier {
   /// True when the primary "Mặc thử AI" button should be interactive
   /// (either ready to run immediately or ready to open the consent sheet).
   bool get canTriggerTryOn =>
-      !isRunning && selectedGarments.isEmpty == false && hasValidPerson;
+      !isRunning &&
+      (selectedGarments.isNotEmpty || _quickSnapGarment != null) &&
+      hasValidPerson;
 
   void bindUser(String? uid) {
     if (_uid == uid) return;
@@ -144,6 +171,7 @@ class TryOnViewModel extends ChangeNotifier {
     _personalPhoto = null;
     _personalPhotoConsented = false;
     _selectedGarmentIds = const [];
+    _quickSnapGarment = null;
     _clearResultInternal();
     _sessionHistory.clear();
     _activeHistoryId = null;
@@ -165,7 +193,9 @@ class TryOnViewModel extends ChangeNotifier {
       _requestSeq++;
       _clearResultInternal();
     }
-    if (_selectedGarmentIds.isEmpty && supported.isNotEmpty) {
+    if (_selectedGarmentIds.isEmpty &&
+        _quickSnapGarment == null &&
+        supported.isNotEmpty) {
       final defaultItem = supported.firstWhere(
         TryOnService.isGarmentSupported,
         orElse: () => supported.first,
@@ -206,6 +236,7 @@ class TryOnViewModel extends ChangeNotifier {
       maxItems: maxOutfitItems,
     );
     _requestSeq++;
+    _quickSnapGarment = null;
     _selectedGarmentIds = nextItems.map((e) => e.id).toList(growable: false);
     _errorMessage = null;
     _clearResultInternal();
@@ -233,6 +264,7 @@ class TryOnViewModel extends ChangeNotifier {
     }
     if (selected.isEmpty) return false;
     _requestSeq++;
+    _quickSnapGarment = null;
     _selectedGarmentIds = selected.map((e) => e.id).toList(growable: false);
     _errorMessage = null;
     _clearResultInternal();
@@ -241,9 +273,10 @@ class TryOnViewModel extends ChangeNotifier {
   }
 
   void clearSelection() {
-    if (_selectedGarmentIds.isEmpty) return;
+    if (_selectedGarmentIds.isEmpty && _quickSnapGarment == null) return;
     _requestSeq++;
     _selectedGarmentIds = const [];
+    _quickSnapGarment = null;
     _errorMessage = null;
     _clearResultInternal();
     notifyListeners();
@@ -252,6 +285,7 @@ class TryOnViewModel extends ChangeNotifier {
   /// Seeds a scoped Try-On session with garments from a Shared Fitting Room frame.
   void seedRoomOutfit(List<GarmentItem> items) {
     _requestSeq++;
+    _quickSnapGarment = null;
     _allItems = List<GarmentItem>.unmodifiable(items);
     var selected = <GarmentItem>[];
     for (final item in supportedGarments) {
@@ -339,9 +373,85 @@ class TryOnViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  static String mapRecognizedCategoryToQuickSnap(String rawCategory) {
+    switch (rawCategory.trim().toLowerCase()) {
+      case 'pants':
+      case 'skirt':
+        return 'pants';
+      case 'dress':
+        return 'dress';
+      default:
+        return 'top';
+    }
+  }
+
+  Future<PickedPhoto?> pickQuickSnapPhoto(PhotoSource source) async {
+    _errorMessage = null;
+    try {
+      final picked = await _photoPicker.pick(source);
+      if (picked == null) return null;
+      if (picked.bytes.length > TryOnService.maxImageBytes) {
+        _errorMessage = 'Ảnh món đồ vượt giới hạn 8 MB. Hãy chọn ảnh nhẹ hơn.';
+        notifyListeners();
+        return null;
+      }
+      final detected = TryOnService.detectImageMediaType(picked.bytes);
+      if (detected == null) {
+        _errorMessage = 'Ảnh cần là JPEG, PNG hoặc WebP.';
+        notifyListeners();
+        return null;
+      }
+      return PickedPhoto(
+        path: picked.path,
+        bytes: picked.bytes,
+        filename: picked.filename,
+        contentType: detected,
+      );
+    } catch (_) {
+      _errorMessage = 'Không thể mở ảnh từ thiết bị. Vui lòng thử lại.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<GarmentRecognitionResult?> recognizeQuickSnapPhoto(
+    PickedPhoto photo,
+  ) async {
+    final service = _recognitionService;
+    if (service == null) return null;
+    try {
+      return await service.recognize(
+        bytes: photo.bytes,
+        filename: photo.filename,
+        contentType: photo.contentType,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void setQuickSnapGarment(QuickSnapGarment snap) {
+    _requestSeq++;
+    _quickSnapGarment = snap;
+    _selectedGarmentIds = const [];
+    _errorMessage = null;
+    _clearResultInternal();
+    notifyListeners();
+  }
+
+  void clearQuickSnapGarment() {
+    if (_quickSnapGarment == null) return;
+    _requestSeq++;
+    _quickSnapGarment = null;
+    _errorMessage = null;
+    _clearResultInternal();
+    notifyListeners();
+  }
+
   Future<void> runTryOn() async {
+    final quickSnap = _quickSnapGarment;
     final garments = selectedGarments;
-    if (garments.isEmpty) {
+    if (quickSnap == null && garments.isEmpty) {
       _errorMessage = 'Hãy chọn ít nhất 1 món đồ để mặc thử.';
       notifyListeners();
       return;
@@ -364,14 +474,19 @@ class TryOnViewModel extends ChangeNotifier {
     if (isRunning) return;
 
     final seq = ++_requestSeq;
-    final cacheKey = _buildCacheKey(garments);
+    final cacheKey = quickSnap != null
+        ? _buildQuickSnapCacheKey(quickSnap)
+        : _buildCacheKey(garments);
+    final historyNames = quickSnap != null
+        ? [quickSnap.label]
+        : garments.map((e) => e.name).toList(growable: false);
     final cached = _sessionCache[cacheKey];
     if (cached != null) {
       final entry = _recordHistoryEntry(
         cacheKey: cacheKey,
         beforeBytes: cached.before,
         result: cached.result,
-        garments: garments,
+        garmentNames: historyNames,
       );
       _beforeBytes = entry.beforeBytes;
       _resultBytes = entry.resultBytes;
@@ -396,42 +511,62 @@ class TryOnViewModel extends ChangeNotifier {
       final personLoaded = await _loadPersonBytes();
       if (seq != _requestSeq) return;
 
-      final loadedGarments = <LoadedImageBytes>[];
-      for (final g in garments) {
-        loadedGarments.add(await _imageLoader.loadGarment(g));
-        if (seq != _requestSeq) return;
-      }
-
-      _beforeBytes = personLoaded.bytes;
-      _stage = TryOnProgressStage.processingGpu;
-      notifyListeners();
-
-      final single = garments.length == 1 ? garments.first : null;
-      final singleBasicCat = single != null && single.category != 'outerwear'
-          ? TryOnService.mapGarmentCategory(single.category)
-          : null;
-
       final TryOnRunResult result;
-      if (singleBasicCat != null) {
+      if (quickSnap != null) {
+        _beforeBytes = personLoaded.bytes;
+        _stage = TryOnProgressStage.processingGpu;
+        notifyListeners();
+
+        final snapGarment = LoadedImageBytes(
+          bytes: quickSnap.photo.bytes,
+          filename: quickSnap.photo.filename,
+          contentType: quickSnap.photo.contentType,
+        );
+        final mappedCat =
+            TryOnService.mapGarmentCategory(quickSnap.category) ?? 'tops';
         result = await _tryOnService.tryOn(
           personImage: personLoaded,
-          garmentImage: loadedGarments.first,
-          category: singleBasicCat,
-          garmentPhotoType: 'flat-lay',
+          garmentImage: snapGarment,
+          category: mappedCat,
+          garmentPhotoType: quickSnap.garmentPhotoType,
         );
       } else {
-        final outfitItems = [
-          for (var i = 0; i < garments.length; i++)
-            OutfitTryOnItem(
-              image: loadedGarments[i],
-              category: TryOnService.mapOutfitCategory(garments[i].category)!,
-              garmentPhotoType: 'flat-lay',
-            ),
-        ];
-        result = await _tryOnService.tryOnOutfit(
-          personImage: personLoaded,
-          items: outfitItems,
-        );
+        final loadedGarments = <LoadedImageBytes>[];
+        for (final g in garments) {
+          loadedGarments.add(await _imageLoader.loadGarment(g));
+          if (seq != _requestSeq) return;
+        }
+
+        _beforeBytes = personLoaded.bytes;
+        _stage = TryOnProgressStage.processingGpu;
+        notifyListeners();
+
+        final single = garments.length == 1 ? garments.first : null;
+        final singleBasicCat = single != null && single.category != 'outerwear'
+            ? TryOnService.mapGarmentCategory(single.category)
+            : null;
+
+        if (singleBasicCat != null) {
+          result = await _tryOnService.tryOn(
+            personImage: personLoaded,
+            garmentImage: loadedGarments.first,
+            category: singleBasicCat,
+            garmentPhotoType: 'flat-lay',
+          );
+        } else {
+          final outfitItems = [
+            for (var i = 0; i < garments.length; i++)
+              OutfitTryOnItem(
+                image: loadedGarments[i],
+                category: TryOnService.mapOutfitCategory(garments[i].category)!,
+                garmentPhotoType: 'flat-lay',
+              ),
+          ];
+          result = await _tryOnService.tryOnOutfit(
+            personImage: personLoaded,
+            items: outfitItems,
+          );
+        }
       }
       if (seq != _requestSeq) return;
 
@@ -440,7 +575,7 @@ class TryOnViewModel extends ChangeNotifier {
         cacheKey: cacheKey,
         beforeBytes: personLoaded.bytes,
         result: result,
-        garments: garments,
+        garmentNames: historyNames,
       );
       _beforeBytes = entry.beforeBytes;
       _resultBytes = entry.resultBytes;
@@ -482,6 +617,13 @@ class TryOnViewModel extends ChangeNotifier {
         : 'personal:${_personalPhoto?.path}:${_personalPhoto?.bytes.length}';
     final ids = garments.map((e) => '${e.id}:${e.category}').toList()..sort();
     return '$personKey|${ids.join(",")}|flat-lay';
+  }
+
+  String _buildQuickSnapCacheKey(QuickSnapGarment snap) {
+    final personKey = _mode == TryOnPersonMode.standardModel
+        ? 'model:${_selectedModel.id}'
+        : 'personal:${_personalPhoto?.path}:${_personalPhoto?.bytes.length}';
+    return '$personKey|snap:${snap.photo.path}:${snap.photo.bytes.length}:${snap.category}:${snap.garmentPhotoType}';
   }
 
   void selectHistoryEntry(String id) {
@@ -538,7 +680,7 @@ class TryOnViewModel extends ChangeNotifier {
     required String cacheKey,
     required Uint8List beforeBytes,
     required TryOnRunResult result,
-    required List<GarmentItem> garments,
+    required List<String> garmentNames,
   }) {
     _sessionHistory.removeWhere((e) => e.cacheKey == cacheKey);
     final entry = TryOnSessionEntry(
@@ -548,7 +690,7 @@ class TryOnViewModel extends ChangeNotifier {
       resultBytes: result.imageBytes,
       contentType: result.contentType,
       fromCache: result.fromCache,
-      garmentNames: garments.map((e) => e.name).toList(growable: false),
+      garmentNames: garmentNames,
       partialNotice: result.partialNotice,
       createdAt: DateTime.now(),
     );

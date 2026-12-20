@@ -39,6 +39,7 @@ FitCode = Literal["slim", "regular", "relaxed", "oversized"]
 FormalityType = Literal["casual", "smart_casual", "formal"]
 WeightType = Literal["light", "medium", "heavy"]
 GenderPreferenceType = Literal["any", "men", "women"]
+OccasionCode = Literal["study", "work", "casual", "date", "formal_event", "active", "cultural"]
 
 # 22 canonical lifeTags across 5 practical dimensions (shared by vision recognition, LLM rule parser, and engine).
 LIFE_TAGS: tuple[str, ...] = (
@@ -96,8 +97,8 @@ LifeTag = Literal[
     "unisex",
 ]
 
-RuleFieldType = Literal["category", "colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags"]
-SoftFieldType = Literal["colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags"]
+RuleFieldType = Literal["category", "colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags", "keyword"]
+SoftFieldType = Literal["colors", "pattern", "fit", "formality", "weatherWeight", "lifeTags", "keyword"]
 
 VALID_RULE_VALUES: dict[str, frozenset[str]] = {
     "category": frozenset(CORE_CATEGORIES),
@@ -136,19 +137,22 @@ class EmbedGarmentResponse(BaseModel):
 
 
 class OutfitRuleInput(BaseModel):
-    """Generalized require/exclude rule over stored attributes or 22 lifeTags."""
+    """Generalized require/exclude rule over stored attributes, 22 lifeTags, or free keywords."""
 
     mode: Literal["require", "exclude"]
     category: RuleCategoryType = "all"
     field: RuleFieldType
-    value: str = Field(min_length=1, max_length=40)
+    value: str = Field(min_length=1, max_length=60)
 
     @model_validator(mode="after")
     def _validate_value_in_vocabulary(self) -> OutfitRuleInput:
         normalized = self.value.strip().lower()
-        allowed = VALID_RULE_VALUES[self.field]
-        if normalized not in allowed:
-            raise ValueError(f"Giá trị '{self.value}' không hợp lệ cho trường '{self.field}'.")
+        if not normalized:
+            raise ValueError("Giá trị luật không được để trống.")
+        if self.field != "keyword":
+            allowed = VALID_RULE_VALUES[self.field]
+            if normalized not in allowed:
+                raise ValueError(f"Giá trị '{self.value}' không hợp lệ cho trường '{self.field}'.")
         self.value = normalized
         return self
 
@@ -158,15 +162,18 @@ class SoftPreferenceInput(BaseModel):
 
     direction: Literal["prefer", "avoid"]
     field: SoftFieldType
-    value: str = Field(min_length=1, max_length=40)
+    value: str = Field(min_length=1, max_length=60)
     weight: float = Field(default=0.06, ge=0.01, le=0.15)
 
     @model_validator(mode="after")
     def _validate_value_in_vocabulary(self) -> SoftPreferenceInput:
         normalized = self.value.strip().lower()
-        allowed = VALID_RULE_VALUES[self.field]
-        if normalized not in allowed:
-            raise ValueError(f"Giá trị '{self.value}' không hợp lệ cho trường '{self.field}'.")
+        if not normalized:
+            raise ValueError("Giá trị ưu tiên không được để trống.")
+        if self.field != "keyword":
+            allowed = VALID_RULE_VALUES[self.field]
+            if normalized not in allowed:
+                raise ValueError(f"Giá trị '{self.value}' không hợp lệ cho trường '{self.field}'.")
         self.value = normalized
         return self
 
@@ -199,6 +206,8 @@ class DayPlanInput(BaseModel):
     styleQueryEn: str = Field(default="clean balanced everyday outfit", min_length=1, max_length=400)
     pinnedItemIds: list[str] = Field(default_factory=list, max_length=2)
     genderPreference: GenderPreferenceType = "any"
+    stylePreset: str | None = Field(default=None, max_length=40)
+    slotQueriesEn: dict[str, str] = Field(default_factory=dict)
 
 
 class PlanningGoalInput(BaseModel):
@@ -211,6 +220,7 @@ class PlanningGoalInput(BaseModel):
     swapDayIndex: int | None = None
     lockedDays: dict[int, list[str]] = Field(default_factory=dict)
     preferredPackedItemIds: list[str] = Field(default_factory=list, max_length=30)
+    candidatePoolSize: int = Field(default=12, ge=3, le=20)
 
 
 class WardrobeItemInput(BaseModel):
@@ -225,6 +235,7 @@ class WardrobeItemInput(BaseModel):
     formality: FormalityType = "casual"
     weatherWeight: WeightType = "medium"
     lifeTags: list[LifeTag] = Field(default_factory=list, max_length=22)
+    occasions: list[OccasionCode] = Field(default_factory=list, max_length=7)
     lastWornDays: int = Field(default=7, ge=0)
     styleMemoryScore: float = Field(default=0.0, ge=-1.0, le=1.0)
     embeddingInt8Base64: str | None = None
@@ -241,10 +252,11 @@ class RecommendRequest(BaseModel):
 
 
 class ScoreBreakdown(BaseModel):
-    """Transparent 4-component score for every outfit."""
+    """Transparent 5-pillar score for every outfit."""
 
     cp: float
     siglip: float
+    rules: float = 0.0
     weather: float
     memory: float
     penalty: float = 0.0
@@ -267,6 +279,7 @@ class WeeklyDayResult(BaseModel):
     occasion: str
     weather: WeatherInput
     outfit: OutfitCandidateResult | None = None
+    candidates: list[OutfitCandidateResult] = Field(default_factory=list)
 
 
 class TravelPlanResult(BaseModel):

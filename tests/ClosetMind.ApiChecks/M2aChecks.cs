@@ -30,6 +30,7 @@ internal static class M2aChecks
 
             var request = JsonSerializer.SerializeToNode(Samples.Outfit())!;
             request["stylePreset"] = "old_money";
+            request["preferences"] = "gọn gàng";
             using var client = app.CreateClient();
             using var response = await client.PostAsJsonAsync("/api/outfit-suggestions", request);
             Expect(response.StatusCode == HttpStatusCode.OK, $"Expected 200, got {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
@@ -65,7 +66,9 @@ internal static class M2aChecks
             };
 
             using var client = app.CreateClient();
-            using var okResponse = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            var okReq = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            okReq["preferences"] = "gọn gàng";
+            using var okResponse = await client.PostAsJsonAsync("/api/outfit-suggestions", okReq);
             Expect(okResponse.StatusCode == HttpStatusCode.OK && capturedStylePreset == "auto", "Omitted stylePreset did not default to auto");
             var callsAfterOk = calls;
 
@@ -185,14 +188,15 @@ internal static class M2aChecks
                 if (message.RequestUri!.Host == "api.groq.com")
                 {
                     var raw = await message.Content!.ReadAsStringAsync(ct);
-                    if (raw.Contains("fashion_outfit_explanations", StringComparison.Ordinal))
+                    if (raw.Contains("fashion_select_single", StringComparison.Ordinal))
                     {
                         return Samples.GroqContent(new
                         {
-                            items = new[]
+                            selected = new[]
                             {
                                 new
                                 {
+                                    candidateIndex = 0,
                                     explanation = "Áo trắng phối quần đen và giày trắng gọn gàng.",
                                     styleBadges = new[] { " Tông trung tính ", "tông trung tính", "smart_casual", "Trơn tối giản" }
                                 }

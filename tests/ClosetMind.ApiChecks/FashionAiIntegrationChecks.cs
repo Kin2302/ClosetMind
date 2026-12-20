@@ -251,7 +251,9 @@ internal static class FashionAiIntegrationChecks
             };
 
             using var client = app.CreateClient();
-            using var exResp = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            var exReq = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            exReq["preferences"] = "gọn gàng";
+            using var exResp = await client.PostAsJsonAsync("/api/outfit-suggestions", exReq);
             Expect(exResp.StatusCode == HttpStatusCode.OK, $"Expected 200 exhausted, got {exResp.StatusCode}");
             var exBody = await exResp.Content.ReadFromJsonAsync<JsonElement>();
             Expect(exBody.GetProperty("status").GetString() == "exhausted", "Expected exhausted status");
@@ -260,7 +262,9 @@ internal static class FashionAiIntegrationChecks
             using var rateApp = new ApiFactory { GeminiKey = "" };
             rateApp.Reply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("rate limit") });
             using var rateClient = rateApp.CreateClient();
-            using var rateResp = await rateClient.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            var rateReq = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            rateReq["preferences"] = "tránh màu đỏ";
+            using var rateResp = await rateClient.PostAsJsonAsync("/api/outfit-suggestions", rateReq);
             Expect(rateResp.StatusCode == HttpStatusCode.TooManyRequests, $"Expected 429 propagation, got {rateResp.StatusCode}");
         }));
 
@@ -291,6 +295,178 @@ internal static class FashionAiIntegrationChecks
                 .FirstOrDefault(p => p.GetProperty("group").GetString() == "fashionAi" && p.GetProperty("name").GetString() == "fashion-core");
             Expect(fashionProvider.ValueKind == JsonValueKind.Object, "Missing fashionAi:fashion-core in admin overview");
             Expect(fashionProvider.GetProperty("successCount").GetInt64() >= 1, "Expected fashion-core successCount >= 1");
+        }));
+
+        tests.Add(("fashion-ai vietnam-timezone & vietnamese-sanitization: resolves VN local date at 23:00 UTC and cleans English leaks", async () =>
+        {
+            var utcLateNight = new DateTimeOffset(2026, 12, 15, 23, 0, 0, TimeSpan.Zero); // 06:00 on 2026-12-16 in VN (UTC+7)
+            var vnDate = new DateOnly(2026, 12, 16);
+            var forecastMap = new Dictionary<DateOnly, ClosetMind.Application.Models.DailyWeatherSummary>
+            {
+                [vnDate] = new(vnDate, 25, 31, 10, "clear", "Nắng nhẹ", UvIndexMax: 8.0)
+            };
+            var picked = ClosetMind.Application.Services.OutfitSuggestionService.ResolveTodayWeather(forecastMap, utcLateNight);
+            Expect(picked is not null && picked.Date == vnDate, "Expected VN local date weather match at 23:00 UTC");
+
+            using var app = new ApiFactory();
+            app.Reply = async (req, ct) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return Samples.FashionAiRecommendJson(mode: "single_top3", singleOutfits: [["d1"]]);
+                if (req.RequestUri.Host == "api.groq.com")
+                {
+                    var payload = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                    var schemaName = payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("name").GetString();
+                    if (schemaName == "fashion_intent_parse")
+                    {
+                        return Samples.GroqContent(new
+                        {
+                            understood = new[] { "study", "smart_casual", "Tối giản" },
+                            days = new[]
+                            {
+                                new
+                                {
+                                    hardRules = Array.Empty<object>(),
+                                    dressCodeColors = Array.Empty<string>(),
+                                    dressCodeName = (string?)null,
+                                    softPreferences = Array.Empty<object>(),
+                                    styleQueryEn = "neat university presentation outfit",
+                                    slotQueriesEn = new
+                                    {
+                                        top = "neat shirt",
+                                        bottom = "tailored trousers",
+                                        dress = "modest day dress",
+                                        shoes = "clean loafers",
+                                        outerwear = "light blazer"
+                                    },
+                                    genderPreference = "women"
+                                }
+                            }
+                        });
+                    }
+                    return Samples.GroqContent(new
+                    {
+                        selected = new[]
+                        {
+                            new
+                            {
+                                candidateIndex = 0,
+                                explanation = "Áo sơ mi trắng, fit slim, tông solid, phong cách smart casual rất hợp đi học.",
+                                styleBadges = new[] { "Tối giản", "smart casual" }
+                            }
+                        }
+                    });
+                }
+                return await Samples.DefaultPipelineReply(req, ct);
+            };
+            using var client = app.CreateClient();
+            using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", new
+            {
+                occasion = "study",
+                preferences = "thuyết trình tối giản",
+                items = new[]
+                {
+                    new
+                    {
+                        itemId = "d1",
+                        name = "Áo sơ mi trắng",
+                        category = "dress",
+                        colors = new[] { "white" },
+                        lifeTags = new[] { "womenswear", "midi_maxi" }
+                    }
+                },
+                excludedOutfits = Array.Empty<string[]>()
+            });
+            Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200, got {resp.StatusCode}: {await resp.Content.ReadAsStringAsync()}");
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            var understood = json.GetProperty("understood").EnumerateArray().Select(x => x.GetString()!).ToArray();
+            Expect(understood.Contains("Đi học") && understood.Contains("Lịch sự năng động"), $"Unexpected understood chips: {string.Join(", ", understood)}");
+            var explanation = json.GetProperty("outfits")[0].GetProperty("explanation").GetString()!;
+            Expect(!explanation.Contains("slim", StringComparison.OrdinalIgnoreCase) && !explanation.Contains("solid", StringComparison.OrdinalIgnoreCase) && !explanation.Contains("smart casual", StringComparison.OrdinalIgnoreCase),
+                $"English leak remained in explanation: {explanation}");
+        }));
+
+        tests.Add(("groq 429 rotates to qwen/qwen3.8-27b without hitting Gemini", async () =>
+        {
+            using var app = new ApiFactory();
+            var groqModels = new List<string>();
+            var geminiCalls = 0;
+            app.Reply = async (req, ct) =>
+            {
+                if (req.RequestUri!.Host == "api.groq.com")
+                {
+                    var raw = await req.Content!.ReadAsStringAsync(ct);
+                    var model = JsonDocument.Parse(raw).RootElement.GetProperty("model").GetString()!;
+                    groqModels.Add(model);
+                    if (model == "openai/gpt-oss-120b")
+                        return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("GROQ_429") };
+                    return await Samples.DefaultPipelineReply(
+                        new HttpRequestMessage(HttpMethod.Post, req.RequestUri)
+                        {
+                            Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json")
+                        },
+                        ct);
+                }
+                if (req.RequestUri.Host == "generativelanguage.googleapis.com")
+                    geminiCalls++;
+                return await Samples.DefaultPipelineReply(req, ct);
+            };
+            using var client = app.CreateClient();
+            var reqNode = JsonSerializer.SerializeToNode(Samples.Outfit())!;
+            reqNode["preferences"] = "dùng áo trắng";
+            using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", reqNode);
+            Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200 after Qwen rotation, got {resp.StatusCode}");
+            Expect(groqModels.Contains("openai/gpt-oss-120b") && groqModels.Contains("qwen/qwen3.8-27b"),
+                $"Expected rotation to qwen/qwen3.8-27b, saw: {string.Join(", ", groqModels)}");
+            Expect(geminiCalls == 0, $"Should not hit Gemini when Qwen succeeded (geminiCalls={geminiCalls}, groqModels=[{string.Join(",", groqModels)}])");
+        }));
+
+        tests.Add(("selection stage falls back gracefully to Python top picks when all LLMs fail transiently", async () =>
+        {
+            using var app = new ApiFactory();
+            app.Reply = async (req, ct) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/ai/recommend")
+                    return Samples.FashionAiRecommendJson("single_top3", singleOutfits: [["a1", "q1", "g1"]]);
+                if (req.RequestUri.Host is "api.groq.com" or "generativelanguage.googleapis.com")
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("BUSY") };
+                return await Samples.DefaultPipelineReply(req, ct);
+            };
+            using var client = app.CreateClient();
+            // Empty preferences uses fast shortcut for Groq #1, so only Groq #2 (selection) runs and falls back gracefully
+            using var resp = await client.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
+            Expect(resp.StatusCode == HttpStatusCode.OK, $"Expected 200 graceful fallback, got {resp.StatusCode}");
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            Expect(json.GetProperty("outfits").GetArrayLength() == 1, "Expected 1 fallback outfit");
+            Expect(!string.IsNullOrWhiteSpace(json.GetProperty("outfits")[0].GetProperty("explanation").GetString()), "Missing grounded explanation");
+            Expect((json.GetProperty("notice").GetString() ?? "").Contains("tạm hiển thị", StringComparison.OrdinalIgnoreCase), "Missing fallback notice");
+        }));
+
+        tests.Add(("recognition rejects invalid occasion code with 502", async () =>
+        {
+            using var badApp = new ApiFactory { RecognitionProviderOrder = ["groq"] };
+            badApp.Reply = (_, _) => Task.FromResult(Samples.GroqContent(new
+            {
+                imageStatus = "single",
+                name = "Áo sơ mi trắng",
+                category = "top",
+                subcategory = "Áo sơ mi",
+                colors = new[] { "white" },
+                pattern = "solid",
+                fit = "relaxed",
+                details = new[] { "cổ đức" },
+                styleTags = new[] { "tối giản" },
+                formality = "smart_casual",
+                weatherWeight = "light",
+                enLabel = "women white relaxed button-up shirt smart casual",
+                lifeTags = new[] { "womenswear", "breathable_hot" },
+                occasions = new[] { "invalid_occasion_code" }
+            }));
+            using var client = badApp.CreateClient();
+            using var form = new MultipartFormDataContent();
+            form.Add(new ByteArrayContent(Samples.Png), "image", "shirt.png");
+            using var resp = await client.PostAsync("/api/garment-recognition", form);
+            Expect(resp.StatusCode == HttpStatusCode.BadGateway, $"Expected 502 for invalid occasion, got {resp.StatusCode}");
         }));
     }
 

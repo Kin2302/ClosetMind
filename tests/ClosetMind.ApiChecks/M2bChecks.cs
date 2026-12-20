@@ -304,7 +304,7 @@ internal static class M2bChecks
                 if (req.RequestUri.Host == "api.groq.com")
                 {
                     var raw = await req.Content!.ReadAsStringAsync(ct);
-                    if (raw.Contains("fashion_outfit_explanations", StringComparison.Ordinal))
+                    if (raw.Contains("fashion_select_multiday", StringComparison.Ordinal))
                         explanationCalls++;
                     return await Samples.DefaultPipelineReply(
                         new HttpRequestMessage(HttpMethod.Post, req.RequestUri) { Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json") },

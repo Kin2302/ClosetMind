@@ -1,0 +1,32 @@
+name: closetmind-local
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: closetmind-api
+    ports:
+      - "8081:8080"
+    env_file:
+      - .env.docker
+    environment:
+      Cors__AllowedOrigins__0: "http://localhost:5173"
+      Cors__AllowedOrigins__1: "http://127.0.0.1:5173"
+      Cors__AllowedOrigins__2: "https://closetmind-9980c.web.app"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./apps/closetmind_web
+      dockerfile: Dockerfile
+    container_name: closetmind-web
+    ports:
+      - "5173:5173"
+    env_file:
+      - ./apps/closetmind_web/.env.local
+    environment:
+      VITE_API_BASE_URL: "http://localhost:8081"
+    depends_on:
+      - api
+    restart: unless-stopped

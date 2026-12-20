@@ -1,0 +1,172 @@
+{
+  "weights": {
+    "cp": 0.35,
+    "siglip": 0.25,
+    "rules": 0.20,
+    "weather": 0.12,
+    "memory": 0.08
+  },
+  "occasions": {
+    "study": {
+      "preferredFormality": ["casual", "smart_casual"],
+      "preferLifeTags": ["walkable_comfort", "modest_covered", "easy_layering"],
+      "avoidLifeTags": ["high_heels", "dressy_statement", "open_toe_beach"],
+      "softExcludeLifeTags": ["open_toe_beach"],
+      "defaultSlotQueriesEn": {
+        "top": "neat casual shirt polo knitwear or clean t-shirt for university class",
+        "bottom": "comfortable clean jeans chinos trousers or midi skirt for school",
+        "dress": "simple modest casual day dress for university campus",
+        "shoes": "clean comfortable sneakers or flat loafers for campus walking",
+        "outerwear": "light casual cardigan overshirt or bomber jacket for class"
+      }
+    },
+    "work": {
+      "preferredFormality": ["smart_casual", "formal"],
+      "preferLifeTags": ["structured_tailored", "modest_covered", "closed_toe_formal"],
+      "avoidLifeTags": ["lounge_street_hoodie", "mini_short", "cropped_or_open", "active_sportswear", "open_toe_beach"],
+      "softExcludeLifeTags": ["active_sportswear", "open_toe_beach"],
+      "defaultSlotQueriesEn": {
+        "top": "tailored button-up shirt blouse or smart knit polo for office work",
+        "bottom": "tailored trousers slacks chinos or modest midi office skirt",
+        "dress": "tailored modest knee-length or midi work dress",
+        "shoes": "clean loafers oxfords block heels or minimalist leather shoes for office",
+        "outerwear": "structured blazer trench coat or neat cardigan for office"
+      }
+    },
+    "casual": {
+      "preferredFormality": ["casual", "smart_casual"],
+      "preferLifeTags": ["walkable_comfort", "easy_layering"],
+      "avoidLifeTags": ["high_heels", "dressy_statement"],
+      "softExcludeLifeTags": [],
+      "defaultSlotQueriesEn": {
+        "top": "relaxed everyday t-shirt shirt polo or casual knit top",
+        "bottom": "versatile everyday jeans chinos shorts or casual skirt",
+        "dress": "comfortable effortless everyday casual dress",
+        "shoes": "comfortable everyday sneakers flat sandals or casual loafers",
+        "outerwear": "versatile everyday denim jacket cardigan or light overshirt"
+      }
+    },
+    "date": {
+      "preferredFormality": ["smart_casual", "formal"],
+      "preferLifeTags": ["dressy_statement", "structured_tailored"],
+      "avoidLifeTags": ["active_sportswear", "open_toe_beach"],
+      "softExcludeLifeTags": ["active_sportswear"],
+      "defaultSlotQueriesEn": {
+        "top": "refined flattering blouse shirt or sleek knit top for a date",
+        "bottom": "flattering tailored trousers midi skirt or clean dark jeans",
+        "dress": "chic flattering romantic date night dress",
+        "shoes": "sleek loafers minimalist heels or clean dressy sneakers",
+        "outerwear": "tailored blazer trench coat or refined soft cardigan"
+      }
+    },
+    "formal_event": {
+      "preferredFormality": ["formal", "smart_casual"],
+      "preferLifeTags": ["dressy_statement", "structured_tailored", "closed_toe_formal", "high_heels"],
+      "avoidLifeTags": ["active_sportswear", "lounge_street_hoodie", "open_toe_beach", "mini_short"],
+      "softExcludeLifeTags": ["active_sportswear", "lounge_street_hoodie", "open_toe_beach"],
+      "defaultSlotQueriesEn": {
+        "top": "formal dress shirt or refined silk-look blouse for an event",
+        "bottom": "formal tailored trousers or elegant midi skirt for event",
+        "dress": "elegant formal evening or ceremony dress",
+        "shoes": "polished dress shoes loafers or classic heels for formal event",
+        "outerwear": "tailored formal blazer or long structured coat"
+      }
+    },
+    "active": {
+      "preferredFormality": ["casual"],
+      "preferLifeTags": ["active_sportswear", "walkable_comfort", "breathable_hot"],
+      "avoidLifeTags": ["high_heels", "closed_toe_formal", "dressy_statement", "sheer_delicate"],
+      "softExcludeLifeTags": ["high_heels", "dressy_statement"],
+      "defaultSlotQueriesEn": {
+        "top": "breathable athletic t-shirt polo or lightweight active top",
+        "bottom": "comfortable athletic shorts joggers or flexible casual pants",
+        "dress": "sporty breathable casual active dress",
+        "shoes": "supportive cushioned running or walking sneakers",
+        "outerwear": "lightweight windbreaker or zip hoodie for outdoor movement"
+      }
+    },
+    "cultural": {
+      "preferredFormality": ["smart_casual", "casual"],
+      "preferLifeTags": ["modest_covered", "midi_maxi", "walkable_comfort"],
+      "avoidLifeTags": ["mini_short", "cropped_or_open", "sheer_delicate", "dressy_statement"],
+      "softExcludeLifeTags": ["mini_short", "cropped_or_open", "sheer_delicate"],
+      "defaultSlotQueriesEn": {
+        "top": "modest covered sleeved shirt blouse or plain t-shirt for temple visit",
+        "bottom": "modest full-length trousers or long midi skirt covering knees",
+        "dress": "modest covered midi or maxi dress with sleeves",
+        "shoes": "comfortable modest closed-toe flats loafers or clean sneakers",
+        "outerwear": "modest light cardigan or overshirt for shoulder coverage"
+      }
+    }
+  },
+  "stylePresets": {
+    "auto": {
+      "preferFormality": [],
+      "preferLifeTags": [],
+      "preferPatterns": []
+    },
+    "minimalist": {
+      "preferFormality": ["smart_casual", "casual"],
+      "preferLifeTags": ["structured_tailored", "modest_covered"],
+      "preferPatterns": ["solid"]
+    },
+    "smart_casual": {
+      "preferFormality": ["smart_casual", "formal"],
+      "preferLifeTags": ["structured_tailored", "closed_toe_formal"],
+      "preferPatterns": ["solid", "striped"]
+    },
+    "korean_soft": {
+      "preferFormality": ["smart_casual", "casual"],
+      "preferLifeTags": ["easy_layering", "midi_maxi"],
+      "preferPatterns": ["solid", "plaid", "floral"]
+    },
+    "streetwear": {
+      "preferFormality": ["casual"],
+      "preferLifeTags": ["lounge_street_hoodie", "walkable_comfort"],
+      "preferPatterns": ["solid", "graphic", "striped"]
+    },
+    "old_money": {
+      "preferFormality": ["smart_casual", "formal"],
+      "preferLifeTags": ["structured_tailored", "closed_toe_formal", "modest_covered"],
+      "preferPatterns": ["solid", "striped"]
+    }
+  },
+  "aestheticRules": {
+    "neutralColors": ["black", "white", "gray", "beige", "brown"],
+    "maxAccentColors": 2,
+    "patternClashPenalty": 0.14,
+    "formalityGapPenalty": 0.18,
+    "proportionBonus": 0.05
+  },
+  "keywordSynonyms": [
+    ["jean", "jeans", "denim", "quan bo"],
+    ["so mi", "somi", "shirt", "button-up", "button down"],
+    ["ao thun", "thun", "t-shirt", "tee", "phong"],
+    ["polo", "ao polo"],
+    ["quan tay", "au", "trousers", "slacks", "tay"],
+    ["kaki", "chino", "chinos", "khaki"],
+    ["quan dui", "short", "shorts", "quan ngan"],
+    ["chan vay", "vay ngan", "skirt"],
+    ["dam", "vay lien", "dress"],
+    ["hoodie", "ao ni", "sweatshirt"],
+    ["blazer", "vest", "ao vest"],
+    ["cardigan", "ao len mong"],
+    ["trench", "trench coat", "mang to"],
+    ["sneaker", "giay the thao", "the thao", "running"],
+    ["loafer", "giay luoi", "oxford", "tay"],
+    ["cao got", "heels", "high heels", "got"],
+    ["dep", "sandal", "sandals", "flip flop", "xo ngon"],
+    ["trang", "white", "ivory", "kem"],
+    ["den", "black"],
+    ["do", "red", "burgundy"],
+    ["be", "beige", "cream"],
+    ["xanh duong", "xanh", "blue", "navy"],
+    ["xanh la", "green", "olive"],
+    ["nau", "brown", "camel"],
+    ["xam", "gray", "grey"],
+    ["hong", "pink"],
+    ["ke soc", "soc", "striped"],
+    ["caro", "plaid", "checkered"],
+    ["hoa", "floral"]
+  ]
+}

@@ -476,5 +476,57 @@ void main() {
       expect(hostVm.looks[3].frameX, slot3.x);
       expect(hostVm.looks[3].frameY, slot3.y);
     });
+
+    test('hostedRooms cập nhật tức thì qua stream và nối lại sau detachRealtime', () async {
+      final initialCount = hostVm.hostedRooms.length;
+      final created = await repo.createRoom(
+        host: hostUser,
+        title: 'Phòng mở từ Web',
+        allowGuestContribute: true,
+      );
+      await pumpEventQueue();
+
+      expect(hostVm.hostedRooms.length, initialCount + 1);
+      expect(hostVm.hostedRooms.any((r) => r.roomCode == created.roomCode), isTrue);
+
+      await repo.updateRoomSettings(roomCode: created.roomCode, status: 'closed');
+      await pumpEventQueue();
+      expect(hostVm.hostedRooms.any((r) => r.roomCode == created.roomCode), isFalse);
+
+      await hostVm.detachRealtime();
+      hostVm.bindUser(hostUser);
+      await pumpEventQueue();
+      final createdAfterRebind = await repo.createRoom(
+        host: hostUser,
+        title: 'Phòng sau khi nối lại',
+        allowGuestContribute: true,
+      );
+      await pumpEventQueue();
+      expect(
+        hostVm.hostedRooms.any((r) => r.roomCode == createdAfterRebind.roomCode),
+        isTrue,
+      );
+    });
+
+    test('runSharedTryOn ghi garmentEntryId theo entryId đã sắp xếp khớp Web', () async {
+      await hostVm.createRoom(title: 'Test Key', allowGuestContribute: true);
+      await pumpEventQueue();
+      final garments = buildSampleGarments();
+      final pants = garments.firstWhere((e) => e.category == 'pants');
+      final top = garments.firstWhere((e) => e.category == 'top');
+      await hostVm.toggleOwnGarmentOnBoard(pants);
+      await hostVm.toggleOwnGarmentOnBoard(top);
+      await pumpEventQueue();
+
+      final entryIds = hostVm.boardItems.map((e) => e.entryId).toList();
+      final ok = await hostVm.runSharedTryOn(entryIds);
+      expect(ok, isTrue);
+
+      final expectedSorted = ['${hostUser.uid}_${pants.id}', '${hostUser.uid}_${top.id}']..sort();
+      expect(
+        hostVm.activeRoom?.tryOnPreview?.garmentEntryId,
+        expectedSorted.join(','),
+      );
+    });
   });
 }

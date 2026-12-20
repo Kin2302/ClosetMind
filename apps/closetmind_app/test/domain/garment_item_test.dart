@@ -68,20 +68,20 @@ void main() {
       expect(parsed.isFavorite, isFalse);
     });
 
-    test('sample wardrobe seed has women (20), men (18), and both (29) packs with valid assets', () {
+    test('sample wardrobe seed has women (46), men (36), and both (66) packs with valid assets', () {
       final women = buildSampleGarments(pack: SampleWardrobePack.women);
       final men = buildSampleGarments(pack: SampleWardrobePack.men);
       final both = buildSampleGarments(pack: SampleWardrobePack.both);
 
-      expect(women.length, 20);
-      expect(men.length, 18);
-      expect(both.length, 29);
+      expect(women.length, 46);
+      expect(men.length, 36);
+      expect(both.length, 66);
 
       expect(women.every((e) => e.isSample), isTrue);
       expect(men.every((e) => e.isSample), isTrue);
       expect(both.every((e) => e.isSample), isTrue);
       expect(both.every((e) => e.localAssetPath != null), isTrue);
-      expect(both.map((e) => e.id).toSet().length, 29);
+      expect(both.map((e) => e.id).toSet().length, 66);
 
       for (final item in both) {
         expect(File(item.localAssetPath!).existsSync(), isTrue,

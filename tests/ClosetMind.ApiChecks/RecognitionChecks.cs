@@ -30,7 +30,7 @@ internal static class RecognitionChecks
             var result = await response.Content.ReadFromJsonAsync<JsonElement>();
             Check(result.GetProperty("name").GetString() == "Áo trắng", "Wrong draft");
             Check(result.GetProperty("imageStatus").GetString() == "single", "Wrong image status");
-            Check(!result.TryGetProperty("occasions", out _), "AI inferred occasions");
+            Check(result.TryGetProperty("occasions", out var occEl) && occEl.EnumerateArray().Select(x => x.GetString()).SequenceEqual(["work", "casual"]), "Missing or unexpected occasions");
             Check(response.Headers.CacheControl?.NoStore == true, "Draft may be cached");
             Check(calls == 1, "Successful recognition called another provider");
         }
@@ -295,7 +295,8 @@ internal static class RecognitionChecks
         formality = "casual",
         weatherWeight = "light",
         enLabel = "white round-neck casual t-shirt",
-        lifeTags = new[] { "unisex", "breathable_hot" }
+        lifeTags = new[] { "unisex", "breathable_hot" },
+        occasions = new[] { "work", "casual" }
     };
 
     internal static HttpResponseMessage GeminiResult(object? draft = null) => new(HttpStatusCode.OK)

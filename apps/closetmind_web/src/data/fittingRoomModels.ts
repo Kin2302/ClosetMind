@@ -564,8 +564,11 @@ export function isOwnedRoomTryOnPublicId(
   return trimmed.startsWith(`closetmind/${uid}/tryon-results/`);
 }
 
-function cleanHttpUrl(raw: unknown): string | null {
-  return cleanCloudinaryImageUrl(raw);
+export function cleanHttpsUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length < 12 || trimmed.length > 1000) return null;
+  return /^https:\/\/[^\s]+$/.test(trimmed) ? trimmed : null;
 }
 
 export function toBoardItemMap(item: RoomGarmentSnapshot): Record<string, unknown> {
@@ -790,7 +793,7 @@ export function toMemberMap(member: RoomMember): Record<string, unknown> {
   return {
     uid: member.uid.slice(0, 128),
     displayName: safeRoomDisplayName(member.displayName),
-    photoUrl: cleanHttpUrl(member.photoUrl),
+    photoUrl: cleanHttpsUrl(member.photoUrl),
     role: member.role === 'host' ? 'host' : 'guest',
     joinedAt: Timestamp.fromDate(member.joinedAt),
     lastActiveAt: Timestamp.fromDate(member.lastActiveAt),
@@ -803,7 +806,7 @@ export function memberFromMap(docId: string, raw: Record<string, unknown>): Room
     displayName: safeRoomDisplayName(
       typeof raw.displayName === 'string' ? raw.displayName : null,
     ),
-    photoUrl: cleanHttpUrl(raw.photoUrl),
+    photoUrl: cleanHttpsUrl(raw.photoUrl),
     role: raw.role === 'host' ? 'host' : 'guest',
     joinedAt: readDate(raw.joinedAt),
     lastActiveAt: readDate(raw.lastActiveAt),

@@ -113,7 +113,7 @@ void main() {
 
       expect(find.byKey(const Key('clear_sample_button')), findsOneWidget);
       expect(find.text('Đồ mẫu · Xóa'), findsOneWidget);
-      expect(find.text('Áo · 6'), findsOneWidget);
+      expect(find.text('Áo · 13'), findsOneWidget);
     },
   );
 
@@ -168,7 +168,7 @@ void main() {
       await tester.tap(find.byKey(const Key('sample_pack_option_women')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Áo · 6'), findsOneWidget);
+      expect(find.text('Áo · 13'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('account_avatar_button')));
       await tester.pumpAndSettle();
@@ -178,7 +178,7 @@ void main() {
       await tester.tap(find.byKey(const Key('sample_pack_option_men')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Áo · 8'), findsOneWidget);
+      expect(find.text('Áo · 13'), findsOneWidget);
 
       // Switch back to Women pack for Dress cabinet flow below.
       await tester.tap(find.byKey(const Key('account_avatar_button')));
@@ -188,7 +188,7 @@ void main() {
       await tester.tap(find.byKey(const Key('sample_pack_option_women')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Áo · 6'), findsOneWidget);
+      expect(find.text('Áo · 13'), findsOneWidget);
 
       // Verify Android 48dp tap targets & labeled controls on Walk-in screen.
       final walkinSemantics = tester.ensureSemantics();
@@ -199,13 +199,13 @@ void main() {
       // Quick-jump to Dress cabinet (Váy liền) and tap to zoom into interior (01b).
       await tester.tap(find.byKey(const Key('quick_jump_dress')));
       await tester.pumpAndSettle();
-      expect(find.text('Váy liền · 2'), findsOneWidget);
+      expect(find.text('Váy liền · 6'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('walkin_cabinet_dress')));
       await tester.pumpAndSettle();
 
       // Inside CabinetInsideScreen (01b) — defaults to Full-screen Hanger mode.
-      expect(find.text('Váy liền · 2'), findsOneWidget);
+      expect(find.text('Váy liền · 6'), findsOneWidget);
       expect(find.byKey(const Key('cabinet_hanger_pager')), findsOneWidget);
       expect(find.byKey(const Key('cabinet_grid_view')), findsNothing);
       expect(find.byKey(const Key('cabinet_tryon_button')), findsOneWidget);
@@ -361,6 +361,8 @@ void main() {
       expect(find.text('Váy liền midi xanh rêu'), findsOneWidget);
       expect(find.text('Áo thun trắng cổ tròn'), findsNothing);
 
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 400));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('closet_walkin_toggle_button')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('walkin_cabinet_top')), findsOneWidget);

@@ -54,10 +54,10 @@ import {
 import {
   commitQuickOutfitWorn,
   commitWeeklyDayWorn,
-  loadStyleMemory,
-  loadWeeklyPlan,
   saveStyleMemory,
   saveWeeklyPlan,
+  watchStyleMemory,
+  watchWeeklyPlan,
 } from '../data/plannerRepo';
 import {
   DEFAULT_PACKING_MODE,
@@ -181,6 +181,18 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
 
   const preEditSnapshotRef = useRef<{ index: number; day: WeeklyDayPlan } | null>(null);
   const preTravelEditSnapshotRef = useRef<{ index: number; day: WeeklyDayPlan } | null>(null);
+  const draftPlanRef = useRef<WeeklyPlan | null>(draftPlan);
+  draftPlanRef.current = draftPlan;
+  const lastRemotePlanRef = useRef<WeeklyPlan | null>(null);
+  const pendingRemotePlanRef = useRef<{ hasValue: boolean; plan: WeeklyPlan | null }>({
+    hasValue: false,
+    plan: null,
+  });
+  const pendingRemoteTravelRef = useRef<{
+    hasValue: boolean;
+    plan: TravelPackingPlan | null;
+  }>({ hasValue: false, plan: null });
+  const planLoadedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = (msg: string) => {
@@ -206,8 +218,20 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   useEffect(() => {
     if (isPreview || !user) return;
     let active = true;
+    let memoryLoaded = false;
+    let weeklyLoaded = false;
+    planLoadedRef.current = false;
+    lastRemotePlanRef.current = null;
+    pendingRemotePlanRef.current = { hasValue: false, plan: null };
+    pendingRemoteTravelRef.current = { hasValue: false, plan: null };
     setLoading(true);
     setErrorMessage(null);
+
+    const markReadyIfLoaded = () => {
+      if (active && memoryLoaded && weeklyLoaded) {
+        setLoading(false);
+      }
+    };
 
     const unsubscribe = watchGarments(
       user.uid,
@@ -221,26 +245,78 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
       },
     );
 
-    void Promise.all([loadStyleMemory(user.uid), loadWeeklyPlan(user.uid)])
-      .then(([loadedMemory, loadedPlan]) => {
+    const unsubMemory = watchStyleMemory(
+      user.uid,
+      (loadedMemory) => {
         if (!active) return;
+        memoryLoaded = true;
         setMemory(loadedMemory);
-        setSavedPlan(loadedPlan);
-        setDraftPlan(null);
-        setSelectedDayIndex(findInitialDayIndex(loadedPlan));
-      })
-      .catch(() => {
+        markReadyIfLoaded();
+      },
+      () => {
         if (!active) return;
+        memoryLoaded = true;
+        setErrorMessage('Không thể tải Gu thời trang đã lưu. Vui lòng kiểm tra kết nối mạng.');
+        markReadyIfLoaded();
+      },
+    );
+
+    const unsubWeekly = watchWeeklyPlan(
+      user.uid,
+      (incomingPlan) => {
+        if (!active) return;
+        const wasLoaded = planLoadedRef.current;
+        const changedFromLastRemote =
+          JSON.stringify(lastRemotePlanRef.current) !== JSON.stringify(incomingPlan);
+        lastRemotePlanRef.current = incomingPlan;
+        planLoadedRef.current = true;
+        weeklyLoaded = true;
+        markReadyIfLoaded();
+
+        if (preEditSnapshotRef.current !== null && draftPlanRef.current === null) {
+          pendingRemotePlanRef.current = { hasValue: true, plan: incomingPlan };
+          if (wasLoaded && changedFromLastRemote) {
+            setNoticeMessage('Lịch tuần vừa được cập nhật từ thiết bị khác.');
+          }
+          return;
+        }
+
+        if (draftPlanRef.current !== null) {
+          setSavedPlan(incomingPlan);
+          if (wasLoaded && changedFromLastRemote) {
+            setNoticeMessage('Lịch tuần vừa được cập nhật từ thiết bị khác.');
+          }
+          return;
+        }
+
+        pendingRemotePlanRef.current = { hasValue: false, plan: null };
+        setSavedPlan(incomingPlan);
+        if (!wasLoaded) {
+          setSelectedDayIndex(findInitialDayIndex(incomingPlan));
+        } else {
+          setSelectedDayIndex((prev) => {
+            if (!incomingPlan || incomingPlan.days.length === 0) return 0;
+            return prev < incomingPlan.days.length ? prev : incomingPlan.days.length - 1;
+          });
+        }
+      },
+      () => {
+        if (!active) return;
+        weeklyLoaded = true;
         setErrorMessage('Không thể tải lịch tuần đã lưu. Vui lòng kiểm tra kết nối mạng.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+        markReadyIfLoaded();
+      },
+    );
 
     const unsubPacking = watchPackingPlan(
       user.uid,
       (nextPack) => {
         if (!active) return;
+        if (preTravelEditSnapshotRef.current !== null) {
+          pendingRemoteTravelRef.current = { hasValue: true, plan: nextPack };
+          return;
+        }
+        pendingRemoteTravelRef.current = { hasValue: false, plan: null };
         setTravelPlan(nextPack);
         setTravelDayIndex((prev) => {
           if (!nextPack || nextPack.days.length === 0) return 0;
@@ -253,6 +329,8 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     return () => {
       active = false;
       unsubscribe();
+      unsubMemory();
+      unsubWeekly();
       unsubPacking();
     };
   }, [isPreview, user]);
@@ -390,7 +468,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
     try {
       if (!isPreview && user) {
         await saveWeeklyPlan(user.uid, draftPlan);
+        lastRemotePlanRef.current = draftPlan;
       }
+      pendingRemotePlanRef.current = { hasValue: false, plan: null };
       setSavedPlan(draftPlan);
       setDraftPlan(null);
       setNoticeMessage(null);
@@ -483,7 +563,9 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
       } else {
         if (!isPreview && user) {
           await saveWeeklyPlan(user.uid, updatedPlan);
+          lastRemotePlanRef.current = updatedPlan;
         }
+        pendingRemotePlanRef.current = { hasValue: false, plan: null };
         setSavedPlan(updatedPlan);
       }
       setFlipDirection(1);
@@ -544,10 +626,12 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const handleCommitInlineEdits = async () => {
     preEditSnapshotRef.current = null;
     if (hasUnsavedDraft || !savedPlan) return;
+    pendingRemotePlanRef.current = { hasValue: false, plan: null };
     if (!isPreview && user) {
       setIsMutating(true);
       try {
         await saveWeeklyPlan(user.uid, savedPlan);
+        lastRemotePlanRef.current = savedPlan;
         showToast('Đã lưu bộ phối đã chỉnh tay.');
       } catch {
         setErrorMessage('Chưa lưu được chỉnh sửa lên đám mây. Vui lòng thử lại.');
@@ -562,6 +646,16 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const handleCancelInlineEdits = () => {
     const snap = preEditSnapshotRef.current;
     preEditSnapshotRef.current = null;
+    if (!hasUnsavedDraft && pendingRemotePlanRef.current.hasValue) {
+      const remote = pendingRemotePlanRef.current.plan;
+      pendingRemotePlanRef.current = { hasValue: false, plan: null };
+      setSavedPlan(remote);
+      setSelectedDayIndex((prev) => {
+        if (!remote || remote.days.length === 0) return 0;
+        return prev < remote.days.length ? prev : remote.days.length - 1;
+      });
+      return;
+    }
     if (!snap || !activePlan) return;
     const nextDays = [...activePlan.days];
     if (snap.index >= 0 && snap.index < nextDays.length) {
@@ -944,6 +1038,7 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const handleCommitTravelInlineEdits = async () => {
     preTravelEditSnapshotRef.current = null;
     if (!travelPlan) return;
+    pendingRemoteTravelRef.current = { hasValue: false, plan: null };
     if (!isPreview && user) {
       setIsMutating(true);
       try {
@@ -962,6 +1057,16 @@ export function PlannerPage({ preview }: { preview?: PlannerPagePreviewProps } =
   const handleCancelTravelInlineEdits = () => {
     const snap = preTravelEditSnapshotRef.current;
     preTravelEditSnapshotRef.current = null;
+    if (pendingRemoteTravelRef.current.hasValue) {
+      const remote = pendingRemoteTravelRef.current.plan;
+      pendingRemoteTravelRef.current = { hasValue: false, plan: null };
+      setTravelPlan(remote);
+      setTravelDayIndex((prev) => {
+        if (!remote || remote.days.length === 0) return 0;
+        return prev < remote.days.length ? prev : 0;
+      });
+      return;
+    }
     if (!snap || !travelPlan) return;
     const nextDays = [...travelPlan.days];
     if (snap.index >= 0 && snap.index < nextDays.length) {

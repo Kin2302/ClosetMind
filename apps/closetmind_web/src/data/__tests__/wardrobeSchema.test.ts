@@ -36,27 +36,27 @@ const REQUIRED_FIRESTORE_KEYS = [
 ] as const;
 
 describe('ClosetMind Web Wardrobe Schema & Catalog', () => {
-  it('builds Women (20), Men (18), and Both (29) sample packs with existing unique local assets', () => {
+  it('builds Women (46), Men (36), and Both (66) sample packs with existing unique local assets', () => {
     const fixedNow = new Date('2026-12-06T00:00:00.000Z');
     const women = buildSampleGarments(fixedNow);
     const men = buildSampleGarments('men', fixedNow);
     const both = buildSampleGarments('both', fixedNow);
 
-    expect(women).toHaveLength(20);
-    expect(men).toHaveLength(18);
-    expect(both).toHaveLength(29);
+    expect(women).toHaveLength(46);
+    expect(men).toHaveLength(36);
+    expect(both).toHaveLength(66);
 
     expect(men.filter((i) => i.category === 'skirt' || i.category === 'dress')).toHaveLength(0);
-    expect(men.filter((i) => i.category === 'top')).toHaveLength(8);
-    expect(men.filter((i) => i.category === 'pants')).toHaveLength(4);
-    expect(men.filter((i) => i.category === 'outerwear')).toHaveLength(3);
-    expect(men.filter((i) => i.category === 'shoes')).toHaveLength(2);
+    expect(men.filter((i) => i.category === 'top')).toHaveLength(13);
+    expect(men.filter((i) => i.category === 'pants')).toHaveLength(9);
+    expect(men.filter((i) => i.category === 'outerwear')).toHaveLength(7);
+    expect(men.filter((i) => i.category === 'shoes')).toHaveLength(6);
     expect(men.filter((i) => i.category === 'accessory')).toHaveLength(1);
 
     const bothIds = new Set(both.map((s) => s.id));
-    expect(bothIds.size).toBe(29);
+    expect(bothIds.size).toBe(66);
     const bothAssets = new Set(both.map((s) => s.localAssetPath));
-    expect(bothAssets.size).toBe(29);
+    expect(bothAssets.size).toBe(66);
 
     for (const pack of [women, men, both]) {
       const ids = new Set(pack.map((s) => s.id));
@@ -141,10 +141,10 @@ describe('ClosetMind Web Wardrobe Schema & Catalog', () => {
   it('filters garments by category and Vietnamese search query accurately', () => {
     const samples = buildSampleGarments(new Date('2026-12-06T00:00:00.000Z'));
 
-    expect(filterGarments(samples, ALL_CATEGORY, '')).toHaveLength(20);
-    expect(filterGarments(samples, 'outerwear', '')).toHaveLength(4);
+    expect(filterGarments(samples, ALL_CATEGORY, '')).toHaveLength(46);
+    expect(filterGarments(samples, 'outerwear', '')).toHaveLength(6);
     expect(filterGarments(samples, ALL_CATEGORY, 'trench')).toHaveLength(1);
-    expect(filterGarments(samples, 'top', 'xanh dương')).toHaveLength(1);
+    expect(filterGarments(samples, 'top', 'xanh dương')).toHaveLength(2);
     expect(filterGarments(samples, 'shoes', 'blazer')).toHaveLength(0);
   });
 

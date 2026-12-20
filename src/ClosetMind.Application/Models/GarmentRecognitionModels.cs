@@ -18,7 +18,8 @@ public sealed record GarmentRecognitionResult(
     string? Formality = null,
     string? WeatherWeight = null,
     string EnLabel = "",
-    string[]? LifeTags = null)
+    string[]? LifeTags = null,
+    string[]? Occasions = null)
 {
     private static readonly string[] Statuses = ["single", "multiple", "none", "unclear"];
     private static readonly string[] Categories = ["top", "pants", "skirt", "dress", "shoes", "outerwear", "accessory", "unknown"];
@@ -27,13 +28,14 @@ public sealed record GarmentRecognitionResult(
     private static readonly string[] Fits = ["slim", "regular", "relaxed", "oversized"];
     private static readonly string[] Formalities = ["casual", "smart_casual", "formal"];
     private static readonly string[] WeatherWeights = ["light", "medium", "heavy"];
+    private static readonly string[] OccasionCodes = ["study", "work", "casual", "date", "formal_event", "active", "cultural"];
 
     // Schema dùng chung hai provider; validation bên dưới vẫn kiểm tra kết quả thực tế.
     public static JsonObject Schema() => new()
     {
         ["type"] = "object",
         ["additionalProperties"] = false,
-        ["required"] = new JsonArray("imageStatus", "name", "category", "subcategory", "colors", "pattern", "fit", "details", "styleTags", "formality", "weatherWeight", "enLabel", "lifeTags"),
+        ["required"] = new JsonArray("imageStatus", "name", "category", "subcategory", "colors", "pattern", "fit", "details", "styleTags", "formality", "weatherWeight", "enLabel", "lifeTags", "occasions"),
         ["properties"] = new JsonObject
         {
             ["imageStatus"] = Choice(Statuses),
@@ -48,7 +50,8 @@ public sealed record GarmentRecognitionResult(
             ["formality"] = Choice(Formalities, nullable: true),
             ["weatherWeight"] = Choice(WeatherWeights, nullable: true),
             ["enLabel"] = new JsonObject { ["type"] = "string" },
-            ["lifeTags"] = new JsonObject { ["type"] = "array", ["items"] = Choice(FashionAiTaxonomy.LifeTags) }
+            ["lifeTags"] = new JsonObject { ["type"] = "array", ["items"] = Choice(FashionAiTaxonomy.LifeTags) },
+            ["occasions"] = new JsonObject { ["type"] = "array", ["items"] = Choice(OccasionCodes) }
         }
     };
 
@@ -69,7 +72,7 @@ public sealed record GarmentRecognitionResult(
         if (root.ValueKind != JsonValueKind.Object) throw new FormatException();
         var status = ReadText(root, "imageStatus", 16).ToLowerInvariant();
         if (!Statuses.Contains(status)) throw new FormatException();
-        if (status != "single") return new(status, "", "unknown", null, [], null, null, [], [], null, null, "", []);
+        if (status != "single") return new(status, "", "unknown", null, [], null, null, [], [], null, null, "", [], []);
         var name = ReadText(root, "name", 120);
         var category = ReadText(root, "category", 32).ToLowerInvariant();
         var subcategory = ReadOptional(root, "subcategory", 60);
@@ -80,15 +83,19 @@ public sealed record GarmentRecognitionResult(
         var weatherWeight = ReadOptional(root, "weatherWeight", 32)?.ToLowerInvariant();
         var enLabel = ReadText(root, "enLabel", 400);
         var lifeTags = ReadList(root, "lifeTags", 22, 40, codes: true);
+        var occasions = root.TryGetProperty("occasions", out _)
+            ? ReadList(root, "occasions", 7, 32, codes: true)
+            : [];
         if (!Categories.Contains(category) || colors.Any(value => !ColorCodes.Contains(value)) ||
             pattern is not null && !Patterns.Contains(pattern) || fit is not null && !Fits.Contains(fit) ||
             formality is not null && !Formalities.Contains(formality) ||
             weatherWeight is not null && !WeatherWeights.Contains(weatherWeight) ||
-            lifeTags.Any(tag => !FashionAiTaxonomy.LifeTagSet.Contains(tag)))
+            lifeTags.Any(tag => !FashionAiTaxonomy.LifeTagSet.Contains(tag)) ||
+            occasions.Any(occ => !OccasionCodes.Contains(occ)))
             throw new FormatException();
         return new(status, name, category, subcategory, colors, pattern, fit,
             ReadList(root, "details", 6, 60), ReadList(root, "styleTags", 5, 40),
-            formality, weatherWeight, enLabel, lifeTags);
+            formality, weatherWeight, enLabel, lifeTags, occasions);
     }
 
     private static string ReadText(JsonElement root, string field, int maxLength)
@@ -131,7 +138,7 @@ public sealed record GarmentRecognitionResult(
         imageStatus: single nếu đúng một món (một đôi giày là một món), multiple nếu nhiều món,
         none nếu không có món phù hợp, unclear nếu mờ/che/không đủ rõ. Không tự chọn một món khi có nhiều món.
         Nếu không single: name="", category="unknown", subcategory=null, colors=[], pattern=null,
-        fit=null, details=[], styleTags=[], formality=null, weatherWeight=null, enLabel="", lifeTags=[].
+        fit=null, details=[], styleTags=[], formality=null, weatherWeight=null, enLabel="", lifeTags=[], occasions=[].
         Nếu single: name tên ngắn tiếng Việt tối đa 120 ký tự, rỗng nếu chưa rõ;
         category: top=áo, pants=quần, skirt=chân váy, dress=váy liền, shoes=giày,
         outerwear=áo khoác, accessory=phụ kiện, unknown=chưa rõ.
@@ -152,7 +159,9 @@ public sealed record GarmentRecognitionResult(
         structured_tailored, lounge_street_hoodie, active_sportswear, dressy_statement, easy_layering,
         rain_friendly, rain_sensitive, breathable_hot, wind_cold_shield, sun_uv_shield,
         walkable_comfort, high_heels, open_toe_beach, closed_toe_formal, menswear, womenswear, unisex.
+        occasions: chọn các dịp mặc thực sự phù hợp nhất với món đồ từ đúng 7 mã chuẩn (trả [] nếu accessory/unknown hoặc chưa rõ):
+        study=đi học, work=đi làm, casual=đi chơi/thường ngày, date=hẹn hò, formal_event=dự tiệc/sự kiện trang trọng, active=dã ngoại/vận động, cultural=đền chùa/văn hóa trang nghiêm.
         Không bịa thương hiệu/chất liệu/nguồn gốc, không đoán cho đủ. Không rõ thì null hoặc [].
-        Không trả occasions vì dịp mặc do người dùng chọn. Không Markdown hoặc giải thích ngoài JSON.
+        Không Markdown hoặc giải thích ngoài JSON.
         """;
 }

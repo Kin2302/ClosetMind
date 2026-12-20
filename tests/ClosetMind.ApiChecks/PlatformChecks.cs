@@ -107,7 +107,7 @@ internal static class PlatformChecks
 
             using var b1 = await userB.PostAsJsonAsync("/api/outfit-suggestions", Samples.Outfit());
             Expect(b1.StatusCode == HttpStatusCode.OK, $"user-b was blocked by user-a quota: {b1.StatusCode}");
-            Expect(calls == 6, $"Rate-limited request still called provider (calls={calls})");
+            Expect(calls == 3, $"Rate-limited request still called provider (calls={calls})");
         }));
 
         tests.Add(("try-on uses its own stricter per-user rate limit without calling provider", async () =>

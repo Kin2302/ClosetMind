@@ -18,6 +18,7 @@ from .rules_and_scoring import (
     main_top_id,
     outfit_key,
 )
+from .ruleset import build_default_slot_queries
 from .schemas import (
     DayPlanInput,
     DebugAudit,
@@ -36,6 +37,15 @@ from .schemas import (
 def _merge_notices(*notices: str | None) -> str | None:
     parts = [n.strip() for n in notices if n and n.strip()]
     return " ".join(parts) if parts else None
+
+
+def outfit_exclusion_keys(item_ids: list[str], item_lookup: dict[str, WardrobeItemInput]) -> set[str]:
+    """Return both full key and outerwear-stripped key so client exclusions match even when outerwear is omitted."""
+    keys = {outfit_key(item_ids)}
+    core_ids = [iid for iid in item_ids if iid not in item_lookup or item_lookup[iid].cat != "outerwear"]
+    if core_ids and len(core_ids) < len(item_ids):
+        keys.add(outfit_key(core_ids))
+    return keys
 
 
 class FashionRecommendationEngine:
@@ -68,6 +78,15 @@ class FashionRecommendationEngine:
             return self._run_weekly(req, emb_map, item_lookup, no_shoes_notice)
         return self._run_travel(req, emb_map, item_lookup, no_shoes_notice)
 
+    def _embed_day_slots(self, day: DayPlanInput) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        query_vec = self.embedder.embed_text(day.styleQueryEn)
+        defaults = build_default_slot_queries(day.occasion, day.stylePreset, day.styleQueryEn)
+        slot_vecs: dict[str, np.ndarray] = {}
+        for slot in ("top", "bottom", "dress", "shoes", "outerwear"):
+            q = day.slotQueriesEn.get(slot) or defaults.get(slot) or day.styleQueryEn
+            slot_vecs[slot] = self.embedder.embed_text(q)
+        return query_vec, slot_vecs
+
     def _run_single_top3(
         self,
         req: RecommendRequest,
@@ -77,9 +96,15 @@ class FashionRecommendationEngine:
     ) -> RecommendResponse:
         day = req.days[0]
         f_res = filter_wardrobe_for_day(req.wardrobe, day)
-        query_vec = self.embedder.embed_text(day.styleQueryEn)
+        query_vec, slot_vecs = self._embed_day_slots(day)
         all_cands = build_day_candidates(
-            day, f_res, emb_map, query_vec, self.scorer, req.planningGoal.day2Rotation
+            day,
+            f_res,
+            emb_map,
+            query_vec,
+            self.scorer,
+            req.planningGoal.day2Rotation,
+            slot_query_vecs=slot_vecs,
         )
 
         if not all_cands:
@@ -101,7 +126,12 @@ class FashionRecommendationEngine:
                 ),
             )
 
-        outfits = self._solve_single_top3(all_cands, req.planningGoal.excludedOutfits, item_lookup)
+        outfits = self._solve_single_top3(
+            all_cands,
+            req.planningGoal.excludedOutfits,
+            item_lookup,
+            req.planningGoal.candidatePoolSize,
+        )
         if not outfits:
             return RecommendResponse(
                 status="exhausted",
@@ -146,31 +176,18 @@ class FashionRecommendationEngine:
         all_cands: list[OutfitCandidateResult],
         excluded_outfits: list[list[str]],
         item_lookup: dict[str, WardrobeItemInput],
+        pool_size: int = 12,
     ) -> list[OutfitCandidateResult]:
-        excluded_keys = {outfit_key(ids) for ids in excluded_outfits}
-        pool = [c for c in all_cands if outfit_key(c.itemIds) not in excluded_keys]
+        excluded_keys: set[str] = set()
+        for ids in excluded_outfits:
+            excluded_keys.update(outfit_exclusion_keys(ids, item_lookup))
 
-        picked: list[OutfitCandidateResult] = []
-        while len(picked) < 3 and pool:
-            best_idx = 0
-            best_adj = -1e9
-            for idx, c in enumerate(pool):
-                c_items = [item_lookup[i] for i in c.itemIds if i in item_lookup]
-                c_top = main_top_id(c_items)
-                c_bot = main_bot_id(c_items)
-                pen = 0.0
-                for p in picked:
-                    p_items = [item_lookup[i] for i in p.itemIds if i in item_lookup]
-                    if c_top and c_top == main_top_id(p_items):
-                        pen += 0.08
-                    if c_bot and c_bot == main_bot_id(p_items):
-                        pen += 0.06
-                adj = c.scores.total - pen
-                if adj > best_adj:
-                    best_adj = adj
-                    best_idx = idx
-            picked.append(pool.pop(best_idx))
-        return picked
+        pool = [
+            c
+            for c in all_cands
+            if not (outfit_exclusion_keys(c.itemIds, item_lookup) & excluded_keys)
+        ]
+        return pool[: max(1, pool_size)]
 
     def _run_weekly(
         self,
@@ -181,7 +198,10 @@ class FashionRecommendationEngine:
     ) -> RecommendResponse:
         locked = req.planningGoal.lockedDays
         swap_idx = req.planningGoal.swapDayIndex
-        excluded_keys = {outfit_key(ids) for ids in req.planningGoal.excludedOutfits}
+        day_pool_size = min(max(3, req.planningGoal.candidatePoolSize), 8)
+        excluded_keys: set[str] = set()
+        for ids in req.planningGoal.excludedOutfits:
+            excluded_keys.update(outfit_exclusion_keys(ids, item_lookup))
 
         used_tops: set[str] = set()
         for d_idx, locked_ids in locked.items():
@@ -228,18 +248,31 @@ class FashionRecommendationEngine:
                 if f_res.soft_relax_note and f_res.soft_relax_note not in soft_notes:
                     soft_notes.append(f_res.soft_relax_note)
 
-            query_vec = self.embedder.embed_text(d.styleQueryEn)
-            cands = build_day_candidates(d, f_res, emb_map, query_vec, self.scorer, req.planningGoal.day2Rotation)
+            query_vec, slot_vecs = self._embed_day_slots(d)
+            cands = build_day_candidates(
+                d,
+                f_res,
+                emb_map,
+                query_vec,
+                self.scorer,
+                req.planningGoal.day2Rotation,
+                slot_query_vecs=slot_vecs,
+            )
             max_cands = max(max_cands, len(cands))
 
             if swap_idx == idx:
                 day_excluded = set(excluded_keys)
                 if idx in locked:
-                    day_excluded.add(outfit_key(locked[idx]))
-                cands = [c for c in cands if outfit_key(c.itemIds) not in day_excluded]
+                    day_excluded.update(outfit_exclusion_keys(locked[idx], item_lookup))
+                cands = [
+                    c
+                    for c in cands
+                    if not (outfit_exclusion_keys(c.itemIds, item_lookup) & day_excluded)
+                ]
                 if not cands:
                     swap_exhausted = True
 
+            day_candidates = cands[:day_pool_size]
             ranked: list[tuple[float, OutfitCandidateResult]] = []
             for c in cands:
                 c_items = [item_lookup[i] for i in c.itemIds if i in item_lookup]
@@ -263,7 +296,14 @@ class FashionRecommendationEngine:
                 prev_bot_id = b_id
 
             weekly_out.append(
-                WeeklyDayResult(dayIndex=idx, dayLabel=d.dayLabel, occasion=d.occasion, weather=d.weather, outfit=chosen)
+                WeeklyDayResult(
+                    dayIndex=idx,
+                    dayLabel=d.dayLabel,
+                    occasion=d.occasion,
+                    weather=d.weather,
+                    outfit=chosen,
+                    candidates=day_candidates,
+                )
             )
 
         status: str = "exhausted" if swap_exhausted else ("soft_relaxed" if any_soft_relaxed else "ok")
@@ -290,49 +330,6 @@ class FashionRecommendationEngine:
             ),
         )
 
-    @staticmethod
-    def _select_versatile_axis(
-        day_cands_list: list[list[OutfitCandidateResult]],
-        item_lookup: dict[str, WardrobeItemInput],
-        preferred_packed: set[str],
-        pack_mode: str,
-    ) -> tuple[set[str], set[str]]:
-        """Rank bottoms & shoes by cross-day appearance + compatibility score instead of taking [:N]."""
-        num_days = max(1, len(day_cands_list))
-        bot_scores: dict[str, list[float]] = {}
-        bot_days: dict[str, set[int]] = {}
-        shoe_scores: dict[str, list[float]] = {}
-        shoe_days: dict[str, set[int]] = {}
-
-        for day_idx, cands in enumerate(day_cands_list):
-            for c in cands[:30]:
-                for iid in c.itemIds:
-                    it = item_lookup.get(iid)
-                    if not it:
-                        continue
-                    if it.cat in ("pants", "skirt"):
-                        bot_scores.setdefault(iid, []).append(c.scores.total)
-                        bot_days.setdefault(iid, set()).add(day_idx)
-                    elif it.cat == "shoes":
-                        shoe_scores.setdefault(iid, []).append(c.scores.total)
-                        shoe_days.setdefault(iid, set()).add(day_idx)
-
-        def rank_axis(scores_map: dict[str, list[float]], days_map: dict[str, set[int]]) -> list[str]:
-            scored: list[tuple[float, str]] = []
-            for iid, sc_list in scores_map.items():
-                coverage = len(days_map[iid]) / num_days
-                avg_total = sum(sc_list) / len(sc_list)
-                pref_bonus = 0.25 if iid in preferred_packed else 0.0
-                scored.append((0.40 * coverage + 0.60 * avg_total + pref_bonus, iid))
-            scored.sort(key=lambda x: x[0], reverse=True)
-            return [iid for _, iid in scored]
-
-        max_bots = 1 if pack_mode == "minimal" else (2 if pack_mode == "balanced" else 5)
-        max_shoes = 1 if pack_mode == "minimal" else 2
-        chosen_bots = set(rank_axis(bot_scores, bot_days)[:max_bots])
-        chosen_shoes = set(rank_axis(shoe_scores, shoe_days)[:max_shoes])
-        return chosen_bots, chosen_shoes
-
     def _run_travel(
         self,
         req: RecommendRequest,
@@ -343,8 +340,10 @@ class FashionRecommendationEngine:
         preferred_packed = set(req.planningGoal.preferredPackedItemIds)
         locked = req.planningGoal.lockedDays
         swap_idx = req.planningGoal.swapDayIndex
-        excluded_keys = {outfit_key(ids) for ids in req.planningGoal.excludedOutfits}
-        pack_mode = req.planningGoal.packMode
+        day_pool_size = min(max(3, req.planningGoal.candidatePoolSize), 8)
+        excluded_keys: set[str] = set()
+        for ids in req.planningGoal.excludedOutfits:
+            excluded_keys.update(outfit_exclusion_keys(ids, item_lookup))
 
         day_cands_list: list[list[OutfitCandidateResult]] = []
         conflict_notes: list[str] = []
@@ -366,16 +365,20 @@ class FashionRecommendationEngine:
                 any_soft_relaxed = True
                 if f_res.soft_relax_note and f_res.soft_relax_note not in soft_notes:
                     soft_notes.append(f_res.soft_relax_note)
-            query_vec = self.embedder.embed_text(d.styleQueryEn)
+            query_vec, slot_vecs = self._embed_day_slots(d)
             cands = build_day_candidates(
-                d, f_res, emb_map, query_vec, self.scorer, req.planningGoal.day2Rotation, protected_ids=preferred_packed
+                d,
+                f_res,
+                emb_map,
+                query_vec,
+                self.scorer,
+                req.planningGoal.day2Rotation,
+                protected_ids=preferred_packed,
+                slot_query_vecs=slot_vecs,
             )
             max_cands = max(max_cands, len(cands))
             day_cands_list.append(cands)
 
-        chosen_bots, chosen_shoes = self._select_versatile_axis(
-            day_cands_list, item_lookup, preferred_packed, pack_mode
-        )
         already_packed: set[str] = set(preferred_packed)
         used_tops: set[str] = set()
         for d_idx, l_ids in locked.items():
@@ -396,7 +399,7 @@ class FashionRecommendationEngine:
                 outfit = OutfitCandidateResult(
                     itemIds=locked_ids,
                     itemNames=locked_names,
-                    scores=ScoreBreakdown(cp=0.90, siglip=0.88, weather=0.90, memory=0.85, total=0.89),
+                    scores=ScoreBreakdown(cp=0.90, siglip=0.88, rules=0.85, weather=0.90, memory=0.85, total=0.89),
                 )
                 plan_days.append(
                     WeeklyDayResult(dayIndex=idx, dayLabel=d.dayLabel, occasion=d.occasion, weather=d.weather, outfit=outfit)
@@ -407,23 +410,23 @@ class FashionRecommendationEngine:
             if swap_idx == idx:
                 day_excluded = set(excluded_keys)
                 if idx in locked:
-                    day_excluded.add(outfit_key(locked[idx]))
-                cands = [c for c in cands if outfit_key(c.itemIds) not in day_excluded]
+                    day_excluded.update(outfit_exclusion_keys(locked[idx], item_lookup))
+                cands = [
+                    c
+                    for c in cands
+                    if not (outfit_exclusion_keys(c.itemIds, item_lookup) & day_excluded)
+                ]
                 if not cands:
                     swap_exhausted = True
 
+            day_candidates = cands[:day_pool_size]
             ranked: list[tuple[float, OutfitCandidateResult]] = []
             for c in cands:
                 c_items = [item_lookup[i] for i in c.itemIds if i in item_lookup]
                 t_id = main_top_id(c_items)
-                b_id = main_bot_id(c_items)
                 adj = c.scores.total
                 if t_id and t_id in used_tops:
                     adj -= 0.30
-                if pack_mode != "variety" and b_id and chosen_bots and b_id not in chosen_bots:
-                    adj -= 0.15
-                if pack_mode == "minimal" and chosen_shoes and not (set(c.itemIds) & chosen_shoes):
-                    adj -= 0.10
                 if preferred_packed and (set(c.itemIds) & preferred_packed):
                     adj += 0.08
                 if swap_idx is not None and already_packed:
@@ -439,7 +442,14 @@ class FashionRecommendationEngine:
                 if t_id:
                     used_tops.add(t_id)
             plan_days.append(
-                WeeklyDayResult(dayIndex=idx, dayLabel=d.dayLabel, occasion=d.occasion, weather=d.weather, outfit=chosen)
+                WeeklyDayResult(
+                    dayIndex=idx,
+                    dayLabel=d.dayLabel,
+                    occasion=d.occasion,
+                    weather=d.weather,
+                    outfit=chosen,
+                    candidates=day_candidates,
+                )
             )
 
         capsule_ids: list[str] = []

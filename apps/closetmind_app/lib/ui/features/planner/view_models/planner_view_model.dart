@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -46,8 +47,15 @@ class PlannerViewModel extends ChangeNotifier {
   StyleMemory _memory = const StyleMemory();
   WeeklyPlan? _savedPlan;
   WeeklyPlan? _draftPlan;
+  WeeklyPlan? _lastRemotePlan;
+  WeeklyPlan? _pendingRemotePlan;
+  bool _hasPendingRemotePlan = false;
+  final List<String> _pendingMemoryEchoes = [];
+  final List<String> _pendingPlanEchoes = [];
   int _selectedDay = 0;
   bool _isLoading = false;
+  bool _memoryLoaded = false;
+  bool _planLoaded = false;
   bool _isGenerating = false;
   bool _isSavingDraft = false;
   int? _swappingIndex;
@@ -75,9 +83,13 @@ class PlannerViewModel extends ChangeNotifier {
   // Chế độ & Vali du lịch AI.
   PlannerMode _mode = PlannerMode.weekly;
   TravelPackingPlan? _travelPlan;
+  TravelPackingPlan? _pendingRemoteTravelPlan;
+  bool _hasPendingRemoteTravelPlan = false;
   int _selectedTravelDay = 0;
   bool _isGeneratingTravel = false;
   int? _swappingTravelIndex;
+  StreamSubscription<StyleMemory>? _memorySub;
+  StreamSubscription<WeeklyPlan?>? _planSub;
   StreamSubscription<TravelPackingPlan?>? _packingSub;
 
   String _travelDestination = 'Đà Lạt';
@@ -204,20 +216,36 @@ class PlannerViewModel extends ChangeNotifier {
   // ───────────── Vòng đời ─────────────
 
   Future<void> detachRealtime() async {
-    final sub = _packingSub;
+    final subs = [_memorySub, _planSub, _packingSub];
+    _memorySub = null;
+    _planSub = null;
     _packingSub = null;
-    await sub?.cancel();
+    await Future.wait(
+      subs.whereType<StreamSubscription<dynamic>>().map((s) => s.cancel()),
+    );
   }
 
   void bindUser(String? uid) {
-    if (_uid == uid) return;
+    if (_uid == uid) {
+      if (uid != null &&
+          (_memorySub == null || _planSub == null || _packingSub == null)) {
+        _attachRealtime(uid);
+      }
+      return;
+    }
     _uid = uid;
-    unawaited(_packingSub?.cancel());
-    _packingSub = null;
+    unawaited(detachRealtime());
     _memory = const StyleMemory();
     _savedPlan = null;
     _draftPlan = null;
+    _lastRemotePlan = null;
+    _pendingRemotePlan = null;
+    _hasPendingRemotePlan = false;
+    _pendingMemoryEchoes.clear();
+    _pendingPlanEchoes.clear();
     _travelPlan = null;
+    _pendingRemoteTravelPlan = null;
+    _hasPendingRemoteTravelPlan = false;
     _selectedTravelDay = 0;
     _isGeneratingTravel = false;
     _swappingTravelIndex = null;
@@ -242,33 +270,154 @@ class PlannerViewModel extends ChangeNotifier {
     _travelUnderstood = const [];
     _travelMissingItems = const [];
     _travelExhaustedDayIndex = null;
+    _memoryLoaded = false;
+    _planLoaded = false;
     _isLoading = uid != null;
     notifyListeners();
     if (uid != null) {
-      _load(uid);
-      try {
-        _packingSub = _repository.watchPackingPlan(uid).listen(
-          (incoming) {
-            if (_uid != uid) return;
-            if (isInlineEditing && _mode == PlannerMode.travel) return;
-            _travelPlan = incoming;
-            if (incoming == null || incoming.days.isEmpty) {
-              _selectedTravelDay = 0;
-            } else if (_selectedTravelDay >= incoming.days.length) {
-              _selectedTravelDay = incoming.days.length - 1;
-            }
-            notifyListeners();
-          },
-          onError: (_) {},
-        );
-      } catch (_) {}
+      _attachRealtime(uid);
     }
+  }
+
+  void _attachRealtime(String uid) {
+    try {
+      _memorySub ??= _repository.watchStyleMemory(uid).listen(
+        (incoming) {
+          if (_uid != uid) return;
+          final key = jsonEncode(incoming.toMap());
+          final echoIdx = _pendingMemoryEchoes.indexOf(key);
+          if (echoIdx != -1) {
+            _pendingMemoryEchoes.removeRange(0, echoIdx + 1);
+            _memoryLoaded = true;
+            _syncInitialLoading();
+            return;
+          }
+          _memory = incoming;
+          _memoryLoaded = true;
+          _syncInitialLoading();
+          notifyListeners();
+        },
+        onError: (_) {
+          if (_uid != uid) return;
+          _memoryLoaded = true;
+          _syncInitialLoading();
+          _errorMessage ??=
+              'Không thể tải lịch tuần đã lưu. Vui lòng kiểm tra kết nối mạng.';
+          notifyListeners();
+        },
+      );
+    } catch (_) {
+      _memoryLoaded = true;
+      _syncInitialLoading();
+    }
+
+    try {
+      _planSub ??= _repository.watchPlan(uid).listen(
+        (incoming) => _handleRemoteWeeklyPlan(uid, incoming),
+        onError: (_) {
+          if (_uid != uid) return;
+          _planLoaded = true;
+          _syncInitialLoading();
+          _errorMessage ??=
+              'Không thể tải lịch tuần đã lưu. Vui lòng kiểm tra kết nối mạng.';
+          notifyListeners();
+        },
+      );
+    } catch (_) {
+      _planLoaded = true;
+      _syncInitialLoading();
+    }
+
+    try {
+      _packingSub ??= _repository.watchPackingPlan(uid).listen(
+        (incoming) {
+          if (_uid != uid) return;
+          if (isInlineEditing && _mode == PlannerMode.travel) {
+            _pendingRemoteTravelPlan = incoming;
+            _hasPendingRemoteTravelPlan = true;
+            return;
+          }
+          _pendingRemoteTravelPlan = null;
+          _hasPendingRemoteTravelPlan = false;
+          _travelPlan = incoming;
+          if (incoming == null || incoming.days.isEmpty) {
+            _selectedTravelDay = 0;
+          } else if (_selectedTravelDay >= incoming.days.length) {
+            _selectedTravelDay = incoming.days.length - 1;
+          }
+          notifyListeners();
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  void _syncInitialLoading() {
+    if (_isLoading && _memoryLoaded && _planLoaded) {
+      _isLoading = false;
+    }
+  }
+
+  static bool _sameWeeklyPlan(WeeklyPlan? a, WeeklyPlan? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    return jsonEncode(a.toMap()) == jsonEncode(b.toMap());
+  }
+
+  void _handleRemoteWeeklyPlan(String uid, WeeklyPlan? incoming) {
+    if (_uid != uid) return;
+    if (incoming != null) {
+      final key = jsonEncode(incoming.toMap());
+      final echoIdx = _pendingPlanEchoes.indexOf(key);
+      if (echoIdx != -1) {
+        _pendingPlanEchoes.removeRange(0, echoIdx + 1);
+        _lastRemotePlan = incoming;
+        _planLoaded = true;
+        _syncInitialLoading();
+        return;
+      }
+    }
+    final wasLoaded = _planLoaded;
+    final changedFromLastRemote = !_sameWeeklyPlan(_lastRemotePlan, incoming);
+    _lastRemotePlan = incoming;
+    _planLoaded = true;
+    _syncInitialLoading();
+
+    if (isInlineEditing && _mode == PlannerMode.weekly && _draftPlan == null) {
+      _pendingRemotePlan = incoming;
+      _hasPendingRemotePlan = true;
+      if (wasLoaded && changedFromLastRemote) {
+        _noticeMessage = 'Lịch tuần vừa được cập nhật từ thiết bị khác.';
+      }
+      notifyListeners();
+      return;
+    }
+
+    if (_draftPlan != null) {
+      _savedPlan = incoming;
+      if (wasLoaded && changedFromLastRemote) {
+        _noticeMessage = 'Lịch tuần vừa được cập nhật từ thiết bị khác.';
+      }
+      notifyListeners();
+      return;
+    }
+
+    _pendingRemotePlan = null;
+    _hasPendingRemotePlan = false;
+    _savedPlan = incoming;
+    if (!wasLoaded) {
+      _selectedDay = _todayIndex(incoming);
+    } else if (incoming == null || incoming.days.isEmpty) {
+      _selectedDay = 0;
+    } else if (_selectedDay >= incoming.days.length) {
+      _selectedDay = incoming.days.length - 1;
+    }
+    notifyListeners();
   }
 
   @override
   void dispose() {
-    unawaited(_packingSub?.cancel());
-    _packingSub = null;
+    unawaited(detachRealtime());
     super.dispose();
   }
 
@@ -276,26 +425,6 @@ class PlannerViewModel extends ChangeNotifier {
     if (identical(items, _items)) return;
     _items = items;
     notifyListeners();
-  }
-
-  Future<void> _load(String uid) async {
-    try {
-      final memory = await _repository.loadStyleMemory(uid);
-      final plan = await _repository.loadPlan(uid);
-      if (_uid != uid) return;
-      _memory = memory;
-      _savedPlan = plan;
-      _draftPlan = null;
-      _selectedDay = _todayIndex(plan);
-    } catch (_) {
-      if (_uid != uid) return;
-      _errorMessage = 'Không thể tải lịch tuần đã lưu. Vui lòng kiểm tra kết nối mạng.';
-    } finally {
-      if (_uid == uid) {
-        _isLoading = false;
-        notifyListeners();
-      }
-    }
   }
 
   int _todayIndex(WeeklyPlan? plan) {
@@ -459,9 +588,13 @@ class PlannerViewModel extends ChangeNotifier {
     _memory = _items.isEmpty ? next : next.sanitized(validItemIds);
     notifyListeners();
     if (uid == null) return;
+    final echoKey = jsonEncode(_memory.toMap());
+    _pendingMemoryEchoes.add(echoKey);
+    if (_pendingMemoryEchoes.length > 20) _pendingMemoryEchoes.removeAt(0);
     try {
       await _repository.saveStyleMemory(uid, _memory);
     } catch (_) {
+      _pendingMemoryEchoes.remove(echoKey);
       _errorMessage = 'Chưa lưu được Gu thời trang. Vui lòng thử lại.';
       notifyListeners();
     }

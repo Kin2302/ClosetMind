@@ -55,12 +55,14 @@ public sealed class WeeklyOutfitService(
                 SoftPreferences: di.SoftPreferences,
                 StyleQueryEn: di.StyleQueryEn,
                 PinnedItemIds: day.AnchorItemIds ?? [],
-                GenderPreference: di.GenderPreference);
+                GenderPreference: di.GenderPreference,
+                StylePreset: request.StylePreset,
+                SlotQueriesEn: di.SlotQueriesEn);
         }).ToArray();
 
         var rec = await pipeline.RecommendAsync(
             aiDays,
-            new FashionAiPlanningGoal("weekly_no_repeat", "minimal", []),
+            new FashionAiPlanningGoal("weekly_no_repeat", "minimal", [], CandidatePoolSize: 8),
             items,
             request.StyleMemory,
             ct);
@@ -83,22 +85,42 @@ public sealed class WeeklyOutfitService(
         if (validResults.Length != request.Days.Count)
             throw new AiProviderException(422, notice ?? "Tủ đồ hiện chưa đủ món phù hợp để lập lịch tuần.");
 
-        var batchInputs = validResults.Select((w, idx) => new ExplanationOutfitInput(
-            request.Days[idx].Occasion,
-            daySpecs[idx].Weather,
-            FashionStylistPipeline.EnsureKnownItemIds(w.Outfit!.ItemIds, itemById))).ToArray();
+        var selectionDays = validResults.Select((w, idx) =>
+        {
+            var pool = w.Candidates is { Length: > 0 } ? w.Candidates : [w.Outfit!];
+            var candInputs = pool.Select(c => new SelectionCandidateInput(
+                c,
+                FashionStylistPipeline.EnsureKnownItemIds(c.ItemIds, itemById))).ToArray();
+            return new MultiDaySelectionDayInput(
+                w.DayIndex,
+                daySpecs[idx].DayLabel,
+                request.Days[idx].Occasion,
+                request.Days[idx].Note,
+                daySpecs[idx].Weather,
+                candInputs);
+        }).ToArray();
 
-        var copies = await pipeline.WriteExplanationsAsync(
-            new ExplanationBatchInput(request.StylePreset, null, batchInputs),
+        var selection = await pipeline.SelectMultiDayOutfitsAsync(
+            new MultiDaySelectionRequest(
+                Mode: "weekly_no_repeat",
+                StylePreset: request.StylePreset,
+                DestinationName: null,
+                DestinationSummary: null,
+                AlreadyPackedItemNames: null,
+                AdjacentItemNames: null,
+                Days: selectionDays),
             ct);
+
+        notice = FashionStylistPipeline.CombineNotices(notice, selection.FallbackNotice, null);
 
         var finalDays = new WeeklyDayOutfit[request.Days.Count];
         var anyRepeat = false;
         for (var i = 0; i < request.Days.Count; i++)
         {
-            var chosenIds = validResults[i].Outfit!.ItemIds;
+            var chosen = selection.Results[i];
+            var chosenIds = chosen.ItemIds;
             var hasRepeat = i > 0 && HasPrimaryRepeat(
-                validResults[i - 1].Outfit!.ItemIds,
+                finalDays[i - 1].ItemIds,
                 chosenIds,
                 itemById);
             if (hasRepeat) anyRepeat = true;
@@ -107,8 +129,8 @@ public sealed class WeeklyOutfitService(
                 request.Days[i].Date,
                 request.Days[i].Occasion,
                 chosenIds,
-                copies[i].Explanation,
-                copies[i].StyleBadges,
+                chosen.Explanation,
+                chosen.StyleBadges,
                 daySpecs[i].Weather,
                 hasRepeat);
         }
@@ -173,12 +195,14 @@ public sealed class WeeklyOutfitService(
                 PackMode: "minimal",
                 ExcludedOutfits: excluded,
                 SwapDayIndex: swapIdx,
-                LockedDays: lockedDays),
+                LockedDays: lockedDays,
+                CandidatePoolSize: 8),
             items,
             request.StyleMemory,
             ct);
 
-        var targetResult = rec.Weekly.FirstOrDefault(w => w.DayIndex == swapIdx)?.Outfit;
+        var targetDayResult = rec.Weekly.FirstOrDefault(w => w.DayIndex == swapIdx);
+        var targetResult = targetDayResult?.Outfit;
         var weatherNotice = request.Location is not null && weatherResult.Unavailable
             ? "Không lấy được dự báo thời tiết lúc này; ngày này được phối theo dịp mặc và tủ đồ."
             : null;
@@ -189,20 +213,41 @@ public sealed class WeeklyOutfitService(
             return new(null, "exhausted", notice, intent.Understood, missing);
 
         var itemById = items.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
-        var chosenItems = FashionStylistPipeline.EnsureKnownItemIds(targetResult.ItemIds, itemById);
-        var copies = await pipeline.WriteExplanationsAsync(
-            new ExplanationBatchInput(request.StylePreset, null, [new ExplanationOutfitInput(request.TargetDay.Occasion, dayWeather, chosenItems)]),
+        var pool = targetDayResult!.Candidates is { Length: > 0 } ? targetDayResult.Candidates : [targetResult];
+        var candInputs = pool.Select(c => new SelectionCandidateInput(
+            c,
+            FashionStylistPipeline.EnsureKnownItemIds(c.ItemIds, itemById))).ToArray();
+
+        var adjacentNames = new[] { request.PreviousDayItemIds, request.NextDayItemIds }
+            .Where(arr => arr is { Length: > 0 })
+            .SelectMany(arr => arr!)
+            .Distinct(StringComparer.Ordinal)
+            .Select(id => itemById.TryGetValue(id, out var it) ? it.Name : id)
+            .ToArray();
+
+        var selection = await pipeline.SelectMultiDayOutfitsAsync(
+            new MultiDaySelectionRequest(
+                Mode: "weekly_no_repeat",
+                StylePreset: request.StylePreset,
+                DestinationName: null,
+                DestinationSummary: null,
+                AlreadyPackedItemNames: null,
+                AdjacentItemNames: adjacentNames.Length > 0 ? adjacentNames : null,
+                Days: [new MultiDaySelectionDayInput(swapIdx, targetLabel, request.TargetDay.Occasion, request.TargetDay.Note, dayWeather, candInputs)]),
             ct);
 
-        var hasRepeat = (request.PreviousDayItemIds is { Length: > 0 } && HasPrimaryRepeat(request.PreviousDayItemIds, targetResult.ItemIds, itemById)) ||
-                        (request.NextDayItemIds is { Length: > 0 } && HasPrimaryRepeat(request.NextDayItemIds, targetResult.ItemIds, itemById));
+        var chosen = selection.Results[0];
+        notice = FashionStylistPipeline.CombineNotices(notice, selection.FallbackNotice, null);
+
+        var hasRepeat = (request.PreviousDayItemIds is { Length: > 0 } && HasPrimaryRepeat(request.PreviousDayItemIds, chosen.ItemIds, itemById)) ||
+                        (request.NextDayItemIds is { Length: > 0 } && HasPrimaryRepeat(request.NextDayItemIds, chosen.ItemIds, itemById));
 
         var dayOutfit = new WeeklyDayOutfit(
             request.TargetDay.Date,
             request.TargetDay.Occasion,
-            targetResult.ItemIds,
-            copies[0].Explanation,
-            copies[0].StyleBadges,
+            chosen.ItemIds,
+            chosen.Explanation,
+            chosen.StyleBadges,
             dayWeather,
             hasRepeat);
 
@@ -238,7 +283,9 @@ public sealed class WeeklyOutfitService(
             SoftPreferences: di.SoftPreferences,
             StyleQueryEn: di.StyleQueryEn,
             PinnedItemIds: anchorItemIds ?? [],
-            GenderPreference: di.GenderPreference));
+            GenderPreference: di.GenderPreference,
+            StylePreset: null,
+            SlotQueriesEn: di.SlotQueriesEn));
 
         if (nextDayItemIds is { Length: > 0 })
         {

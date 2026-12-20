@@ -68,14 +68,21 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
     _errorMessage = null;
     _noticeMessage = null;
     _notify();
+    final echoKey = jsonEncode(draft.toMap());
+    _pendingPlanEchoes.add(echoKey);
+    if (_pendingPlanEchoes.length > 20) _pendingPlanEchoes.removeAt(0);
     try {
       await _repository.savePlan(uid, draft);
       if (_uid != uid) return false;
       _savedPlan = draft;
+      _lastRemotePlan = draft;
+      _pendingRemotePlan = null;
+      _hasPendingRemotePlan = false;
       _draftPlan = null;
       _noticeMessage = 'Đã lưu lịch phối tuần.';
       return true;
     } catch (_) {
+      _pendingPlanEchoes.remove(echoKey);
       if (_uid == uid) {
         _errorMessage =
             'Chưa lưu được lịch lên đám mây. Bạn có thể bấm Lưu lại.';
@@ -210,9 +217,16 @@ extension PlannerViewModelWeeklyQuick on PlannerViewModel {
   }
 
   Future<void> _persistPlan(String uid, WeeklyPlan target) async {
+    final echoKey = jsonEncode(target.toMap());
+    _pendingPlanEchoes.add(echoKey);
+    if (_pendingPlanEchoes.length > 20) _pendingPlanEchoes.removeAt(0);
     try {
       await _repository.savePlan(uid, target);
+      if (_uid == uid) {
+        _lastRemotePlan = target;
+      }
     } catch (_) {
+      _pendingPlanEchoes.remove(echoKey);
       if (_uid == uid) {
         _errorMessage = 'Đã phối xong nhưng chưa lưu được lịch lên đám mây.';
       }

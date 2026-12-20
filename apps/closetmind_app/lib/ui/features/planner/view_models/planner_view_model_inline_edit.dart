@@ -192,6 +192,9 @@ extension PlannerViewModelInlineEdit on PlannerViewModel {
         );
       }
       _clearInlineEditState();
+      if (_hasPendingRemoteTravelPlan) {
+        _applyPendingRemoteTravelPlan();
+      }
       _notify();
       return;
     }
@@ -212,6 +215,9 @@ extension PlannerViewModelInlineEdit on PlannerViewModel {
       }
     }
     _clearInlineEditState();
+    if (_draftPlan == null && _hasPendingRemotePlan) {
+      _applyPendingRemotePlan();
+    }
     _notify();
   }
 
@@ -222,9 +228,14 @@ extension PlannerViewModelInlineEdit on PlannerViewModel {
       final uid = _uid;
       _clearInlineEditState();
       if (!shouldPersistTravel || uid == null || targetTravel == null) {
+        if (_hasPendingRemoteTravelPlan) {
+          _applyPendingRemoteTravelPlan();
+        }
         _notify();
         return true;
       }
+      _pendingRemoteTravelPlan = null;
+      _hasPendingRemoteTravelPlan = false;
       _isMutating = true;
       _errorMessage = null;
       _notify();
@@ -254,20 +265,30 @@ extension PlannerViewModelInlineEdit on PlannerViewModel {
     final uid = _uid;
     _clearInlineEditState();
     if (!shouldPersist || uid == null || targetPlan == null) {
+      if (_draftPlan == null && _hasPendingRemotePlan) {
+        _applyPendingRemotePlan();
+      }
       _notify();
       return true;
     }
 
+    _pendingRemotePlan = null;
+    _hasPendingRemotePlan = false;
     _isMutating = true;
     _errorMessage = null;
     _notify();
+    final echoKey = jsonEncode(targetPlan.toMap());
+    _pendingPlanEchoes.add(echoKey);
+    if (_pendingPlanEchoes.length > 20) _pendingPlanEchoes.removeAt(0);
     try {
       await _repository.savePlan(uid, targetPlan);
       if (_uid == uid) {
+        _lastRemotePlan = targetPlan;
         _noticeMessage = 'Đã lưu bộ phối đã chỉnh tay.';
       }
       return true;
     } catch (_) {
+      _pendingPlanEchoes.remove(echoKey);
       if (_uid == uid) {
         _errorMessage = 'Chưa lưu được chỉnh sửa lên đám mây. Vui lòng thử lại.';
       }
@@ -330,6 +351,30 @@ extension PlannerViewModelInlineEdit on PlannerViewModel {
       _draftPlan = updatedPlan;
     } else {
       _savedPlan = updatedPlan;
+    }
+  }
+
+  void _applyPendingRemotePlan() {
+    final next = _pendingRemotePlan;
+    _pendingRemotePlan = null;
+    _hasPendingRemotePlan = false;
+    _savedPlan = next;
+    if (next == null || next.days.isEmpty) {
+      _selectedDay = 0;
+    } else if (_selectedDay >= next.days.length) {
+      _selectedDay = next.days.length - 1;
+    }
+  }
+
+  void _applyPendingRemoteTravelPlan() {
+    final next = _pendingRemoteTravelPlan;
+    _pendingRemoteTravelPlan = null;
+    _hasPendingRemoteTravelPlan = false;
+    _travelPlan = next;
+    if (next == null || next.days.isEmpty) {
+      _selectedTravelDay = 0;
+    } else if (_selectedTravelDay >= next.days.length) {
+      _selectedTravelDay = next.days.length - 1;
     }
   }
 

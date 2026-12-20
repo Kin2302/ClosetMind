@@ -82,6 +82,7 @@ class FirestoreWardrobeRepository implements WardrobeRepository {
       'occasions': updated.occasions,
       'imageUrl': updated.imageUrl,
       'imagePublicId': updated.imagePublicId,
+      'localAssetPath': updated.localAssetPath,
       'price': updated.price,
       'updatedAt': Timestamp.fromDate(updated.updatedAt),
     };

@@ -335,11 +335,13 @@ class OutfitScorerAdapter:
         self,
         embs_list: list[np.ndarray],
         cats_list: list[list[int]],
+        temperature: float = 3.0,
     ) -> list[float] | None:
-        """Return CP probabilities in [0, 1] when trained weights are loaded; None in fallback mode."""
+        """Return temperature-scaled CP probabilities in [0, 1] when trained weights are loaded; None in fallback mode."""
         if self.backend_mode == "heuristic_fallback" or not embs_list:
             return None
 
+        temp = max(float(temperature), 0.5)
         batch_size = len(embs_list)
         max_len = max(len(c) for c in cats_list)
         item_embs = np.zeros((batch_size, max_len, EMBED_DIM), dtype=np.float32)
@@ -361,7 +363,7 @@ class OutfitScorerAdapter:
                     "padding_mask": padding_mask,
                 },
             )[0]
-            probs = 1.0 / (1.0 + np.exp(-logits))
+            probs = 1.0 / (1.0 + np.exp(-logits / temp))
             return [float(x) for x in probs]
 
         assert self.pt_model is not None
@@ -371,7 +373,7 @@ class OutfitScorerAdapter:
                 torch.from_numpy(item_cats),
                 torch.from_numpy(padding_mask),
             )
-            probs = torch.sigmoid(logits).cpu().numpy()
+            probs = torch.sigmoid(logits / temp).cpu().numpy()
         return [float(x) for x in probs]
 
     def query_complementary(

@@ -4,8 +4,10 @@ import '../../domain/models/planner_models.dart';
 import '../../domain/models/travel_packing_models.dart';
 
 abstract class PlannerRepository {
+  Stream<StyleMemory> watchStyleMemory(String uid);
   Future<StyleMemory> loadStyleMemory(String uid);
   Future<void> saveStyleMemory(String uid, StyleMemory memory);
+  Stream<WeeklyPlan?> watchPlan(String uid);
   Future<WeeklyPlan?> loadPlan(String uid);
   Future<void> savePlan(String uid, WeeklyPlan plan);
 
@@ -54,6 +56,11 @@ class FirestorePlannerRepository implements PlannerRepository {
       .doc('current');
 
   @override
+  Stream<StyleMemory> watchStyleMemory(String uid) => _memoryDoc(uid)
+      .snapshots()
+      .map((snapshot) => StyleMemory.fromMap(snapshot.data()));
+
+  @override
   Future<StyleMemory> loadStyleMemory(String uid) async {
     final snapshot = await _memoryDoc(uid).get();
     return StyleMemory.fromMap(snapshot.data());
@@ -62,6 +69,11 @@ class FirestorePlannerRepository implements PlannerRepository {
   @override
   Future<void> saveStyleMemory(String uid, StyleMemory memory) =>
       _memoryDoc(uid).set({...memory.toMap(), 'updatedAt': Timestamp.now()});
+
+  @override
+  Stream<WeeklyPlan?> watchPlan(String uid) => _planDoc(uid)
+      .snapshots()
+      .map((snapshot) => snapshot.exists ? WeeklyPlan.tryParse(snapshot.data()) : null);
 
   @override
   Future<WeeklyPlan?> loadPlan(String uid) async {

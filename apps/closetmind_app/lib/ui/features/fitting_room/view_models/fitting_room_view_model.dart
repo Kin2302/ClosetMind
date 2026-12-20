@@ -54,6 +54,7 @@ class FittingRoomViewModel extends ChangeNotifier {
   List<RoomVote> _votes = const [];
   List<RoomComment> _comments = const [];
 
+  StreamSubscription<List<FittingRoom>>? _hostedRoomsSub;
   StreamSubscription<FittingRoom?>? _roomSub;
   StreamSubscription<List<RoomMember>>? _membersSub;
   StreamSubscription<List<RoomGarmentSnapshot>>? _rackSub;
@@ -277,6 +278,13 @@ class FittingRoomViewModel extends ChangeNotifier {
   void _notify() => notifyListeners();
 
   Future<void> detachRealtime() async {
+    final hostedSub = _hostedRoomsSub;
+    _hostedRoomsSub = null;
+    await hostedSub?.cancel();
+    await _cancelActiveRoomSubscriptions();
+  }
+
+  Future<void> _cancelActiveRoomSubscriptions() async {
     final subs = [
       _roomSub,
       _membersSub,
@@ -296,19 +304,47 @@ class FittingRoomViewModel extends ChangeNotifier {
     );
   }
 
+  void _startHostedRoomsWatch(String uid) {
+    if (_hostedRoomsSub != null) return;
+    _isLoadingLobby = true;
+    try {
+      _hostedRoomsSub = _repository.watchHostedOpenRooms(uid).listen(
+        (rooms) {
+          if (_user?.uid != uid) return;
+          _hostedRooms = rooms;
+          _isLoadingLobby = false;
+          notifyListeners();
+        },
+        onError: (_) {
+          if (_user?.uid != uid) return;
+          _isLoadingLobby = false;
+          notifyListeners();
+        },
+      );
+    } catch (_) {
+      _isLoadingLobby = false;
+    }
+  }
+
   void bindUser(AppUser? user) {
     if (_user?.uid == user?.uid) {
       _user = user;
-      if (user != null && _activeRoom != null && _roomSub == null) {
-        _enterRoom(_activeRoom!);
+      if (user != null) {
+        if (_hostedRoomsSub == null) {
+          _startHostedRoomsWatch(user.uid);
+        }
+        if (_activeRoom != null && _roomSub == null) {
+          _enterRoom(_activeRoom!);
+        }
       }
       return;
     }
     _user = user;
     _tryOnSeq++;
-    _cancelSubscriptions();
+    unawaited(detachRealtime());
     _activeRoom = null;
     _hostedRooms = const [];
+    _isLoadingLobby = false;
     _members = const [];
     _rackItems = const [];
     _looks = const [];
@@ -320,6 +356,9 @@ class FittingRoomViewModel extends ChangeNotifier {
     _noticeMessage = null;
     _closingBySelfCode = null;
     _pendingOpenInviteSheet = false;
+    if (user != null) {
+      _startHostedRoomsWatch(user.uid);
+    }
     notifyListeners();
   }
 
@@ -439,7 +478,7 @@ class FittingRoomViewModel extends ChangeNotifier {
   }
 
   void _cancelSubscriptions() {
-    unawaited(detachRealtime());
+    unawaited(_cancelActiveRoomSubscriptions());
   }
 
   void _resetTryOnState() {
@@ -481,7 +520,7 @@ class FittingRoomViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _tryOnSeq++;
-    _cancelSubscriptions();
+    unawaited(detachRealtime());
     super.dispose();
   }
 }

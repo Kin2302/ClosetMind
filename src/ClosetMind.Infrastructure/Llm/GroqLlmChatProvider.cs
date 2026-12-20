@@ -28,70 +28,106 @@ public sealed class GroqLlmChatProvider(
         if (keys.Count == 0)
             throw new AiProviderException(503, "Chưa cấu hình Groq:ApiKey trên API.");
 
-        var model = ResolveModel(settings, request.TaskRole);
-        var payload = BuildPayload(model, request);
+        var candidateModels = ResolveCandidateModels(settings, request.TaskRole);
+        AiProviderException? lastError = null;
 
-        var attemptKeys = keyPool.GetAttemptOrder(Name, keys);
-        var limit = Math.Min(attemptKeys.Count, MaxKeyAttempts);
-
-        for (var i = 0; i < limit; i++)
+        for (var m = 0; m < candidateModels.Length; m++)
         {
-            var key = attemptKeys[i];
-            var hasNext = i < limit - 1;
+            var model = candidateModels[m];
+            var hasNextModel = m < candidateModels.Length - 1;
+            var payload = BuildPayload(model, request);
+            var keyBucket = $"{Name}:{model}";
 
-            using var message = new HttpRequestMessage(HttpMethod.Post, "https://api.groq.com/openai/v1/chat/completions")
-            {
-                Content = JsonContent.Create(payload)
-            };
-            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-
-            using var client = clients.CreateClient("Groq");
-            using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
-
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            {
-                keyPool.MarkRateLimited(Name, key, ApiKeyPool.ReadRetryAfter(response.Headers));
-                if (hasNext) continue;
-                AiProviderException.EnsureSuccessStatusCode(response.StatusCode, false);
-            }
-
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            {
-                keyPool.MarkAuthInvalid(Name, key);
-                if (hasNext) continue;
-                AiProviderException.EnsureSuccessStatusCode(response.StatusCode, false);
-            }
-
-            AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
-
+            IReadOnlyList<string> attemptKeys;
             try
             {
-                await using var stream = await response.Content.ReadAsStreamAsync(ct);
-                var bytes = await TryOnImageHelper.ReadBoundedAsync(stream, request.MaxResponseBytes, 502, ct);
-                using var envelope = JsonDocument.Parse(bytes);
-                var choice = envelope.RootElement.GetProperty("choices")[0];
-                if (choice.TryGetProperty("finish_reason", out var finish) &&
-                    finish.ValueKind == JsonValueKind.String &&
-                    finish.GetString() != "stop")
-                    throw new JsonException();
-                var reply = choice.GetProperty("message");
-                if (reply.TryGetProperty("refusal", out var refusal) && refusal.ValueKind != JsonValueKind.Null)
-                    throw new JsonException();
-                var content = reply.GetProperty("content").GetString();
-                ct.ThrowIfCancellationRequested();
-                return content ?? "";
+                attemptKeys = keyPool.GetAttemptOrder(keyBucket, keys);
             }
-            catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
+            catch (AiProviderException ex) when (hasNextModel && ex.StatusCode == 429)
             {
-                throw new AiProviderException(502, "AI trả dữ liệu không hợp lệ. Bạn có thể thử lại.", isTransient: true);
+                lastError = ex;
+                continue;
             }
-            catch (IOException)
+            var limit = Math.Min(attemptKeys.Count, MaxKeyAttempts);
+
+            for (var i = 0; i < limit; i++)
             {
-                throw new AiProviderException(502, "Mất kết nối khi đọc dữ liệu AI. Hãy thử lại.", isTransient: true);
+                var key = attemptKeys[i];
+                var hasNextKey = i < limit - 1;
+
+                using var message = new HttpRequestMessage(HttpMethod.Post, "https://api.groq.com/openai/v1/chat/completions")
+                {
+                    Content = JsonContent.Create(payload)
+                };
+                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+
+                using var client = clients.CreateClient("Groq");
+                using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
+
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    keyPool.MarkRateLimited(keyBucket, key, ApiKeyPool.ReadRetryAfter(response.Headers));
+                    if (hasNextKey) continue;
+                    lastError = new AiProviderException(429, "Dịch vụ AI đang giới hạn lượt dùng. Vui lòng thử lại sau.", isTransient: true);
+                    if (hasNextModel) break;
+                    AiProviderException.EnsureSuccessStatusCode(response.StatusCode, false);
+                }
+
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                {
+                    keyPool.MarkAuthInvalid(keyBucket, key);
+                    if (hasNextKey) continue;
+                    AiProviderException.EnsureSuccessStatusCode(response.StatusCode, false);
+                }
+
+                AiProviderException.EnsureSuccessStatusCode(response.StatusCode, response.IsSuccessStatusCode);
+
+                try
+                {
+                    await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                    var bytes = await TryOnImageHelper.ReadBoundedAsync(stream, request.MaxResponseBytes, 502, ct);
+                    using var envelope = JsonDocument.Parse(bytes);
+                    var choice = envelope.RootElement.GetProperty("choices")[0];
+                    if (choice.TryGetProperty("finish_reason", out var finish) &&
+                        finish.ValueKind == JsonValueKind.String &&
+                        finish.GetString() != "stop")
+                        throw new JsonException();
+                    var reply = choice.GetProperty("message");
+                    if (reply.TryGetProperty("refusal", out var refusal) && refusal.ValueKind != JsonValueKind.Null)
+                        throw new JsonException();
+                    var content = reply.GetProperty("content").GetString();
+                    ct.ThrowIfCancellationRequested();
+                    return content ?? "";
+                }
+                catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
+                {
+                    throw new AiProviderException(502, "AI trả dữ liệu không hợp lệ. Bạn có thể thử lại.", isTransient: true);
+                }
+                catch (IOException)
+                {
+                    throw new AiProviderException(502, "Mất kết nối khi đọc dữ liệu AI. Hãy thử lại.", isTransient: true);
+                }
             }
         }
 
-        throw new AiProviderException(429, "Dịch vụ AI đang giới hạn lượt dùng. Vui lòng thử lại sau.", isTransient: true);
+        throw lastError ?? new AiProviderException(429, "Dịch vụ AI đang giới hạn lượt dùng. Vui lòng thử lại sau.", isTransient: true);
+    }
+
+    private static string[] ResolveCandidateModels(GroqOptions settings, LlmTaskRole role)
+    {
+        var primary = ResolveModel(settings, role);
+        var list = new List<string>(1 + (settings.FallbackModels?.Length ?? 0)) { primary };
+        if (settings.FallbackModels is { Length: > 0 })
+        {
+            foreach (var fb in settings.FallbackModels)
+            {
+                if (string.IsNullOrWhiteSpace(fb)) continue;
+                var trimmed = fb.Trim();
+                if (!list.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                    list.Add(trimmed);
+            }
+        }
+        return [.. list];
     }
 
     private static string ResolveModel(GroqOptions settings, LlmTaskRole role) => role switch

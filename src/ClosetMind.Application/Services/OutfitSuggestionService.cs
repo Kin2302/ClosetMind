@@ -26,24 +26,25 @@ public sealed class OutfitSuggestionService(
         if (!OutfitValidation.CanSatisfyAnchors(items, request.AnchorItemIds, out var anchorError))
             throw new AiProviderException(422, anchorError!);
 
-        var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
         DailyWeatherSummary? todayWeather = null;
         if (request.Location is not null)
         {
             var weatherResult = await weather.GetDailyForecastAsync(request.Location, ct);
-            weatherResult.ByDate.TryGetValue(today, out todayWeather);
+            todayWeather = ResolveTodayWeather(weatherResult.ByDate, time.GetUtcNow());
         }
 
-        var intent = await pipeline.ParseIntentAsync(
-            new IntentParseInput(
-                Mode: "single_top3",
-                StylePreset: request.StylePreset,
-                GenderPreference: request.StyleMemory?.GenderPreference,
-                PreferredColors: request.StyleMemory?.PreferredColors?.ToArray() ?? [],
-                PreferredStyleTags: request.StyleMemory?.PreferredStyleTags?.ToArray() ?? [],
-                Destination: null,
-                Days: [new IntentDaySpec("Hôm nay", request.Occasion, request.Preferences, todayWeather)]),
-            ct);
+        var intentInput = new IntentParseInput(
+            Mode: "single_top3",
+            StylePreset: request.StylePreset,
+            GenderPreference: request.StyleMemory?.GenderPreference,
+            PreferredColors: request.StyleMemory?.PreferredColors?.ToArray() ?? [],
+            PreferredStyleTags: request.StyleMemory?.PreferredStyleTags?.ToArray() ?? [],
+            Destination: null,
+            Days: [new IntentDaySpec("Hôm nay", request.Occasion, request.Preferences, todayWeather)]);
+
+        var intent = string.IsNullOrWhiteSpace(request.Preferences)
+            ? pipeline.BuildFastDayIntent(intentInput)
+            : await pipeline.ParseIntentAsync(intentInput, ct);
 
         var dayIntent = intent.Days[0];
         var dayPlan = new FashionAiDayPlan(
@@ -56,12 +57,15 @@ public sealed class OutfitSuggestionService(
             SoftPreferences: dayIntent.SoftPreferences,
             StyleQueryEn: dayIntent.StyleQueryEn,
             PinnedItemIds: request.AnchorItemIds ?? [],
-            GenderPreference: dayIntent.GenderPreference);
+            GenderPreference: dayIntent.GenderPreference,
+            StylePreset: request.StylePreset,
+            SlotQueriesEn: dayIntent.SlotQueriesEn);
 
         var goal = new FashionAiPlanningGoal(
             Mode: "single_top3",
             PackMode: "minimal",
-            ExcludedOutfits: request.ExcludedOutfits);
+            ExcludedOutfits: request.ExcludedOutfits,
+            CandidatePoolSize: 12);
 
         var rec = await pipeline.RecommendAsync([dayPlan], goal, items, request.StyleMemory, ct);
         var notice = FashionStylistPipeline.CombineNotices(rec.Notice, rec.SoftRelaxNote, rec.ConflictNotes);
@@ -71,21 +75,45 @@ public sealed class OutfitSuggestionService(
             return new([], rec.Status, notice, intent.Understood, missing);
 
         var itemById = items.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
-        var batchInputs = rec.Outfits
-            .Select(o => new ExplanationOutfitInput(
-                request.Occasion,
-                todayWeather,
+        var candidates = rec.Outfits
+            .Select(o => new SelectionCandidateInput(
+                o,
                 FashionStylistPipeline.EnsureKnownItemIds(o.ItemIds, itemById)))
             .ToArray();
 
-        var copies = await pipeline.WriteExplanationsAsync(
-            new ExplanationBatchInput(request.StylePreset, null, batchInputs),
+        var selection = await pipeline.SelectSingleOutfitsAsync(
+            new SingleSelectionRequest(
+                request.Occasion,
+                request.Preferences,
+                request.StylePreset,
+                todayWeather,
+                candidates),
             ct);
 
-        var outfits = rec.Outfits
-            .Select((o, idx) => new OutfitSuggestion(o.ItemIds, copies[idx].Explanation, copies[idx].StyleBadges))
+        var outfits = selection.Results
+            .Select(r => new OutfitSuggestion(r.ItemIds, r.Explanation, r.StyleBadges))
             .ToArray();
+        notice = FashionStylistPipeline.CombineNotices(notice, selection.FallbackNotice, null);
 
         return new(outfits, rec.Status, notice, intent.Understood, missing);
+    }
+
+    public static DailyWeatherSummary? ResolveTodayWeather(
+        IReadOnlyDictionary<DateOnly, DailyWeatherSummary> byDate,
+        DateTimeOffset utcNow)
+    {
+        if (byDate.Count == 0)
+            return null;
+
+        // Open-Meteo returns daily buckets in local timezone (Asia/Ho_Chi_Minh = UTC+7).
+        var todayVn = DateOnly.FromDateTime(utcNow.UtcDateTime.AddHours(7));
+        if (byDate.TryGetValue(todayVn, out var vnWeather))
+            return vnWeather;
+
+        var todayUtc = DateOnly.FromDateTime(utcNow.UtcDateTime);
+        if (byDate.TryGetValue(todayUtc, out var utcWeather))
+            return utcWeather;
+
+        return byDate.OrderBy(kv => kv.Key).First().Value;
     }
 }

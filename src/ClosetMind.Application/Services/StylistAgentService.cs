@@ -137,12 +137,14 @@ public sealed class StylistAgentService(
                 SoftPreferences: di.SoftPreferences,
                 StyleQueryEn: di.StyleQueryEn,
                 PinnedItemIds: day.AnchorItemIds ?? [],
-                GenderPreference: di.GenderPreference);
+                GenderPreference: di.GenderPreference,
+                StylePreset: request.StylePreset,
+                SlotQueriesEn: di.SlotQueriesEn);
         }).ToArray();
 
         var rec = await pipeline.RecommendAsync(
             aiDays,
-            new FashionAiPlanningGoal("travel_capsule", packingMode, []),
+            new FashionAiPlanningGoal("travel_capsule", packingMode, [], CandidatePoolSize: 8),
             items,
             request.StyleMemory,
             ct);
@@ -159,15 +161,32 @@ public sealed class StylistAgentService(
             throw new AiProviderException(422, errNotice ?? "Tủ đồ hiện chưa đủ món phù hợp để xếp vali cho chuyến đi này.");
         }
 
-        // Step 5: Batch 1-shot LLM explanations for chosen days
+        // Step 5: Holistic multi-day selection + explanations via Groq #2
         var itemById = items.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
-        var batchInputs = travelDays.Select((d, idx) => new ExplanationOutfitInput(
-            request.Days[idx].Occasion,
-            daySpecs[idx].Weather,
-            FashionStylistPipeline.EnsureKnownItemIds(d.Outfit!.ItemIds, itemById))).ToArray();
+        var selectionDays = travelDays.Select((d, idx) =>
+        {
+            var pool = d.Candidates is { Length: > 0 } ? d.Candidates : [d.Outfit!];
+            var candInputs = pool.Select(c => new SelectionCandidateInput(
+                c,
+                FashionStylistPipeline.EnsureKnownItemIds(c.ItemIds, itemById))).ToArray();
+            return new MultiDaySelectionDayInput(
+                d.DayIndex,
+                daySpecs[idx].DayLabel,
+                request.Days[idx].Occasion,
+                request.Days[idx].Note,
+                daySpecs[idx].Weather,
+                candInputs);
+        }).ToArray();
 
-        var copies = await pipeline.WriteExplanationsAsync(
-            new ExplanationBatchInput(request.StylePreset, insight.ResolvedName, batchInputs),
+        var selection = await pipeline.SelectMultiDayOutfitsAsync(
+            new MultiDaySelectionRequest(
+                Mode: "travel_capsule",
+                StylePreset: request.StylePreset,
+                DestinationName: insight.ResolvedName,
+                DestinationSummary: insight.VibeSummary,
+                AlreadyPackedItemNames: null,
+                AdjacentItemNames: null,
+                Days: selectionDays),
             ct);
 
         var finalDays = new WeeklyDayOutfit[request.Days.Count];
@@ -177,8 +196,9 @@ public sealed class StylistAgentService(
         for (var i = 0; i < request.Days.Count; i++)
         {
             var d = request.Days[i];
-            var chosenIds = travelDays[i].Outfit!.ItemIds;
-            var chosenItems = batchInputs[i].Items;
+            var chosen = selection.Results[i];
+            var chosenIds = chosen.ItemIds;
+            var chosenItems = FashionStylistPipeline.EnsureKnownItemIds(chosenIds, itemById);
             var currentMainSet = TravelPackingAssembler.ExtractMainItemIds(chosenIds, itemById);
             var hasAdjacentRepeat = prevMainSet is not null && prevMainSet.SetEquals(currentMainSet);
             prevMainSet = currentMainSet;
@@ -187,8 +207,8 @@ public sealed class StylistAgentService(
                 d.Date,
                 d.Occasion,
                 chosenIds,
-                copies[i].Explanation,
-                copies[i].StyleBadges,
+                chosen.Explanation,
+                chosen.StyleBadges,
                 daySpecs[i].Weather,
                 HasAdjacentRepeat: hasAdjacentRepeat);
             allOrderedItems.AddRange(chosenItems);
@@ -206,7 +226,7 @@ public sealed class StylistAgentService(
             composeLatency));
 
         var travelNotice = TravelPackingAssembler.ComposeTravelNotice(weatherMode == "seasonal_climate", daysUntilStart > 13, packingSummary);
-        var notice = FashionStylistPipeline.CombineNotices(travelNotice, rec.SoftRelaxNote, [.. rec.ConflictNotes, .. (string.IsNullOrWhiteSpace(rec.Notice) ? Array.Empty<string>() : [rec.Notice])]);
+        var notice = FashionStylistPipeline.CombineNotices(travelNotice, rec.SoftRelaxNote, [.. rec.ConflictNotes, .. (string.IsNullOrWhiteSpace(rec.Notice) ? Array.Empty<string>() : [rec.Notice]), .. (string.IsNullOrWhiteSpace(selection.FallbackNotice) ? Array.Empty<string>() : [selection.FallbackNotice])]);
 
         return new TravelPackResponse(insight, finalDays, packingSummary, [.. steps], rec.Status, notice, intent.Understood, missingAlerts);
     }
@@ -285,13 +305,15 @@ public sealed class StylistAgentService(
                 ExcludedOutfits: excluded,
                 SwapDayIndex: swapIdx,
                 LockedDays: lockedDays,
-                PreferredPackedItemIds: preferredPacked),
+                PreferredPackedItemIds: preferredPacked,
+                CandidatePoolSize: 8),
             items,
             request.StyleMemory,
             ct);
         var composeLatency = Math.Max(0, (int)Math.Round(Stopwatch.GetElapsedTime(composeStart).TotalMilliseconds));
 
-        var targetOutfit = rec.Travel?.Days.FirstOrDefault(d => d.DayIndex == swapIdx)?.Outfit;
+        var targetDayResult = rec.Travel?.Days.FirstOrDefault(d => d.DayIndex == swapIdx);
+        var targetOutfit = targetDayResult?.Outfit;
         var hasNewOutfit = rec.Status != "exhausted" && targetOutfit is not null && targetOutfit.ItemIds.Length > 0;
 
         var steps = new[]
@@ -320,12 +342,36 @@ public sealed class StylistAgentService(
             return new TravelSwapDayResponse(null, steps, "exhausted", notice ?? "Đã hết phương án phối mới khác với các bộ đã xem cho ngày này.", intent.Understood, missing);
 
         var itemById = items.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
-        var chosenItems = FashionStylistPipeline.EnsureKnownItemIds(targetOutfit!.ItemIds, itemById);
-        var copies = await pipeline.WriteExplanationsAsync(
-            new ExplanationBatchInput(request.StylePreset, request.Destination.Trim(), [new ExplanationOutfitInput(request.TargetDay.Occasion, dayWeather, chosenItems)]),
+        var pool = targetDayResult!.Candidates is { Length: > 0 } ? targetDayResult.Candidates : [targetOutfit!];
+        var candInputs = pool.Select(c => new SelectionCandidateInput(
+            c,
+            FashionStylistPipeline.EnsureKnownItemIds(c.ItemIds, itemById))).ToArray();
+
+        var packedNames = preferredPacked
+            .Select(id => itemById.TryGetValue(id, out var it) ? it.Name : id)
+            .ToArray();
+        var adjacentNames = new[] { request.PreviousDayItemIds, request.NextDayItemIds }
+            .Where(arr => arr is { Length: > 0 })
+            .SelectMany(arr => arr!)
+            .Distinct(StringComparer.Ordinal)
+            .Select(id => itemById.TryGetValue(id, out var it) ? it.Name : id)
+            .ToArray();
+
+        var selection = await pipeline.SelectMultiDayOutfitsAsync(
+            new MultiDaySelectionRequest(
+                Mode: "travel_capsule",
+                StylePreset: request.StylePreset,
+                DestinationName: request.Destination.Trim(),
+                DestinationSummary: request.DestinationSummary?.Trim(),
+                AlreadyPackedItemNames: packedNames.Length > 0 ? packedNames : null,
+                AdjacentItemNames: adjacentNames.Length > 0 ? adjacentNames : null,
+                Days: [new MultiDaySelectionDayInput(swapIdx, targetLabel, request.TargetDay.Occasion, request.TargetDay.Note, dayWeather, candInputs)]),
             ct);
 
-        var currentMainSet = TravelPackingAssembler.ExtractMainItemIds(targetOutfit.ItemIds, itemById);
+        var chosen = selection.Results[0];
+        notice = FashionStylistPipeline.CombineNotices(notice, selection.FallbackNotice, null);
+
+        var currentMainSet = TravelPackingAssembler.ExtractMainItemIds(chosen.ItemIds, itemById);
         var prevMainSet = request.PreviousDayItemIds is { Length: > 0 }
             ? TravelPackingAssembler.ExtractMainItemIds(request.PreviousDayItemIds, itemById)
             : null;
@@ -338,9 +384,9 @@ public sealed class StylistAgentService(
         var dayOutfit = new WeeklyDayOutfit(
             request.TargetDay.Date,
             request.TargetDay.Occasion,
-            targetOutfit.ItemIds,
-            copies[0].Explanation,
-            copies[0].StyleBadges,
+            chosen.ItemIds,
+            chosen.Explanation,
+            chosen.StyleBadges,
             dayWeather,
             HasAdjacentRepeat: hasRepeat);
 

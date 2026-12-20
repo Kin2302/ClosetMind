@@ -57,20 +57,20 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(seeded, isTrue);
-      expect(vm.items.length, 21);
+      expect(vm.items.length, 47);
       expect(vm.hasSampleItems, isTrue);
       expect(vm.loadedSamplePack, SampleWardrobePack.women);
 
       final switchedMen = await vm.seedSampleWardrobe(pack: SampleWardrobePack.men);
       await Future<void>.delayed(Duration.zero);
       expect(switchedMen, isTrue);
-      expect(vm.items.length, 19);
+      expect(vm.items.length, 37);
       expect(vm.loadedSamplePack, SampleWardrobePack.men);
 
       final switchedBoth = await vm.seedSampleWardrobe(pack: SampleWardrobePack.both);
       await Future<void>.delayed(Duration.zero);
       expect(switchedBoth, isTrue);
-      expect(vm.items.length, 30);
+      expect(vm.items.length, 67);
       expect(vm.loadedSamplePack, SampleWardrobePack.both);
 
       final cleared = await vm.clearSampleWardrobe();
@@ -89,16 +89,19 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       vm.setCategory('dress');
-      expect(vm.filteredItems.length, 2);
+      expect(vm.filteredItems.length, 6);
       expect(vm.filteredItems.every((e) => e.category == 'dress'), isTrue);
 
       vm.setCategory('all');
       vm.setSearchQuery('xanh rêu');
-      expect(vm.filteredItems.length, 1);
-      expect(vm.filteredItems.single.id, 'sample_dress_olive_midi');
+      expect(vm.filteredItems.length, 3);
+      expect(
+        vm.filteredItems.map((e) => e.id),
+        contains('sample_dress_olive_midi'),
+      );
 
       vm.resetFilters();
-      expect(vm.filteredItems.length, 20);
+      expect(vm.filteredItems.length, 46);
     });
 
     test('toggleFavorite and markWornToday update garment state', () async {
